@@ -141,6 +141,11 @@ namespace Ohman {
         string gran = "Zone";
         Rgb curColor;
         bool hexTyping;
+        // keyboard lighting presets
+        Border btnSaveLightPreset, pnlSavePresetForm, btnConfirmSavePreset, btnCancelSavePreset;
+        TextBox txtPresetName;
+        WrapPanel pnlLightPresets;
+        List<LightPreset> lightPresets = new List<LightPreset>();
         // settings
         Seg keySeg, gfxSeg, hzSeg, gpuSeg, pollSeg;
         TextBlock txtMachine, txtKeyInfo, txtGfxSub, txtGpuSub, txtDiag, txtUpdate, txtUpdateTitle, btnLearn, btnUpdate, btnDiag, btnLog, btnExit;
@@ -497,6 +502,12 @@ namespace Ohman {
             txtLevel2 = F<TextBlock>("TxtLevel2");
             txtKbdInfo = F<TextBlock>("TxtKbdInfo");
             btnWinLighting = F<TextBlock>("BtnWinLighting");
+            btnSaveLightPreset = F<Border>("BtnSaveLightPreset");
+            pnlSavePresetForm = F<Border>("PnlSavePresetForm");
+            btnConfirmSavePreset = F<Border>("BtnConfirmSavePreset");
+            btnCancelSavePreset = F<Border>("BtnCancelSavePreset");
+            txtPresetName = F<TextBox>("TxtPresetName");
+            pnlLightPresets = F<WrapPanel>("PnlLightPresets");
             txtMachine = F<TextBlock>("TxtMachine");
             txtKeyInfo = F<TextBlock>("TxtKeyInfo");
             keyDot = F<Ellipse>("KeyDot");
@@ -1475,6 +1486,249 @@ namespace Ohman {
             btnWinLighting.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo("ms-settings:personalization-lighting") { UseShellExecute = true }); } catch (Exception ex) { ShowToast("Cannot open Windows settings: " + ex.Message, true); } };
             // the drawings show the frames the keyboard actually received; the Home glyph only while the pointer is over the row
             E.FrameChanged += delegate(Rgb[] f) { Dispatcher.BeginInvoke((Action)delegate { OnFrame(f); }); };
+
+            // Keyboard lighting presets
+            lightPresets = LightPresetManager.Load();
+            RenderLightPresets();
+
+            if (btnSaveLightPreset != null) {
+                btnSaveLightPreset.MouseLeftButtonUp += delegate {
+                    if (pnlSavePresetForm != null) {
+                        bool vis = pnlSavePresetForm.Visibility == Visibility.Visible;
+                        pnlSavePresetForm.Visibility = vis ? Visibility.Collapsed : Visibility.Visible;
+                        if (!vis && txtPresetName != null) {
+                            txtPresetName.Text = "Preset " + (lightPresets.Count + 1);
+                            txtPresetName.Focus();
+                            txtPresetName.SelectAll();
+                        }
+                    }
+                };
+            }
+            if (btnCancelSavePreset != null) {
+                btnCancelSavePreset.MouseLeftButtonUp += delegate {
+                    if (pnlSavePresetForm != null) pnlSavePresetForm.Visibility = Visibility.Collapsed;
+                };
+            }
+            if (btnConfirmSavePreset != null) {
+                btnConfirmSavePreset.MouseLeftButtonUp += delegate {
+                    SaveCurrentAsPreset();
+                };
+            }
+            if (txtPresetName != null) {
+                txtPresetName.KeyDown += delegate(object sender, KeyEventArgs e) {
+                    if (e.Key == System.Windows.Input.Key.Enter) {
+                        e.Handled = true;
+                        SaveCurrentAsPreset();
+                    } else if (e.Key == System.Windows.Input.Key.Escape) {
+                        e.Handled = true;
+                        if (pnlSavePresetForm != null) pnlSavePresetForm.Visibility = Visibility.Collapsed;
+                    }
+                };
+            }
+        }
+
+        void SaveCurrentAsPreset() {
+            string name = (txtPresetName != null ? txtPresetName.Text : "").Trim();
+            if (string.IsNullOrEmpty(name)) name = "Preset " + (lightPresets.Count + 1);
+            string primaryColor = "#00E5FF";
+            if (E.LightColors != null && E.LightColors.Length > 0) {
+                primaryColor = "#" + E.LightColors[0].Hex;
+            }
+            var preset = new LightPreset {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                Mode = E.S.Light,
+                Effect = E.S.LightEffect,
+                Speed = E.S.LightSpeed,
+                Level = E.S.LightLevel,
+                Colors = E.S.LightColors,
+                PerKeyColors = E.S.PerKeyColors,
+                IsBuiltIn = false,
+                PreviewHex = primaryColor
+            };
+            lightPresets.Add(preset);
+            LightPresetManager.Save(lightPresets);
+            RenderLightPresets();
+            if (pnlSavePresetForm != null) pnlSavePresetForm.Visibility = Visibility.Collapsed;
+            if (txtPresetName != null) txtPresetName.Text = "";
+            ShowToast("Saved lighting preset: " + name, false);
+        }
+
+        void DeleteLightPreset(LightPreset p) {
+            if (p == null || p.IsBuiltIn) return;
+            lightPresets.Remove(p);
+            LightPresetManager.Save(lightPresets);
+            RenderLightPresets();
+            ShowToast("Deleted lighting preset: " + p.Name, false);
+        }
+
+        void ApplyLightPreset(LightPreset p) {
+            if (p == null) return;
+            E.S.Light = p.Mode;
+            E.S.LightEffect = p.Effect;
+            E.S.LightSpeed = p.Speed;
+            E.S.LightLevel = p.Level;
+
+            if (!string.IsNullOrEmpty(p.Colors)) {
+                E.S.LightColors = p.Colors;
+                var cols = Engine.ParseColors(p.Colors, E.Light != null ? E.Light.Zones : 4);
+                if (cols != null) {
+                    E.LightColors = cols;
+                }
+            }
+
+            if (kbdBig != null) {
+                kbdBig.KeyColors.Clear();
+                if (kbdMini != null) kbdMini.KeyColors.Clear();
+                if (!string.IsNullOrEmpty(p.PerKeyColors)) {
+                    var parts = p.PerKeyColors.Split(',');
+                    foreach (var part in parts) {
+                        var kv = part.Split(':');
+                        int idx;
+                        Rgb col;
+                        if (kv.Length == 2 && int.TryParse(kv[0], out idx) && Rgb.TryParse(kv[1], out col)) {
+                            kbdBig.KeyColors[idx] = col;
+                            if (kbdMini != null) kbdMini.KeyColors[idx] = col;
+                        }
+                    }
+                }
+                E.S.PerKeyColors = p.PerKeyColors;
+                if (btnResetKeyColors != null) {
+                    btnResetKeyColors.Visibility = kbdBig.KeyColors.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+
+            if (slLevel != null) slLevel.Value = p.Level;
+            if (slLevel2 != null) slLevel2.Value = p.Level;
+            if (slSpeed != null) slSpeed.Value = p.Speed;
+            ApplyEditorState();
+            if (kbdBig != null) {
+                kbdBig.SetColors(E.LightColors, false);
+                kbdBig.Repaint();
+            }
+            if (kbdMini != null) {
+                kbdMini.SetColors(E.LightColors, false);
+                kbdMini.Repaint();
+            }
+
+            Bg(delegate {
+                E.SetLight(p.Mode, p.Effect, false);
+                E.SetLightLevel(p.Level);
+                E.SetLightSpeed(p.Speed);
+                if (p.Mode == 1 && E.Light != null && E.LightColors != null) {
+                    for (int z = 0; z < E.LightColors.Length; z++) {
+                        E.SetLightColor(new[] { z }, E.LightColors[z]);
+                    }
+                }
+                E.S.Save();
+            });
+
+            RenderLightPresets();
+            ShowToast("Applied lighting preset: " + p.Name, false);
+        }
+
+        void RenderLightPresets() {
+            if (pnlLightPresets == null) return;
+            pnlLightPresets.Children.Clear();
+
+            foreach (var p in lightPresets) {
+                var preset = p;
+
+                bool isCurrent = (E.S.Light == preset.Mode && E.S.LightEffect == preset.Effect);
+                if (preset.Mode == 1 && preset.Effect == 0 && !string.IsNullOrEmpty(preset.Colors) && !string.IsNullOrEmpty(E.S.LightColors)) {
+                    isCurrent = isCurrent && string.Equals(preset.Colors, E.S.LightColors, StringComparison.OrdinalIgnoreCase);
+                }
+
+                var chip = new Border {
+                    Background = isCurrent ? Ui.Brush("#2A2622") : Ui.Brush("#161412"),
+                    BorderBrush = isCurrent ? Ui.Accent : Ui.Brush("#332E29"),
+                    BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(0, 0, 8, 8),
+                    Cursor = Cursors.Hand
+                };
+
+                var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                Color dotColor;
+                try {
+                    dotColor = (Color)ColorConverter.ConvertFromString(preset.PreviewHex);
+                } catch {
+                    dotColor = Color.FromRgb(0, 229, 255);
+                }
+                var dot = new Border {
+                    Width = 11,
+                    Height = 11,
+                    CornerRadius = new CornerRadius(5.5),
+                    Background = new SolidColorBrush(dotColor),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 7, 0)
+                };
+                stack.Children.Add(dot);
+
+                var txt = new TextBlock {
+                    Text = preset.Name,
+                    FontSize = 11.5,
+                    FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = isCurrent ? Brushes.White : Ui.Brush("#DDD"),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                stack.Children.Add(txt);
+
+                if (preset.Effect != 0 && preset.Mode == 1) {
+                    string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : "Wave";
+                    var fxTag = new TextBlock {
+                        Text = " \u00b7 " + fx,
+                        FontSize = 10,
+                        Foreground = Ui.Brush("#888"),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    stack.Children.Add(fxTag);
+                } else if (preset.Mode == 0) {
+                    var offTag = new TextBlock {
+                        Text = " \u00b7 Off",
+                        FontSize = 10,
+                        Foreground = Ui.Brush("#888"),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    stack.Children.Add(offTag);
+                }
+
+                if (!preset.IsBuiltIn) {
+                    var btnDel = new TextBlock {
+                        Text = " \u00d7",
+                        FontSize = 13,
+                        Foreground = Ui.Brush("#777"),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(6, -1, 0, 0),
+                        Cursor = Cursors.Hand,
+                        ToolTip = "Delete preset"
+                    };
+                    btnDel.MouseEnter += delegate { btnDel.Foreground = Brushes.Red; };
+                    btnDel.MouseLeave += delegate { btnDel.Foreground = Ui.Brush("#777"); };
+                    btnDel.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e) {
+                        e.Handled = true;
+                        DeleteLightPreset(preset);
+                    };
+                    stack.Children.Add(btnDel);
+                }
+
+                chip.Child = stack;
+
+                chip.MouseEnter += delegate {
+                    if (!isCurrent) chip.BorderBrush = Ui.Brush("#554F49");
+                };
+                chip.MouseLeave += delegate {
+                    if (!isCurrent) chip.BorderBrush = Ui.Brush("#332E29");
+                };
+
+                chip.MouseLeftButtonUp += delegate {
+                    ApplyLightPreset(preset);
+                };
+
+                pnlLightPresets.Children.Add(chip);
+            }
         }
         /// <summary>The keys one click takes: this key, its row, its zone, or the whole board.</summary>
         List<int> Group(KeyDef k) {

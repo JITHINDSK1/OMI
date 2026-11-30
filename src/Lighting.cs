@@ -7,6 +7,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Text;
 using Microsoft.Win32;
 
 namespace Ohman {
@@ -276,6 +278,204 @@ namespace Ohman {
                 try { using (var k = Registry.CurrentUser.CreateSubKey(Root + @"\Devices\" + n)) k.SetValue("AmbientLightingEnabled", windows ? 1 : 0, RegistryValueKind.DWord); }
                 catch (Exception ex) { Log.Write("dynamic lighting switch: " + ex.Message); }
             }
+        }
+    }
+
+    /// <summary>A complete, savable keyboard lighting preset.</summary>
+    public sealed class LightPreset {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Name = "Preset";
+        public int Mode = 1;          // 0 Off, 1 OMI, 2 Windows Dynamic Lighting
+        public int Effect = 0;        // 0 Static, 1 Breathe, 2 Cycle, 3 Wave
+        public int Speed = 3;         // 1..5
+        public int Level = 100;       // 0..100
+        public string Colors = "";    // RRGGBB,RRGGBB,...
+        public string PerKeyColors = "";
+        public bool IsBuiltIn;
+        public string PreviewHex = "#00E5FF";
+
+        public LightPreset Clone() {
+            return new LightPreset {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = Name,
+                Mode = Mode,
+                Effect = Effect,
+                Speed = Speed,
+                Level = Level,
+                Colors = Colors,
+                PerKeyColors = PerKeyColors,
+                IsBuiltIn = false,
+                PreviewHex = PreviewHex
+            };
+        }
+    }
+
+    /// <summary>Manages built-in and user-customized keyboard lighting presets.</summary>
+    public static class LightPresetManager {
+        static readonly string PresetsFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "lighting_presets.json");
+
+        public static List<LightPreset> GetBuiltIns() {
+            return new List<LightPreset> {
+                new LightPreset {
+                    Id = "p_cyberpunk",
+                    Name = "Cyberpunk",
+                    Mode = 1, Effect = 0, Speed = 3, Level = 100,
+                    Colors = "FF007F,00F0FF,7928CA,00F0FF",
+                    PreviewHex = "#FF007F",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_matrix",
+                    Name = "Matrix",
+                    Mode = 1, Effect = 0, Speed = 3, Level = 100,
+                    Colors = "00FF41,00FF41,00FF41,00FF41",
+                    PreviewHex = "#00FF41",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_fire",
+                    Name = "Fire Ember",
+                    Mode = 1, Effect = 0, Speed = 3, Level = 100,
+                    Colors = "FF0033,FF4500,FFA500,FFD700",
+                    PreviewHex = "#FF4500",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_ice",
+                    Name = "Ice Glacier",
+                    Mode = 1, Effect = 0, Speed = 3, Level = 100,
+                    Colors = "00D2FF,00FFFF,80E5FF,E0F7FA",
+                    PreviewHex = "#00D2FF",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_sunset",
+                    Name = "Sunset",
+                    Mode = 1, Effect = 0, Speed = 3, Level = 100,
+                    Colors = "8A2387,E94057,F27121,8A2387",
+                    PreviewHex = "#E94057",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_white",
+                    Name = "Pure White",
+                    Mode = 1, Effect = 0, Speed = 3, Level = 100,
+                    Colors = "FFFFFF,FFFFFF,FFFFFF,FFFFFF",
+                    PreviewHex = "#FFFFFF",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_rainbow",
+                    Name = "Rainbow Wave",
+                    Mode = 1, Effect = 3, Speed = 3, Level = 100,
+                    Colors = "FF0000,00FF00,0000FF,FFFF00",
+                    PreviewHex = "#9B5DE5",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_breathe",
+                    Name = "Cyan Breathe",
+                    Mode = 1, Effect = 1, Speed = 3, Level = 100,
+                    Colors = "00E5FF,00E5FF,00E5FF,00E5FF",
+                    PreviewHex = "#00E5FF",
+                    IsBuiltIn = true
+                },
+                new LightPreset {
+                    Id = "p_stealth",
+                    Name = "Stealth Off",
+                    Mode = 0, Effect = 0, Speed = 1, Level = 0,
+                    Colors = "000000,000000,000000,000000",
+                    PreviewHex = "#333333",
+                    IsBuiltIn = true
+                }
+            };
+        }
+
+        public static List<LightPreset> Load() {
+            var list = GetBuiltIns();
+            if (File.Exists(PresetsFile)) {
+                try {
+                    string json = File.ReadAllText(PresetsFile, Encoding.UTF8);
+                    var userList = ParsePresetsJson(json);
+                    foreach (var u in userList) {
+                        u.IsBuiltIn = false;
+                        list.Add(u);
+                    }
+                } catch { }
+            }
+            return list;
+        }
+
+        public static void Save(List<LightPreset> all) {
+            try {
+                var userOnly = new List<LightPreset>();
+                foreach (var p in all) if (!p.IsBuiltIn) userOnly.Add(p);
+
+                var sb = new StringBuilder();
+                sb.AppendLine("[");
+                for (int i = 0; i < userOnly.Count; i++) {
+                    var p = userOnly[i];
+                    sb.AppendLine("  {");
+                    sb.AppendLine("    \"Id\": \"" + EscapeJson(p.Id) + "\",");
+                    sb.AppendLine("    \"Name\": \"" + EscapeJson(p.Name) + "\",");
+                    sb.AppendLine("    \"Mode\": " + p.Mode + ",");
+                    sb.AppendLine("    \"Effect\": " + p.Effect + ",");
+                    sb.AppendLine("    \"Speed\": " + p.Speed + ",");
+                    sb.AppendLine("    \"Level\": " + p.Level + ",");
+                    sb.AppendLine("    \"Colors\": \"" + EscapeJson(p.Colors) + "\",");
+                    sb.AppendLine("    \"PerKeyColors\": \"" + EscapeJson(p.PerKeyColors) + "\",");
+                    sb.AppendLine("    \"PreviewHex\": \"" + EscapeJson(p.PreviewHex) + "\"");
+                    sb.Append("  }");
+                    if (i < userOnly.Count - 1) sb.AppendLine(",");
+                    else sb.AppendLine();
+                }
+                sb.AppendLine("]");
+                File.WriteAllText(PresetsFile, sb.ToString(), Encoding.UTF8);
+            } catch { }
+        }
+
+        static List<LightPreset> ParsePresetsJson(string json) {
+            var list = new List<LightPreset>();
+            if (string.IsNullOrEmpty(json)) return list;
+            var lines = json.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            LightPreset cur = null;
+            foreach (var raw in lines) {
+                string l = raw.Trim();
+                if (l.StartsWith("{")) {
+                    cur = new LightPreset();
+                } else if (l.StartsWith("}") || l.StartsWith("},")) {
+                    if (cur != null && !string.IsNullOrEmpty(cur.Name)) {
+                        list.Add(cur);
+                    }
+                    cur = null;
+                } else if (cur != null) {
+                    if (l.StartsWith("\"Id\":", StringComparison.OrdinalIgnoreCase)) cur.Id = GetJsonVal(l);
+                    else if (l.StartsWith("\"Name\":", StringComparison.OrdinalIgnoreCase)) cur.Name = GetJsonVal(l);
+                    else if (l.StartsWith("\"Mode\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Mode = v; }
+                    else if (l.StartsWith("\"Effect\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Effect = v; }
+                    else if (l.StartsWith("\"Speed\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Speed = v; }
+                    else if (l.StartsWith("\"Level\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Level = v; }
+                    else if (l.StartsWith("\"Colors\":", StringComparison.OrdinalIgnoreCase)) cur.Colors = GetJsonVal(l);
+                    else if (l.StartsWith("\"PerKeyColors\":", StringComparison.OrdinalIgnoreCase)) cur.PerKeyColors = GetJsonVal(l);
+                    else if (l.StartsWith("\"PreviewHex\":", StringComparison.OrdinalIgnoreCase)) cur.PreviewHex = GetJsonVal(l);
+                }
+            }
+            return list;
+        }
+
+        static string GetJsonVal(string line) {
+            int colon = line.IndexOf(':');
+            if (colon < 0) return "";
+            string val = line.Substring(colon + 1).Trim().TrimEnd(',');
+            if (val.StartsWith("\"") && val.EndsWith("\"") && val.Length >= 2) {
+                return val.Substring(1, val.Length - 2);
+            }
+            return val;
+        }
+
+        static string EscapeJson(string s) {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
         }
     }
 }

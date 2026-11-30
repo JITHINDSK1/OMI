@@ -793,6 +793,50 @@
 
           <Border x:Name="KbdHost" Margin="0,20,0,0"/>
 
+          <!-- Lighting Presets Section -->
+          <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="16,12" Margin="0,16,0,0">
+            <StackPanel>
+              <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                  <TextBlock Text="Lighting Presets" Style="{StaticResource Row}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource SegText}"/>
+                  <TextBlock Text="• Quick custom colour themes" Style="{StaticResource RowSub}" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="11.5"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                  <Border x:Name="BtnSaveLightPreset" Background="{StaticResource Well}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="6" Padding="12,5" Cursor="Hand" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="+" FontSize="13" FontWeight="Bold" Foreground="{StaticResource Accent}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                      <TextBlock Text="Save Current" Style="{StaticResource SegText}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Grid>
+
+              <!-- Inline Save Preset Dialog / Form -->
+              <Border x:Name="PnlSavePresetForm" Visibility="Collapsed" Background="{StaticResource Well}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,10,0,0">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="Preset Name:" Style="{StaticResource RowSub}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"/>
+                  <TextBox x:Name="TxtPresetName" Grid.Column="1" Style="{StaticResource Bare}" Height="26" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                  <Border x:Name="BtnConfirmSavePreset" Grid.Column="2" Background="{StaticResource Accent}" CornerRadius="4" Padding="12,4" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <TextBlock Text="Save" Foreground="White" FontSize="11.5" FontWeight="SemiBold"/>
+                  </Border>
+                  <Border x:Name="BtnCancelSavePreset" Grid.Column="3" Background="{StaticResource Edge}" CornerRadius="4" Padding="10,4" Cursor="Hand" VerticalAlignment="Center">
+                    <TextBlock Text="Cancel" Style="{StaticResource SegText}" FontSize="11.5"/>
+                  </Border>
+                </Grid>
+              </Border>
+
+              <!-- Presets Chips WrapPanel -->
+              <WrapPanel x:Name="PnlLightPresets" Margin="0,10,0,0"/>
+            </StackPanel>
+          </Border>
+
           <!-- the editor: colour for the per-zone modes, speed + brightness for the firmware effects -->
           <Border x:Name="EditorRow" Margin="0,20,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,18,0,0">
             <StackPanel>

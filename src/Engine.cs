@@ -1463,14 +1463,14 @@ namespace Ohman {
                 Log.Write("lighting: " + Light.Describe + ", mode " + S.Light + ", effect " + S.LightEffect + ", level " + S.LightLevel + (WinLighting.Present ? ", Windows Dynamic Lighting present" + (WinLighting.HasControl ? " (in control)" : "") : ""));
             } catch (Exception ex) { Log.Write("lighting init: " + ex.Message); Light = null; }
         }
-        static Rgb[] ParseColors(string s, int n) {
+        public static Rgb[] ParseColors(string s, int n) {
             if (string.IsNullOrEmpty(s)) return null;
             var parts = s.Split(',');
             var r = new Rgb[n];
             for (int i = 0; i < n; i++) { Rgb c; if (i < parts.Length && Rgb.TryParse(parts[i].Trim(), out c)) r[i] = c; else return null; }
             return r;
         }
-        static string JoinColors(Rgb[] c) { var s = new List<string>(); foreach (var x in c) s.Add(x.Hex); return string.Join(",", s.ToArray()); }
+        public static string JoinColors(Rgb[] c) { var s = new List<string>(); foreach (var x in c) s.Add(x.Hex); return string.Join(",", s.ToArray()); }
         Rgb[] Scaled(Rgb[] c) { var r = new Rgb[c.Length]; double f = Math.Max(0.05, S.LightLevel / 100.0); for (int i = 0; i < c.Length; i++) r[i] = c[i].Scale(f); return r; }
 
         /// <summary>Push the chosen lighting state to the keyboard. Caller holds applySync.</summary>
