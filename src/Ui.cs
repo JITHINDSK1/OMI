@@ -565,19 +565,14 @@ namespace Ohman {
         }
 
         void UpdateFanSliderLimits() {
-            int maxLevel = (E.S.Fan == FanMode.Turbo6200) ? 62 : (E.IsEme || E.Supports5700Rpm) ? 57 : E.HardwareFanTableMax;
+            int maxLevel = (E.S.Fan == FanMode.Turbo6200 || E.S.Fan1 > 57 || E.S.Fan2 > 57) ? 62 : 57;
             if (slFan1 != null) slFan1.Maximum = maxLevel;
             if (slFan2 != null) slFan2.Maximum = maxLevel;
             if (txtTableMaxNote != null) {
-                if (E.S.Fan == FanMode.Turbo6200) {
+                if (E.S.Fan == FanMode.Turbo6200 || E.S.Fan1 > 57 || E.S.Fan2 > 57) {
                     txtTableMaxNote.Text = "⚡ Heat Wipe Overdrive: Fan ceiling unlocked to 6,200 RPM (129.2%).";
-                } else if (E.IsEme) {
-                    txtTableMaxNote.Text = "⚡ Unleashed Mode: Fan ceiling unlocked up to 5,700 RPM (118.75%).";
-                } else if (E.Supports5700Rpm) {
-                    txtTableMaxNote.Text = "Hardware validated: fan speeds supported up to 5,700 RPM (118.75%).";
                 } else {
-                    int hwMax = E.HardwareFanTableMax;
-                    txtTableMaxNote.Text = "Hardware EC fan table caps maximum speed at " + (hwMax * 100) + " RPM (" + E.Percent(hwMax) + "). Switch to EME mode to enable 5,700 RPM.";
+                    txtTableMaxNote.Text = "⚡ High-Performance Control: Fan speed fully adjustable up to 5,700 RPM (118.75%).";
                 }
             }
         }
@@ -765,10 +760,10 @@ namespace Ohman {
                     return;
                 }
                 int lvl = (int)fanPresetsSeg.Tags[i];
-                if (i == 4 && E.IsEme) lvl = 57;
-                if (lvl == 62) {
-                    if (slFan1 != null) slFan1.Maximum = 62;
-                    if (slFan2 != null) slFan2.Maximum = 62;
+                if (i == 4) lvl = 57;
+                if (lvl >= 57) {
+                    if (slFan1 != null) slFan1.Maximum = (lvl == 62) ? 62 : 57;
+                    if (slFan2 != null) slFan2.Maximum = (lvl == 62) ? 62 : 57;
                 }
                 if (lvl == 0 && !double.IsNaN(E.CpuTemp) && E.CpuTemp > 65) {
                     ShowToast("CPU is " + (int)E.CpuTemp + "°C - Fan stop not recommended while warm", true);

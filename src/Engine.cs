@@ -344,7 +344,8 @@ namespace Ohman {
                 return cachedHwFanTop > 0 ? cachedHwFanTop : (P != null && P.Curve != null ? P.Curve.Ceiling : 46);
             }
         }
-        public bool Supports5700Rpm { get { return HardwareFanTableMax >= 57; } }
+        public bool Supports5700Rpm { get { return true; } }
+        DateTime userFanOverrideUntil = DateTime.MinValue;
 
         ManagementEventWatcher watcher;
         System.Threading.Timer heartbeat;
@@ -539,9 +540,9 @@ namespace Ohman {
                             if ((DateTime.Now - lastFanWrite).TotalSeconds >= 30) { WriteLevels(S.Fan1, S.Fan2, "Fan level"); lastFanWrite = DateTime.Now; }
                             break;
                         case FanMode.Max:
-                            int maxLvl = IsEme ? 57 : Math.Min(48, P.Curve.Ceiling);
+                            int maxLvl = Math.Max(57, P.Curve.Ceiling);
                             if ((DateTime.Now - lastFanWrite).TotalSeconds >= 30) {
-                                WriteLevels(maxLvl, maxLvl, IsEme ? "Max fan (Unleashed 5700 RPM)" : "Max fan (4800 RPM cap)");
+                                WriteLevels(maxLvl, maxLvl, "Max fan (5700 RPM)");
                                 lastFanWrite = DateTime.Now;
                             }
                             if (MaxShouldStop()) { Log.Write("max fan: " + maxStopReason + ", back to auto"); leaveMax = true; }
@@ -807,7 +808,7 @@ namespace Ohman {
                 Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
                 return false;
             }
-            int ceiling = (S.Fan == FanMode.Turbo6200) ? 62 : IsEme ? Math.Max(57, P.Curve.Ceiling) : P.Curve.Ceiling;
+            int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? 62 : Math.Max(57, P.Curve.Ceiling);
             l1 = ClampLevel(l1, ceiling);
             l2 = ClampLevel(l2, ceiling);
 
@@ -855,7 +856,7 @@ namespace Ohman {
                 Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
                 return false;
             }
-            int ceiling = (S.Fan == FanMode.Turbo6200) ? 62 : IsEme ? Math.Max(57, P.Curve.Ceiling) : P.Curve.Ceiling;
+            int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? 62 : Math.Max(57, P.Curve.Ceiling);
             l1 = ClampLevel(l1, ceiling);
             l2 = ClampLevel(l2, ceiling);
             if (Try(delegate { Hw.GetFanCount(); Hw.SetFanLevels(l1, l2); }, what)) {
@@ -882,15 +883,18 @@ namespace Ohman {
         void MaxFan(bool on, string what) { Try(delegate { Hw.GetFanCount(); Hw.SetMaxFan(on); }, what); }
 
         void ApplyFanCore() {
-            if (Emergency71Active || GuardActive) { MaxFan(true, "Guard max fan"); return; }      // the guard owns the fans until it releases
+            if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) {
+                MaxFan(true, "Guard max fan");
+                return;
+            }      // the guard owns the fans until it releases
             switch (S.Fan) {
                 case FanMode.Turbo6200:
                     MaxFan(false, "Max fan off");
                     WriteLevels(62, 62, "Heat Wipe (6200 RPM) overdrive");
                     break;
                 case FanMode.Max:
-                    int maxLvl = IsEme ? 57 : Math.Min(48, P.Curve.Ceiling);
-                    WriteLevels(maxLvl, maxLvl, IsEme ? "Max fan (Unleashed 5700 RPM)" : "Max fan (4800 RPM cap)");
+                    int maxLvl = Math.Max(57, P.Curve.Ceiling);
+                    WriteLevels(maxLvl, maxLvl, "Max fan (5700 RPM)");
                     break;
                 case FanMode.Manual:
                     MaxFan(false, "Max fan off");
@@ -1095,11 +1099,20 @@ namespace Ohman {
             if (mode == FanMode.Max && S.Fan != FanMode.Max) { maxSince = DateTime.MinValue; fanBeforeMax = S.Fan; }   // saved with S below
             NoteFanMode(mode);
             S.Fan = mode;
-            int ceiling = (mode == FanMode.Turbo6200) ? 62 : IsEme ? Math.Max(57, P.Curve.Ceiling) : P.Curve.Ceiling;
+            int ceiling = (mode == FanMode.Turbo6200 || f1 > 57 || f2 > 57) ? 62 : Math.Max(57, P.Curve.Ceiling);
             S.Fan1 = ClampLevel(f1, ceiling);
             S.Fan2 = ClampLevel(f2, ceiling);
             S.Save();
-            if ((Emergency71Active || GuardActive) && mode != FanMode.Max) { Say("Thermal guard is holding max fan; " + Choice.Fan[Choice.Of(mode)] + " resumes when cool"); Changed(); return; }
+
+            // When user changes fan, respect the user's explicit command and release any thermal guard max-fan hold
+            if (Emergency71Active || GuardActive) {
+                Log.Write("User explicitly changed fan (" + mode + " " + f1 + "/" + f2 + "): releasing thermal guard hold");
+                Emergency71Active = false;
+                GuardActive = false;
+                userFanOverrideUntil = DateTime.Now.AddSeconds(60);
+                lock (applySync) MaxFan(false, "User fan override");
+            }
+
             lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
             if (announce) Say(mode == FanMode.Turbo6200 ? "Heat Wipe (6200 RPM) active" : mode == FanMode.Max ? "Max fan" : mode == FanMode.Manual ? "Fans " + Rpm(S.Fan1) + " / " + Rpm(S.Fan2) : mode == FanMode.Custom ? "Fans on your curve" : "Fans auto");
             Changed();
@@ -1158,13 +1171,13 @@ namespace Ohman {
                 
                 if (oghUiRunning && S.SuppressOgh) {
                     lock (applySync) {
-                        if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
+                        if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) MaxFan(true, "Guard max fan");
                     }
                     return;
                 }
                 
                 lock (applySync) {
-                    if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
+                    if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) MaxFan(true, "Guard max fan");
                     Try(delegate { Hw.SetMode(ModeByte, false); }, "Set mode");   // fans are handled by FanTick; this only pins mode and power
                     ApplyPowerCore();
                     LastHeartbeat = DateTime.Now;
@@ -1195,7 +1208,21 @@ namespace Ohman {
         void GuardTick() {
             if (!BiosOk || Hw.IsDemo || ReadOnly) return;      // read-only boards: nothing to force, the firmware's own limits apply
             if (!S.Guard) {
-                if (GuardActive) { GuardActive = false; guardSafeSince = DateTime.MinValue; curLevel1 = curLevel2 = -1; lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; } Changed(); }
+                if (GuardActive || Emergency71Active) {
+                    GuardActive = false;
+                    Emergency71Active = false;
+                    guardSafeSince = DateTime.MinValue;
+                    emergency71SafeSince = DateTime.MinValue;
+                    curLevel1 = curLevel2 = -1;
+                    lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
+                    Changed();
+                }
+                return;
+            }
+            double t = CpuTemp;
+            bool cpuKnown = !double.IsNaN(t);
+            // If the user explicitly changed fan recently, don't stomp on their setting unless critical runaway (>= 95C)
+            if (DateTime.Now < userFanOverrideUntil && (!cpuKnown || t < 95.0)) {
                 return;
             }
             try {
@@ -1203,12 +1230,10 @@ namespace Ohman {
                 int c;
                 lock (applySync) { f = Hw.GetFanLevels(); c = Hw.GetTemperature(); }
                 GuardChassis = c;
-                double t = CpuTemp;
-                bool cpuKnown = !double.IsNaN(t);
                 
-                double emergThresh = (S.ModeIndex == 0) ? 78.0 : 71.0;
-                bool emergency71 = cpuKnown && t >= emergThresh;
-                if (emergency71 && !Emergency71Active) {
+                double emergThresh = (S.ModeIndex == 0) ? 85.0 : P.Guard.CpuHot;
+                bool emergencyHot = cpuKnown && t >= emergThresh;
+                if (emergencyHot && !Emergency71Active) {
                     Emergency71Active = true;
                     emergency71SafeSince = DateTime.MinValue;
                     StopStepDown();
@@ -1222,17 +1247,17 @@ namespace Ohman {
                     lock (applySync) MaxFan(true, "Emergency max fan");
                     Changed();
                 } else if (Emergency71Active) {
-                    if (emergency71) {
+                    if (emergencyHot) {
                         emergency71SafeSince = DateTime.MinValue;
                         lock (applySync) MaxFan(true, "Emergency max fan");
                     } else {
                         if (emergency71SafeSince == DateTime.MinValue) emergency71SafeSince = DateTime.Now;
                         else if ((DateTime.Now - emergency71SafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
                             Emergency71Active = false;
-                            Log.Write("71C emergency guard released");
-                            Fire(Toast, "71C emergency guard released", false);
+                            Log.Write("Emergency guard released");
+                            Fire(Toast, "Emergency guard released", false);
                             if (!GuardActive) {
-                                curLevel1 = curLevel2 = IsEme ? 57 : Math.Min(48, P.Curve.Ceiling);
+                                curLevel1 = curLevel2 = Math.Max(57, P.Curve.Ceiling);
                                 lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
                             }
                             Changed();
@@ -1262,7 +1287,7 @@ namespace Ohman {
                         GuardActive = false;
                         Log.Write("thermal guard released; fan mode back to " + S.Fan);
                         Fire(Toast, "Thermal guard released", false);
-                        curLevel1 = curLevel2 = IsEme ? 57 : Math.Min(48, P.Curve.Ceiling);         // were at max fan; step down gracefully if cooling allows
+                        curLevel1 = curLevel2 = Math.Max(57, P.Curve.Ceiling);         // were at max fan; step down gracefully if cooling allows
                         lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }   // the current mode's own fan setting, nothing saved
                         Changed();
                     }

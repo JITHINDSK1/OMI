@@ -221,7 +221,7 @@ namespace Ohman {
 
         StackPanel BuildFanPanel() {
             int sMin = E.P.Curve.Floor;
-            int sMax = E.IsEme ? Math.Max(57, E.P.Curve.Ceiling) : E.P.Curve.Ceiling;
+            int sMax = Math.Max(57, E.P.Curve.Ceiling);
 
             var panel = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -312,10 +312,10 @@ namespace Ohman {
         void OnApply() {
             if (E.ReadOnly) { SetStatus("Read-only: board not recognised by OMI", WarnBrush); return; }
             if (!E.CanSetFanLevels) { SetStatus("Fan level writes refused by this firmware", WarnBrush); return; }
-            int maxLvl = E.IsEme ? Math.Max(57, E.P.Curve.Ceiling) : E.P.Curve.Ceiling;
+            int maxLvl = Math.Max(57, E.P.Curve.Ceiling);
             int v1 = (int)sl1.Value, v2 = (int)sl2.Value;
-            int f1 = E.IsEme ? (v1 <= 0 ? 0 : Math.Max(E.P.Curve.Floor, Math.Min(maxLvl, v1))) : E.P.Curve.ClampOrOff(v1);
-            int f2 = (E.FanCount == 1) ? f1 : (E.IsEme ? (v2 <= 0 ? 0 : Math.Max(E.P.Curve.Floor, Math.Min(maxLvl, v2))) : E.P.Curve.ClampOrOff(v2));
+            int f1 = (v1 <= 0 ? 0 : Math.Max(E.P.Curve.Floor, Math.Min(maxLvl, v1)));
+            int f2 = (E.FanCount == 1) ? f1 : (v2 <= 0 ? 0 : Math.Max(E.P.Curve.Floor, Math.Min(maxLvl, v2)));
             System.Threading.Tasks.Task.Run(delegate { E.SetFan(FanMode.Manual, f1, f2, false); });
         }
 
@@ -405,13 +405,12 @@ namespace Ohman {
         void UpdateStatus() {
             if (statusTxt == null) return;
             string txt; Brush col;
-            if      (E.Emergency71Active)  { txt = "71\u00b0C EMERGENCY \u2014 max fan forced"; col = WarnBrush; }
-            else if (E.GuardActive)        { txt = "Thermal guard \u2014 max fan forced";        col = WarnBrush; }
+            if      (E.Emergency71Active || E.GuardActive) { txt = "Thermal guard \u2014 max fan forced"; col = WarnBrush; }
             else if (E.ReadOnly)           { txt = "Read-only \u2014 board not recognised";       col = WarnBrush; }
             else if (!E.CanSetFanLevels)   { txt = "Firmware refuses fan-level writes";           col = WarnBrush; }
             else switch (E.S.Fan) {
                 case FanMode.Turbo6200: txt = "Heat Wipe (6200 RPM)"; col = AccentBrush; break;
-                case FanMode.Manual: txt = (E.IsEme && (E.S.Fan1 >= 57 || E.S.Fan2 >= 57)) ? "5700 RPM Fans (Unleashed)" : "Manual \u2014 levels held by engine"; col = AccentBrush; break;
+                case FanMode.Manual: txt = (E.S.Fan1 >= 57 || E.S.Fan2 >= 57) ? "5700 RPM Turbo Fans" : "Manual \u2014 levels held by engine"; col = AccentBrush; break;
                 case FanMode.Max:    txt = "Max fan";                             col = WarnBrush;   break;
                 case FanMode.Custom: txt = "Custom curve";                        col = DimBrush;    break;
                 default:             txt = "Auto (firmware curve)";               col = DimBrush;    break;
