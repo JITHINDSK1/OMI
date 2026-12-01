@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -24,7 +25,13 @@ namespace Ohman {
     public sealed class Sensors : IDisposable {
         PerformanceCounter[] thermals = new PerformanceCounter[0];
         PerformanceCounter cpuUtil, cpuFreq, cpuPerf, cpuPower;
+        PerformanceCounter gpuMemCounter;
+        double fallbackVramTotalMb = double.NaN;
+        bool hasNvidiaGpu;
+        ManagementObjectSearcher wmiTempSearcher;
+        int wmiTempFail;
         string nvsmi;
+        ProcessStartInfo nvPsi;
         int nvFail;
         // Asking nvidia-smi anything wakes the discrete GPU. On a hybrid laptop, asking every few seconds stops it
         // ever reaching its deepest idle state, which costs several watts and shows up as a warmer chassis and busier
@@ -35,6 +42,7 @@ namespace Ohman {
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
         readonly object sync = new object();
         SensorSnapshot last = new SensorSnapshot();
+        readonly MEMORYSTATUSEX memStat = new MEMORYSTATUSEX();
         Thread worker;
         volatile bool stop;
         volatile int intervalMs = 2000;
@@ -87,7 +95,43 @@ namespace Ohman {
             } catch (Exception ex) { Log.Write("no cpu power counter: " + ex.Message); }
             foreach (string p in new string[] { Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe"), @"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe" })
                 if (File.Exists(p)) { nvsmi = p; break; }
-            if (nvsmi == null) Log.Write("nvidia-smi not found; GPU stats disabled");
+            try {
+                using (var s = new ManagementObjectSearcher("SELECT Name, AdapterRAM FROM Win32_VideoController"))
+                using (var col = s.Get()) {
+                    foreach (ManagementObject mo in col) using (mo) {
+                        string gname = mo["Name"] as string ?? "";
+                        if (gname.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0) hasNvidiaGpu = true;
+                        try {
+                            object ar = mo["AdapterRAM"];
+                            if (ar != null) {
+                                double mb = Convert.ToDouble(ar, CultureInfo.InvariantCulture) / (1024.0 * 1024.0);
+                                if (mb > 256 && (double.IsNaN(fallbackVramTotalMb) || mb > fallbackVramTotalMb)) fallbackVramTotalMb = Math.Round(mb, 0);
+                            }
+                        } catch { }
+                    }
+                }
+            } catch { }
+            if (nvsmi != null && hasNvidiaGpu) {
+                nvPsi = new ProcessStartInfo(nvsmi, "--query-gpu=temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total --format=csv,noheader,nounits") {
+                    CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+            } else {
+                nvsmi = null;
+                try {
+                    var cat = new PerformanceCounterCategory("GPU Adapter Memory");
+                    string[] insts = cat.GetInstanceNames();
+                    if (insts.Length > 0) {
+                        gpuMemCounter = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", insts[0], true);
+                        gpuMemCounter.NextValue();
+                    }
+                } catch { }
+                Log.Write("nvidia-smi unavailable or no NVIDIA GPU; using generic Windows GPU memory telemetry");
+            }
+            if (thermals.Length == 0) {
+                try {
+                    wmiTempSearcher = new ManagementObjectSearcher("root\\wmi", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+                } catch { }
+            }
         }
 
         public void SetInterval(int ms) {
@@ -123,6 +167,22 @@ namespace Ohman {
                     } catch { }
                 }
                 if (!double.IsNaN(hot)) s.CpuTemp = Math.Round(hot - 273.15, 1);
+                else if (wmiTempSearcher != null && wmiTempFail < 3) {
+                    try {
+                        double wHot = double.NaN;
+                        using (var col = wmiTempSearcher.Get()) {
+                            foreach (ManagementObject mo in col) using (mo) {
+                                object raw = mo["CurrentTemperature"];
+                                if (raw != null) {
+                                    double k = Convert.ToDouble(raw, CultureInfo.InvariantCulture) / 10.0;
+                                    if (k >= 283 && k <= 398 && (double.IsNaN(wHot) || k > wHot)) wHot = k;
+                                }
+                            }
+                        }
+                        if (!double.IsNaN(wHot)) { s.CpuTemp = Math.Round(wHot - 273.15, 1); wmiTempFail = 0; }
+                        else wmiTempFail++;
+                    } catch { wmiTempFail++; }
+                }
                 try { if (cpuUtil != null) s.CpuLoad = Math.Min(100, cpuUtil.NextValue()); } catch { }
                 try {
                     if (cpuFreq != null) {
@@ -144,7 +204,13 @@ namespace Ohman {
                 ReadRam(s);
                 // nvidia-smi wakes the discrete GPU; ask it every other tick and keep the previous numbers in between
                 if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.Now; ReadNvidia(s); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.Now; }
-                else lock (sync) { s.GpuTemp = last.GpuTemp; s.GpuLoad = last.GpuLoad; s.GpuWatts = last.GpuWatts; s.GpuMhz = last.GpuMhz; s.GpuRead = last.GpuRead; }
+                else if (nvsmi == null && gpuMemCounter != null && !SkipGpu) {
+                    try {
+                        s.VramUsedMb = Math.Round(gpuMemCounter.NextValue() / (1024.0 * 1024.0), 0);
+                        if (!double.IsNaN(fallbackVramTotalMb)) s.VramTotalMb = fallbackVramTotalMb;
+                    } catch { }
+                }
+                else lock (sync) { s.GpuTemp = last.GpuTemp; s.GpuLoad = last.GpuLoad; s.GpuWatts = last.GpuWatts; s.GpuMhz = last.GpuMhz; s.VramUsedMb = last.VramUsedMb; s.VramTotalMb = last.VramTotalMb; s.GpuRead = last.GpuRead; }
                 // carrying the last number forward is fine for a display; it is not fine for the fan curve, which would
                 // believe an idle GPU while a job heats it up between two backed-off reads
                 if (s.GpuRead != DateTime.MinValue && (DateTime.Now - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
@@ -198,11 +264,10 @@ namespace Ohman {
 
         void ReadRam(SensorSnapshot s) {
             try {
-                var mem = new MEMORYSTATUSEX();
-                if (GlobalMemoryStatusEx(mem)) {
-                    s.RamPercent = mem.dwMemoryLoad;
-                    s.RamTotalGb = Math.Round((double)mem.ullTotalPhys / (1024 * 1024 * 1024), 1);
-                    double used = (double)(mem.ullTotalPhys - mem.ullAvailPhys) / (1024 * 1024 * 1024);
+                if (GlobalMemoryStatusEx(memStat)) {
+                    s.RamPercent = memStat.dwMemoryLoad;
+                    s.RamTotalGb = Math.Round((double)memStat.ullTotalPhys / (1024 * 1024 * 1024), 1);
+                    double used = (double)(memStat.ullTotalPhys - memStat.ullAvailPhys) / (1024 * 1024 * 1024);
                     s.RamUsedGb = Math.Round(used, 1);
                 }
             } catch { }
@@ -210,10 +275,7 @@ namespace Ohman {
 
         void ReadNvidia(SensorSnapshot s) {
             try {
-                var psi = new ProcessStartInfo(nvsmi, "--query-gpu=temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total --format=csv,noheader,nounits") {
-                    CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
-                };
-                using (var p = Process.Start(psi)) {
+                using (var p = Process.Start(nvPsi)) {
                     string line = p.StandardOutput.ReadLine();
                     if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } nvFail++; return; }
                     if (string.IsNullOrEmpty(line)) { nvFail++; return; }
@@ -236,7 +298,15 @@ namespace Ohman {
         public void Dispose() {
             stop = true;
             wake.Set();
-            try { for (int i = 0; i < thermals.Length; i++) { try { thermals[i].Dispose(); } catch { } } if (cpuUtil != null) cpuUtil.Dispose(); if (cpuFreq != null) cpuFreq.Dispose(); if (cpuPower != null) cpuPower.Dispose(); } catch { }
+            try {
+                for (int i = 0; i < thermals.Length; i++) { try { thermals[i].Dispose(); } catch { } }
+                if (cpuUtil != null) cpuUtil.Dispose();
+                if (cpuFreq != null) cpuFreq.Dispose();
+                if (cpuPerf != null) cpuPerf.Dispose();
+                if (cpuPower != null) cpuPower.Dispose();
+                if (gpuMemCounter != null) gpuMemCounter.Dispose();
+                if (wmiTempSearcher != null) wmiTempSearcher.Dispose();
+            } catch { }
         }
     }
 }

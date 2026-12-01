@@ -107,6 +107,7 @@ namespace Ohman {
             sensors.Start();
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Log.Write("UNHANDLED: " + e.ExceptionObject); };
             app.DispatcherUnhandledException += delegate(object o, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) { Log.Write("UI EXCEPTION: " + e.Exception); e.Handled = true; };
 
@@ -118,6 +119,7 @@ namespace Ohman {
                 return 1;
             }
             if (!hidden || shot != null) win.Show();
+            else MainWindow.TrimMemory();
             app.Run();
             GC.KeepAlive(mutex);
             return 0;

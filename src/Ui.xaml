@@ -769,20 +769,20 @@
       </StackPanel>
 
       <!-- ============ KEYBOARD ============ -->
-      <StackPanel x:Name="PageKbd" Margin="32,24,32,24" MaxWidth="1100" HorizontalAlignment="Stretch" Visibility="Collapsed">
+      <StackPanel x:Name="PageKbd" Margin="32,20,32,20" MaxWidth="1100" HorizontalAlignment="Stretch" Visibility="Collapsed">
         <Grid x:Name="HeadKbd" Background="Transparent">
           <TextBlock Text="Keyboard" Style="{StaticResource Title}"/>
           <TextBlock x:Name="TxtKbdStatus" Style="{StaticResource Mono}" HorizontalAlignment="Right"/>
         </Grid>
 
         <!-- Subtabs: Lighting / Remap Keys -->
-        <Border x:Name="KbdSubTabsHost" Margin="0,18,0,0" HorizontalAlignment="Left"/>
+        <Border x:Name="KbdSubTabsHost" Margin="0,14,0,0" HorizontalAlignment="Left"/>
 
         <!-- Lighting Panel -->
         <StackPanel x:Name="KbdLightingPanel">
-          <Border x:Name="KbdModeHost" Margin="0,18,0,0" HorizontalAlignment="Left"/>
+          <Border x:Name="KbdModeHost" Margin="0,14,0,0" HorizontalAlignment="Left"/>
 
-          <Grid x:Name="SelectRow" Margin="0,20,0,0">
+          <Grid x:Name="SelectRow" Margin="0,14,0,0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="Select" Style="{StaticResource Row}" FontSize="13" Foreground="{StaticResource SegText}" Margin="0,0,10,0"/>
               <Border x:Name="GranHost" VerticalAlignment="Center"/>
@@ -791,7 +791,7 @@
             <TextBlock x:Name="TxtKeySel" Style="{StaticResource Mono}" Foreground="{StaticResource Desc}" HorizontalAlignment="Right" Text="Click the map to select"/>
           </Grid>
 
-          <Border x:Name="KbdHost" Margin="0,20,0,0"/>
+          <Border x:Name="KbdHost" Margin="0,14,0,0"/>
 
           <!-- Lighting Presets Section -->
           <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="16,12" Margin="0,16,0,0">
@@ -806,7 +806,7 @@
                   <Border x:Name="BtnSaveLightPreset" Background="{StaticResource Well}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="6" Padding="12,5" Cursor="Hand" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                       <TextBlock Text="+" FontSize="13" FontWeight="Bold" Foreground="{StaticResource Accent}" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                      <TextBlock Text="Save Current" Style="{StaticResource SegText}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                      <TextBlock Text="Save Current" Foreground="{StaticResource SegText}" FontFamily="{DynamicResource UiFont}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
                   </Border>
                 </StackPanel>
@@ -827,7 +827,7 @@
                     <TextBlock Text="Save" Foreground="White" FontSize="11.5" FontWeight="SemiBold"/>
                   </Border>
                   <Border x:Name="BtnCancelSavePreset" Grid.Column="3" Background="{StaticResource Edge}" CornerRadius="4" Padding="10,4" Cursor="Hand" VerticalAlignment="Center">
-                    <TextBlock Text="Cancel" Style="{StaticResource SegText}" FontSize="11.5"/>
+                    <TextBlock Text="Cancel" Foreground="{StaticResource SegText}" FontFamily="{DynamicResource UiFont}" FontSize="11.5"/>
                   </Border>
                 </Grid>
               </Border>

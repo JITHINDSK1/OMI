@@ -11,9 +11,128 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Ohman {
+
+    public static class DataPaths {
+        static string dataDir;
+        public static string Dir {
+            get {
+                if (dataDir != null) return dataDir;
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                try {
+                    string probe = Path.Combine(baseDir, ".omi_write_test");
+                    using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
+                    dataDir = baseDir;
+                    return dataDir;
+                } catch { }
+                string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OMI");
+                try {
+                    if (!Directory.Exists(local)) Directory.CreateDirectory(local);
+                } catch { }
+                dataDir = local;
+                return dataDir;
+            }
+        }
+        public static string Resolve(string fileName) {
+            string p = Path.Combine(Dir, fileName);
+            if (!File.Exists(p) && Dir != AppDomain.CurrentDomain.BaseDirectory) {
+                try {
+                    string oldLocal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ohman", fileName);
+                    if (File.Exists(oldLocal)) File.Copy(oldLocal, p, false);
+                } catch { }
+            }
+            return p;
+        }
+    }
+
+    /// <summary>Zero-allocation / zero-handle-leak Win32 process lookup helpers.</summary>
+    public static class NativeProc {
+        const uint TH32CS_SNAPPROCESS = 0x00000002;
+        const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct PROCESSENTRY32W {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr hObject);
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        static uint lastFgPid;
+        static string lastFgName = "";
+
+        public static string GetForegroundProcessName() {
+            try {
+                IntPtr hwnd = GetForegroundWindow();
+                if (hwnd == IntPtr.Zero) return "";
+                uint pid;
+                GetWindowThreadProcessId(hwnd, out pid);
+                if (pid == 0) return "";
+                if (pid == lastFgPid) return lastFgName;
+                IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+                if (hProc == IntPtr.Zero) return "";
+                try {
+                    var sb = new StringBuilder(260);
+                    uint sz = (uint)sb.Capacity;
+                    if (QueryFullProcessImageNameW(hProc, 0, sb, ref sz) && sz > 0) {
+                        string exe = Path.GetFileNameWithoutExtension(sb.ToString(0, (int)sz));
+                        lastFgPid = pid;
+                        lastFgName = exe ?? "";
+                        return lastFgName;
+                    }
+                } finally {
+                    CloseHandle(hProc);
+                }
+            } catch { }
+            return "";
+        }
+
+        public static bool IsRunning(string procName) {
+            if (string.IsNullOrEmpty(procName)) return false;
+            string target = procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? procName : procName + ".exe";
+            IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snap == INVALID_HANDLE_VALUE || snap == IntPtr.Zero) return false;
+            try {
+                var pe = new PROCESSENTRY32W();
+                pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+                if (Process32FirstW(snap, ref pe)) {
+                    do {
+                        if (string.Equals(pe.szExeFile, target, StringComparison.OrdinalIgnoreCase)) return true;
+                    } while (Process32NextW(snap, ref pe));
+                }
+            } catch { }
+            finally { CloseHandle(snap); }
+            return false;
+        }
+    }
 
     public static class Log {
         static readonly object Sync = new object();
@@ -28,7 +147,7 @@ namespace Ohman {
                 try { if (File.Exists(Path + ".1")) File.Delete(Path + ".1"); } catch { }
             }
         }
-        public static string Path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Program.FileStem + ".log");
+        public static string Path = DataPaths.Resolve(Program.FileStem + ".log");
         public static void Write(string s) {
             try {
                 lock (Sync) {
@@ -122,6 +241,18 @@ namespace Ohman {
         }
 
         static ManagementObject cached;                       // the hpqBIntM instance; found once, dropped again on any WMI error
+        static ManagementClass cachedInCls;
+        static readonly Dictionary<int, ManagementBaseObject> cachedInParams = new Dictionary<int, ManagementBaseObject>();
+
+        static void ResetWmiCache() {
+            try { if (cached != null) cached.Dispose(); } catch { }
+            cached = null;
+            try { if (cachedInCls != null) cachedInCls.Dispose(); } catch { }
+            cachedInCls = null;
+            foreach (var kv in cachedInParams) { try { if (kv.Value != null) kv.Value.Dispose(); } catch { } }
+            cachedInParams.Clear();
+        }
+
         static ManagementObject Interface() {
             if (cached != null) return cached;
             using (var s = new ManagementObjectSearcher("root\\wmi", "SELECT * FROM hpqBIntM"))
@@ -134,39 +265,47 @@ namespace Ohman {
             return Call(CMD_DEFAULT, commandType, data, outSize);
         }
         public static byte[] Call(uint command, uint commandType, byte[] data, int outSize) {
-            if (data == null) data = new byte[0];
+            if (data == null || data.Length == 0) data = Z4;
             lock (Sync) {
-                try { return CallLocked(command, commandType, data, outSize); }
-                catch (ManagementException) { try { if (cached != null) cached.Dispose(); } catch { } cached = null; throw; }
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try { return CallLocked(command, commandType, data, outSize); }
+                    catch (BiosException) { throw; }
+                    catch (ManagementException) { ResetWmiCache(); if (attempt == 1) throw; }
+                    catch (COMException) { ResetWmiCache(); if (attempt == 1) throw; }
+                }
+                return new byte[0];
             }
         }
         static byte[] CallLocked(uint command, uint commandType, byte[] data, int outSize) {
-            {
-                ManagementObject intf = Interface();
-                using (var cls = new ManagementClass("root\\wmi", "hpqBDataIn", null))
-                using (ManagementBaseObject din = cls.CreateInstance()) {
-                    din["Sign"] = SIGN;
-                    din["Command"] = command;
-                    din["CommandType"] = commandType;
-                    din["Size"] = (uint)data.Length;
-                    din["hpqBData"] = data;
-                    string method = "hpqBIOSInt" + outSize.ToString(CultureInfo.InvariantCulture);
-                    using (ManagementBaseObject inP = intf.GetMethodParameters(method)) {
-                        inP["InData"] = din;
-                        using (ManagementBaseObject outP = intf.InvokeMethod(method, inP, null))
-                        using (var outD = (ManagementBaseObject)outP["OutData"]) {
-                            uint rc = Convert.ToUInt32(outD["rwReturnCode"], CultureInfo.InvariantCulture);
-                            if (rc != 0) throw new BiosException(commandType, rc);
-                            if (outSize == 0) return new byte[0];
-                            byte[] o = outD["Data"] as byte[];
-                            return o ?? new byte[0];
-                        }
-                    }
+            ManagementObject intf = Interface();
+            if (cachedInCls == null) cachedInCls = new ManagementClass("root\\wmi", "hpqBDataIn", null);
+            ManagementBaseObject paramTmpl;
+            if (!cachedInParams.TryGetValue(outSize, out paramTmpl)) {
+                string methodName = "hpqBIOSInt" + outSize.ToString(CultureInfo.InvariantCulture);
+                paramTmpl = intf.GetMethodParameters(methodName);
+                cachedInParams[outSize] = paramTmpl;
+            }
+            string method = "hpqBIOSInt" + outSize.ToString(CultureInfo.InvariantCulture);
+            using (ManagementBaseObject din = cachedInCls.CreateInstance())
+            using (ManagementBaseObject inP = (ManagementBaseObject)paramTmpl.Clone()) {
+                din["Sign"] = SIGN;
+                din["Command"] = command;
+                din["CommandType"] = commandType;
+                din["Size"] = (uint)data.Length;
+                din["hpqBData"] = data;
+                inP["InData"] = din;
+                using (ManagementBaseObject outP = intf.InvokeMethod(method, inP, null))
+                using (var outD = (ManagementBaseObject)outP["OutData"]) {
+                    uint rc = Convert.ToUInt32(outD["rwReturnCode"], CultureInfo.InvariantCulture);
+                    if (rc != 0) throw new BiosException(commandType, rc);
+                    if (outSize == 0) return new byte[0];
+                    byte[] o = outD["Data"] as byte[];
+                    return o ?? new byte[0];
                 }
             }
         }
 
-        static readonly byte[] Z4 = new byte[] { 0, 0, 0, 0 };
+        internal static readonly byte[] Z4 = new byte[] { 0, 0, 0, 0 };
 
         public int GetFanCount() { var d = Call(OP_FAN_COUNT, Z4, 4); return d.Length > 0 ? d[0] : -1; }
         /// <summary>How many fans this machine has. 0x2C answers with one nibble per fan (OmenMon's FanType:
@@ -214,7 +353,22 @@ namespace Ohman {
             return new int[] { d.Length > 0 ? d[0] : -1, d.Length > 1 ? d[1] : -1 };
         }
 
-        public int GetTemperature() { var d = Call(OP_TEMP, new byte[] { 1, 0, 0, 0 }, 4); return d.Length > 0 ? d[0] : -1; }
+        static readonly byte[] Temp1 = new byte[] { 1, 0, 0, 0 };
+        static readonly byte[] Temp0 = new byte[] { 0, 0, 0, 0 };
+        bool temp1Failed;
+        public int GetTemperature() {
+            if (!temp1Failed) {
+                try {
+                    var d = Call(OP_TEMP, Temp1, 4);
+                    if (d.Length > 0 && d[0] > 0 && d[0] < 120) return d[0];
+                } catch { temp1Failed = true; }
+            }
+            try {
+                var d0 = Call(OP_TEMP, Temp0, 4);
+                if (d0.Length > 0 && d0[0] > 0 && d0[0] < 120) return d0[0];
+            } catch { }
+            return -1;
+        }
 
         public bool GetMaxFan() { var d = Call(OP_MAX_FAN_GET, Z4, 4); return d.Length > 0 && (d[0] & 1) != 0; }
 

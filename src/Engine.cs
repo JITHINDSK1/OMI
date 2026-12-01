@@ -126,7 +126,7 @@ namespace Ohman {
         public bool NoPersist;                      // set when --set overrides are in effect: never write them back to the file
         public int SavedModeOverride = -1;          // while battery forces Eco, the file keeps the user's own mode
 
-        static readonly string File_ = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Program.FileStem + ".state");
+        static readonly string File_ = DataPaths.Resolve(Program.FileStem + ".state");
 
         public bool FirstRun;                       // no state file yet: first launch on this machine
         public int Ver;                             // version of the file this was read from; 0 = written before versioning
@@ -421,34 +421,43 @@ namespace Ohman {
             if (prof != null) P = prof;
             Log.Write("platform: model='" + Model + "' board='" + Board + "' -> " + (prof != null ? prof.Name : "no verified profile"));
             try {
-                // The fan table (0x2F) is not in every firmware's command set: a 2018 OMEN answers 0x28 happily and
-                // returns rc 3 for this one. It used to be the first call in this block, so a board that simply had
-                // fewer opcodes threw before BiosOk was ever set and the whole app went read-only, including the
-                // mode switching that board can do perfectly well. Nothing here is allowed to decide that any more:
-                // the mailbox works if 0x28 answers, and every other capability is probed on its own below.
-                try { FanCount = Hw.GetFanCountPassive(); }   // never the 0x10 query here: it is the keep-alive trigger
+                bool hwResponds = false;
+                // The fan table (0x2F) is not in every firmware's command set: probe each opcode independently so a
+                // board that lacks 0x2F or 0x28 still works for modes, fans, or lighting.
+                try { FanCount = Hw.GetFanCountPassive(); if (FanCount >= 0) hwResponds = true; }   // never the 0x10 query here: it is the keep-alive trigger
                 catch (Exception ex) { FanCount = -1; Log.Write("no fan table (" + ex.Message + "): fan readout unavailable"); }
-                // Some firmware refuses 0x28 outright (rc 3). That is an answer, not a dead mailbox, so it must not
-                // abort the rest of the check: a board can still have its mode bytes from a contributed readback.
-                try { Info = Hw.GetSystemInfo(); }
+                try { Info = Hw.GetSystemInfo(); if (Info.Valid) hwResponds = true; }
                 catch (Exception ex) { Info = new SystemInfo(); Log.Write("system data (0x28) unavailable: " + ex.Message); }
-                BiosOk = true;                                 // the mailbox answers; what it will answer is decided below
-                if (!Info.Valid) Log.Write("no system data: power gain and graphics cannot be offered on this board");
+                if (!hwResponds && !Hw.IsDemo) {
+                    try { Hw.GetMaxFan(); hwResponds = true; } catch { }
+                    if (!hwResponds) try { if (Hw.GetFanLevels()[0] >= 0) hwResponds = true; } catch { }
+                    if (!hwResponds) try { if (Hw.GetTemperature() > 0) hwResponds = true; } catch { }
+                }
+                BiosOk = Hw.IsDemo || hwResponds || Info.Valid;
+                if (!Info.Valid) Log.Write("no system data (0x28): adapting via runtime probing");
                 if (Supported && !Hw.IsDemo && Info.Valid && Info.ThermalPolicy != P.ThermalPolicy) {
-                    Supported = false;
-                    Log.Write("thermal policy v" + Info.ThermalPolicy + " does not match the profile (v" + P.ThermalPolicy + "); switching to read-only");
+                    Log.Write("thermal policy v" + Info.ThermalPolicy + " differs from static profile (v" + P.ThermalPolicy + "); switching to adaptive firmware profile");
+                    prof = null;
                 }
                 if (prof == null && (!Hw.IsDemo || Platforms.BoardOverride != null)) {
-                    // no verified profile: build one from what the firmware says about itself, the way the Linux driver does
-                    var g = Platforms.Generic(Board, Info);
+                    // Build a compatible profile from firmware data, model family, and runtime probes
+                    var g = Platforms.Generic(Board, Model, Info, hwResponds);
                     if (g != null) {
                         try { Hw.GetGpuPower(); g.HasGpuPower = true; } catch (Exception ex) { Log.Write("generic: no GPU power control (" + ex.Message + ")"); }
-                        try { int top = Hw.GetFanTableMax(); if (top > g.Curve.Ceiling) g.Curve.Rescale(top); } catch { }
+                        try {
+                            int top = Hw.GetFanTableMax();
+                            if (top >= 90) {
+                                g.RpmPerLevel = 0;
+                                g.Curve.Rescale(top);
+                            } else if (top > g.Curve.Ceiling) {
+                                g.Curve.Rescale(top);
+                            }
+                        } catch { }
                         P = g;
                         Supported = true;
                         Generic = true;
-                        Log.Write("generic profile: " + g.Notes + " · modes " + g.ModeEco.ToString("X2") + "/" + g.ModeBalanced.ToString("X2") + "/" + g.ModePerformance.ToString("X2") + " · powerGain=" + g.HasPowerGain + " (base " + g.TdpBase + " W) · gpuPower=" + g.HasGpuPower + " · fan ceiling " + g.Curve.Ceiling);
-                    } else Log.Write("generic profile not possible (thermal policy v" + Info.ThermalPolicy + "); read-only");
+                        Log.Write("adaptive profile: " + g.Notes + " · modes " + g.ModeEco.ToString("X2") + "/" + g.ModeBalanced.ToString("X2") + "/" + g.ModePerformance.ToString("X2") + " · powerGain=" + g.HasPowerGain + " (base " + g.TdpBase + " W) · gpuPower=" + g.HasGpuPower + " · fan ceiling " + g.Curve.Ceiling + (g.RpmPerLevel == 0 ? "%" : " (x" + g.RpmPerLevel + " rpm)"));
+                    } else Log.Write("adaptive profile not possible (no hpqBIntM OMEN/Victus match); read-only");
                 }
                 // Byte 7 advertises which graphics modes exist, but 8BC2 advertises them and then refuses 0x52
                 // both ways: rc 3 reading, rc 6 writing. Its owner could pick a mode and nothing happened, so a
@@ -707,10 +716,60 @@ namespace Ohman {
         /// button, menu item or hotkey is false — the control they used already shows the new state.</summary>
         void Say(string m) { Log.Write(m); Fire(Toast, m, false); }
 
+        bool modeRefused;
+        bool SetBiosMode(bool fanControlByBios) {
+            if (ReadOnly) return false;
+            try {
+                Hw.SetMode(ModeByte, fanControlByBios);
+                LastError = "";
+                P.FallbackModeProbeNeeded = false;
+                return true;
+            } catch (BiosException ex) {
+                if (P.FallbackModeProbeNeeded) {
+                    P.FallbackModeProbeNeeded = false;
+                    // Firmware rejected initial guess; try alternate policy bytes (v1 <-> v0) once
+                    if (P.ModeBalanced == 0x30) {
+                        P.ThermalPolicy = 0;
+                        bool isVictus = !string.IsNullOrEmpty(Model) && Model.IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0;
+                        P.ModeEco = isVictus ? (byte)0x03 : (byte)0x00;
+                        P.ModeBalanced = 0x00;
+                        P.ModePerformance = 0x01;
+                        P.ModeCool = isVictus ? (byte)0x03 : (byte)0x02;
+                    } else {
+                        P.ThermalPolicy = 1;
+                        P.ModeEco = 0x30;
+                        P.ModeBalanced = 0x30;
+                        P.ModePerformance = 0x31;
+                        P.ModeCool = 0x50;
+                    }
+                    Log.Write("mode fallback: 0x" + ex.Op.ToString("X2") + " rc=" + ex.Code + " -> switched to policy v" + P.ThermalPolicy + " (" + P.ModeEco.ToString("X2") + "/" + P.ModeBalanced.ToString("X2") + "/" + P.ModePerformance.ToString("X2") + ")");
+                    try {
+                        Hw.SetMode(ModeByte, fanControlByBios);
+                        LastError = "";
+                        return true;
+                    } catch (Exception ex2) {
+                        ex = ex2 as BiosException ?? ex;
+                    }
+                }
+                if (ex.Code == 3 && !modeRefused) {
+                    modeRefused = true;
+                    Log.Write("mode switching (0x1A) unsupported on this firmware; continuing with fan/lighting controls");
+                }
+                LastError = ex.Message;
+                Log.Write("FAIL Set mode: " + ex.Message);
+                return false;
+            } catch (Exception ex) {
+                LastError = ex.Message;
+                Log.Write("FAIL Set mode: " + ex.Message);
+                Fire(Toast, "Set mode failed: " + ex.Message, true);
+                return false;
+            }
+        }
+
         public void ApplyAll(bool announce) {
             lock (applySync) {
                 if (!BiosOk && !Hw.IsDemo) return;
-                Try(delegate { Hw.SetMode(ModeByte, false); }, "Set mode");
+                SetBiosMode(false);
                 ApplyFanCore();
                 ApplyPowerCore();
                 ApplyGpuCore();
@@ -808,7 +867,7 @@ namespace Ohman {
                 Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
                 return false;
             }
-            int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? 62 : Math.Max(57, P.Curve.Ceiling);
+            int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
             l1 = ClampLevel(l1, ceiling);
             l2 = ClampLevel(l2, ceiling);
 
@@ -856,7 +915,7 @@ namespace Ohman {
                 Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
                 return false;
             }
-            int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? 62 : Math.Max(57, P.Curve.Ceiling);
+            int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
             l1 = ClampLevel(l1, ceiling);
             l2 = ClampLevel(l2, ceiling);
             if (Try(delegate { Hw.GetFanCount(); Hw.SetFanLevels(l1, l2); }, what)) {
@@ -1044,11 +1103,13 @@ namespace Ohman {
         public string Rpm(int level) {
             if (level < 0) return "--";
             if (level == 0) return "0 rpm";
+            if (P.RpmPerLevel <= 0) return Math.Min(100, level).ToString(CultureInfo.InvariantCulture) + "% speed";
             if (level == 1) return "40 rpm";
-            return P.RpmPerLevel > 0 ? (level * P.RpmPerLevel).ToString(CultureInfo.InvariantCulture) + " rpm" : Percent(level) + " of top speed";
+            return (level * P.RpmPerLevel).ToString(CultureInfo.InvariantCulture) + " rpm";
         }
         public string Percent(int level) {
             if (level <= 0) return "0%";
+            if (P != null && P.RpmPerLevel <= 0) return Math.Min(100, level).ToString(CultureInfo.InvariantCulture) + "%";
             double pct = (level * 100.0) / 48.0;
             if (Math.Abs(pct - Math.Round(pct)) < 0.05) return ((int)Math.Round(pct)) + "%";
             return pct.ToString("0.##") + "%";
@@ -1073,7 +1134,7 @@ namespace Ohman {
             NoteFanMode(S.Fan);                                      // the new mode brings its own fan setting with it
             lock (applySync) {
                 // the mode's own profile comes with it: fans, power gain and GPU power are remembered per mode
-                if (Try(delegate { Hw.SetMode(ModeByte, false); }, "Set mode")) { if (announce) Say(ModeName + " mode"); }
+                if (SetBiosMode(false)) { if (announce) Say(ModeName + " mode"); }
                 if (!GuardActive) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
                 ApplyPowerCore();
                 ApplyGpuCore();
@@ -1085,7 +1146,7 @@ namespace Ohman {
         public void SetEcoCool(bool on) {
             S.EcoCool = on;
             S.Save();
-            if (ModeIndex == 0) lock (applySync) Try(delegate { Hw.SetMode(ModeByte, false); }, "Set mode");
+            if (ModeIndex == 0) lock (applySync) SetBiosMode(false);
             Changed();
         }
         public void SetFan(FanMode mode, int f1, int f2, bool announce) {
@@ -1099,7 +1160,7 @@ namespace Ohman {
             if (mode == FanMode.Max && S.Fan != FanMode.Max) { maxSince = DateTime.MinValue; fanBeforeMax = S.Fan; }   // saved with S below
             NoteFanMode(mode);
             S.Fan = mode;
-            int ceiling = (mode == FanMode.Turbo6200 || f1 > 57 || f2 > 57) ? 62 : Math.Max(57, P.Curve.Ceiling);
+            int ceiling = (mode == FanMode.Turbo6200 || f1 > 57 || f2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
             S.Fan1 = ClampLevel(f1, ceiling);
             S.Fan2 = ClampLevel(f2, ceiling);
             S.Save();
@@ -1151,8 +1212,7 @@ namespace Ohman {
             try {
                 if (!BiosOk && !Hw.IsDemo) return;
                 
-                bool oghUiRunning = false;
-                try { oghUiRunning = Process.GetProcessesByName("OmenCommandCenter").Length > 0; } catch { }
+                bool oghUiRunning = NativeProc.IsRunning("OmenCommandCenter");
                 
                 if (S.SuppressOgh && !Hw.IsDemo && Supported) {
                     if (oghUiRunning && !oghUiWasRunning) {
@@ -1178,7 +1238,7 @@ namespace Ohman {
                 
                 lock (applySync) {
                     if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) MaxFan(true, "Guard max fan");
-                    Try(delegate { Hw.SetMode(ModeByte, false); }, "Set mode");   // fans are handled by FanTick; this only pins mode and power
+                    SetBiosMode(false);   // fans are handled by FanTick; this only pins mode and power
                     ApplyPowerCore();
                     LastHeartbeat = DateTime.Now;
                 }
@@ -1270,7 +1330,9 @@ namespace Ohman {
                 if (c >= 0 && c < P.Guard.ChassisSafe) chassisScaleKnown = true;
                 bool chassisUsable = P.Verified || chassisScaleKnown;
                 bool hot = (cpuKnown && t >= P.Guard.CpuHot) || (chassisUsable && c >= P.Guard.ChassisHot);
-                bool stalled = cpuKnown && t >= P.Guard.StallCpu && f[0] >= 0 && f[1] >= 0 && (f[0] + f[1]) < P.Guard.StallLevelSum;
+                bool stalled = cpuKnown && t >= P.Guard.StallCpu && (FanCount == 1
+                    ? (f[0] >= 0 && f[0] < Math.Max(4, P.Guard.StallLevelSum / 2))
+                    : (f[0] >= 0 && f[1] >= 0 && (f[0] + f[1]) < P.Guard.StallLevelSum));
                 if ((hot || stalled) && !GuardActive) {
                     GuardActive = true;
                     guardSafeSince = DateTime.MinValue;
@@ -1309,7 +1371,7 @@ namespace Ohman {
                 if (onBattery && !ecoForcedByBattery && ModeIndex != 0) { ecoForcedByBattery = true; modeBeforeBattery = ModeIndex; S.SavedModeOverride = modeBeforeBattery; Say("On battery → Eco"); SetModeCore(0, false); return; }
                 if (!onBattery && ecoForcedByBattery) { ecoForcedByBattery = false; S.SavedModeOverride = -1; SetModeCore(modeBeforeBattery, false); Say("Plugged in → " + ModeName); return; }
             }
-            if (changed) lock (applySync) Try(delegate { Hw.SetMode(ModeByte, false); }, "Set mode");
+            if (changed) lock (applySync) SetBiosMode(false);
         }
 
         // ---------- OGH suppression ----------
@@ -1439,12 +1501,12 @@ namespace Ohman {
         void InitLight() {
             try {
                 Light = Hw.IsDemo ? (ILighting)new DemoLighting() : (BiosOk ? BiosLighting.Detect() : null);   // not !ReadOnly: see TryLight
-                // A per-key board answers the firmware calls and lights nothing by them. Its colours live on the
-                // keyboard's own HID lighting interface, so look for that before giving up on it.
-                if (!Hw.IsDemo && Light != null && Light.Inert) {
+                // A per-key board answers the firmware calls and lights nothing by them, or a USB HID / Dynamic Lighting
+                // keyboard has no 0x20009 BIOS entry: look for a HID LampArray keyboard before giving up.
+                if (!Hw.IsDemo && (Light == null || Light.Inert)) {
                     var la = LampArray.FindKeyboard();
                     if (la != null) Light = new PerKeyLighting(la);
-                    else Log.Write("per-key board with no HID lighting interface we can drive; colours left to Windows");
+                    else if (Light != null && Light.Inert) Log.Write("per-key board with no HID lighting interface we can drive; colours left to Windows");
                 }
                 if (Light == null) return;
                 // One-time repair. Before this build a per-key keyboard was initialised to white for every lamp,
@@ -1528,16 +1590,24 @@ namespace Ohman {
         System.Threading.Timer fx;
         double fxPhase;
         int fxFailures;
+        Rgb[] fxFrame = new Rgb[0], fxScaled = new Rgb[0];
         void StartEffect() { fxFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 120, 120); else fx.Change(120, 120); }
         void StopEffect() { if (fx != null) fx.Change(Timeout.Infinite, Timeout.Infinite); }
         void EffectTick() {
             if (Light == null || S.Light != 1 || S.LightEffect == 0) return;
             if (!Monitor.TryEnter(applySync, 50)) return;
             try {
+                int len = LightColors.Length;
+                if (len == 0) return;
+                if (fxFrame.Length != len) { fxFrame = new Rgb[len]; fxScaled = new Rgb[len]; }
                 fxPhase += 0.12 * SpeedFactor(S.LightSpeed);
-                var frame = new Rgb[LightColors.Length];
-                for (int i = 0; i < frame.Length; i++) frame[i] = EffectFrame(S.LightEffect, fxPhase, LightColors, i);
-                try { var scaled = Scaled(frame); Light.SetColors(scaled); fxFailures = 0; var fh = FrameChanged; if (fh != null) fh(scaled); }
+                double f = Math.Max(0.05, S.LightLevel / 100.0);
+                for (int i = 0; i < len; i++) {
+                    var col = EffectFrame(S.LightEffect, fxPhase, LightColors, i);
+                    fxFrame[i] = col;
+                    fxScaled[i] = col.Scale(f);
+                }
+                try { Light.SetColors(fxScaled); fxFailures = 0; var fh = FrameChanged; if (fh != null) fh(fxScaled); }
                 catch (Exception ex) { if (++fxFailures >= 5) { Log.Write("effect stopped: " + ex.Message); StopEffect(); } }
             } finally { Monitor.Exit(applySync); }
         }

@@ -108,11 +108,11 @@ namespace Ohman {
             // the call fails. We were treating 0x2B as the capability and bailing out on type 0, so every board
             // reporting a standard layout lost its keyboard page before we ever asked whether it had a backlight.
             bool declared = false;
-            try { var d = Bios.Call(CMD, OP_PLATFORM_INFO, new byte[0], 128); if (d.Length > 0) declared = (d[0] & 1) != 0; }
+            try { var d = Bios.Call(CMD, OP_PLATFORM_INFO, Bios.Z4, 128); if (d.Length > 0) declared = (d[0] & 1) != 0; }
             catch (Exception ex) { Log.Write("lighting support probe: " + ex.Message); }
 
             int type = 0;                                  // what both reference implementations assume on failure
-            try { var d = Bios.Call(Bios.CMD_DEFAULT, OP_KBD_TYPE, new byte[0], 4); if (d.Length > 0) type = (sbyte)d[0]; }
+            try { var d = Bios.Call(Bios.CMD_DEFAULT, OP_KBD_TYPE, Bios.Z4, 4); if (d.Length > 0) type = (sbyte)d[0]; }
             catch (Exception ex) { Log.Write("keyboard type query: " + ex.Message + "; assuming standard layout"); }
             if (type < 0) type = 0;                        // -1 arrives as 0xFF and means the same thing as 0 here
 
@@ -312,7 +312,7 @@ namespace Ohman {
 
     /// <summary>Manages built-in and user-customized keyboard lighting presets.</summary>
     public static class LightPresetManager {
-        static readonly string PresetsFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "lighting_presets.json");
+        static readonly string PresetsFile = DataPaths.Resolve("lighting_presets.json");
 
         public static List<LightPreset> GetBuiltIns() {
             return new List<LightPreset> {

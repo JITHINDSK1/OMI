@@ -29,6 +29,12 @@ namespace Ohman {
             LiveDotPen = Freeze(new Pen(Ui.Brush("#FCFAF9"), 2));
         static Pen Freeze(Pen p) { p.Freeze(); return p; }
         static FormattedText[] pctLabels;
+        static readonly int[] PctVals = { 100, 75, 50, 25, 0 };
+        Color lastAc;
+        Brush lastAcBrush;
+        Brush accentFillBrush;
+        Pen linePen, floorPen;
+        FormattedText[] tempLabels;
 
         protected override Size MeasureOverride(Size a) { return new Size(double.IsInfinity(a.Width) ? 400 : a.Width, PillH + PlotH + AxisGap + AxisH); }
         double X0 { get { return LabelW + LabelGap; } }
@@ -69,15 +75,24 @@ namespace Ohman {
         protected override void OnRender(DrawingContext dc) {
             if (face == null) face = new Typeface(Ui.MonoFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
             if (pctLabels == null) {
-                int[] pcts = { 100, 75, 50, 25, 0 };
-                pctLabels = new FormattedText[pcts.Length];
-                for (int i = 0; i < pcts.Length; i++) pctLabels[i] = Text(pcts[i].ToString(CultureInfo.InvariantCulture), 10, Axis);
+                pctLabels = new FormattedText[PctVals.Length];
+                for (int i = 0; i < PctVals.Length; i++) pctLabels[i] = Text(PctVals[i].ToString(CultureInfo.InvariantCulture), 10, Axis);
+            }
+            if (tempLabels == null || tempLabels.Length != Temps.Length) {
+                tempLabels = new FormattedText[Temps.Length];
+                for (int i = 0; i < Temps.Length; i++) tempLabels[i] = Text(Temps[i] + "°", 10.5, Axis);
             }
             Color ac = Ui.Accent.Color;
             var accent = Ui.Accent;
-            int[] pctVals = { 100, 75, 50, 25, 0 };
-            for (int i = 0; i < pctVals.Length; i++) {
-                double y = Math.Round(Y(Ceiling * pctVals[i] / 100.0)) + 0.5;
+            if (ac != lastAc || !ReferenceEquals(accent, lastAcBrush)) {
+                lastAc = ac;
+                lastAcBrush = accent;
+                accentFillBrush = Ui.Brush(Color.FromArgb(0x1F, ac.R, ac.G, ac.B));
+                linePen = new Pen(accent, 2.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                floorPen = Freeze(new Pen(Ui.Brush(Color.FromArgb(0x90, ac.R, ac.G, ac.B)), 1) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) });
+            }
+            for (int i = 0; i < PctVals.Length; i++) {
+                double y = Math.Round(Y(Ceiling * PctVals[i] / 100.0)) + 0.5;
                 dc.DrawLine(GridHPen, new Point(X0, y), new Point(X1, y));
                 var ft = pctLabels[i];
                 dc.DrawText(ft, new Point(LabelW - ft.Width, Math.Min(PillH + PlotH - ft.Height, Math.Max(PillH, y - ft.Height / 2))));
@@ -85,7 +100,7 @@ namespace Ohman {
             for (int i = 0; i < Temps.Length; i++) {
                 double x = Math.Round(X(Temps[i])) + 0.5;
                 dc.DrawLine(GridVPen, new Point(x, PillH), new Point(x, PillH + PlotH));
-                var ft = Text(Temps[i] + "°", 10.5, Axis);
+                var ft = tempLabels[i];
                 double tx = i == 0 ? X0 : i == Temps.Length - 1 ? X1 - ft.Width : x - ft.Width / 2;
                 dc.DrawText(ft, new Point(tx, PillH + PlotH + AxisGap));
             }
@@ -97,12 +112,11 @@ namespace Ohman {
                 g.LineTo(new Point(X1, PillH + PlotH), false, false);
             }
             geo.Freeze();
-            dc.DrawGeometry(Ui.Brush(Color.FromArgb(0x1F, ac.R, ac.G, ac.B)), null, geo);
-            var linePen = new Pen(accent, 2.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            dc.DrawGeometry(accentFillBrush, null, geo);
             for (int i = 1; i < Temps.Length; i++) dc.DrawLine(linePen, new Point(X(Temps[i - 1]), Y(Levels[i - 1])), new Point(X(Temps[i]), Y(Levels[i])));
             if (UserFloor > Floor) {
                 double y = Math.Round(Y(Math.Min(Ceiling, UserFloor))) + 0.5;
-                dc.DrawLine(new Pen(Ui.Brush(Color.FromArgb(0x90, ac.R, ac.G, ac.B)), 1) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) }, new Point(X0, y), new Point(X1, y));
+                dc.DrawLine(floorPen, new Point(X0, y), new Point(X1, y));
             }
             if (!ReadOnly)
                 for (int i = 0; i < Temps.Length; i++) {

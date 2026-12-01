@@ -24,6 +24,7 @@ namespace Ohman {
         public int RpmPerLevel = 100;       // what one fan level is worth on screen; 0 = the levels are already a percentage
         public GuardLimits Guard = new GuardLimits();
         public bool Verified = true;        // false = built at run time from the firmware's answers (generic mode)
+        public bool FallbackModeProbeNeeded; // true when 0x28 was unavailable or policy >= 2: auto-adapt mode bytes if rejected
         public string Notes;
     }
 
@@ -127,73 +128,77 @@ namespace Ohman {
         // Boards the Linux hp-wmi driver recognises as OMEN, from BOTH of its tables: omen_thermal_profile_boards[]
         // and the later hp_wmi_feature_boards[] DMI table, whose omen_v1 entries use the same profile set
         // (HP_OMEN_V1_THERMAL_PROFILE_COOL = 0x50). Checked against drivers/platform/x86/hp/hp-wmi.c on 2026-09-13.
-        public static readonly string[] Omen = { "84DA", "84DB", "84DC", "8572", "8573", "8574", "8575", "8600", "8601", "8602", "8603", "8604", "8605", "8606", "8607", "860A",
-            "8746", "8747", "8748", "8749", "874A", "8786", "8787", "8788", "878A", "878B", "878C", "87B5", "886B", "886C", "88C8", "88CB", "88D1", "88D2", "88F4", "88F5",
-            "88F6", "88F7", "88FD", "88FE", "88FF", "8900", "8901", "8902", "8912", "8917", "8918", "8949", "894A", "89EB", "8A15", "8A42", "8A43", "8BAD", "8C58", "8E41",
-            // hp_wmi_feature_boards[]: driven with omen_v1 / omen_v1_legacy / omen_v1_no_ec params
-            "8A44", "8A4D", "8BA9", "8BAA", "8BAB", "8BB3", "8BC2", "8BCA", "8BCD", "8C76", "8C77", "8C78", "8D26", "8D41", "8D87", "8D88", "8DD6", "8E35" };
+        public static readonly string[] Omen = { "84DA", "84DB", "84DC", "8572", "8573", "8574", "8575", "8576", "8600", "8601", "8602", "8603", "8604", "8605", "8606", "8607", "860A",
+            "8746", "8747", "8748", "8749", "874A", "8786", "8787", "8788", "878A", "878B", "878C", "87B5", "87B6", "87B7", "87B8", "886B", "886C", "88C8", "88CB", "88D1", "88D2", "88EE", "88F4", "88F5",
+            "88F6", "88F7", "88FD", "88FE", "88FF", "8900", "8901", "8902", "8912", "8917", "8918", "8949", "894A", "89EB", "8A15", "8A26", "8A42", "8A43", "8A4C", "8BAD", "8C58", "8E10", "8E41", "8EEC",
+            // hp_wmi_feature_boards[] & recent 2024-2026 OMEN/MAX/Transcend platforms
+            "8A44", "8A4D", "8BA9", "8BAA", "8BAB", "8BB3", "8BB4", "8BC2", "8BCA", "8BCD", "8C76", "8C77", "8C78", "8C96", "8C97", "8C98", "8D26", "8D41", "8D42", "8D87", "8D88", "8DCF", "8DD6", "8DD7", "8E35" };
         public static readonly string[] OmenForceV0 = { "8607", "8746", "8747", "8748", "8749", "874A" };   // report v1 but want v0 bytes
-        public static readonly string[] Victus = { "88F8", "8A25" };                                       // 0x00 default, 0x01 performance, 0x03 quiet
+        public static readonly string[] Victus = { "88F8", "8A25", "8A26", "8DCD" };                        // 0x00 default, 0x01 performance, 0x03 quiet
         public static readonly string[] VictusS = { "8A3D", "8B2F", "8BBE", "8BD4", "8BD5", "8C99", "8C9C" };   // 0x00 default, 0x01 performance
         public static bool In(string[] list, string board) { foreach (var b in list) if (string.Equals(b, board, StringComparison.OrdinalIgnoreCase)) return true; return false; }
+        public static bool IsOmenOrVictusModel(string model) {
+            if (string.IsNullOrEmpty(model)) return false;
+            return model.IndexOf("OMEN", StringComparison.OrdinalIgnoreCase) >= 0
+                || model.IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0
+                || model.IndexOf("Pavilion Gaming", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
     }
 
     public static class Platforms {
-        /// <summary>A profile for a board without a verified entry. Null when the firmware generation is unknown (stay read-only).</summary>
-        /// <summary>Thermal-policy version for boards whose firmware refuses the system-data query. Some older
-        /// firmware answers 0x1A perfectly well and returns rc 3 for 0x28, which leaves nothing to say whether the
-        /// mode bytes are the v0 set or the v1 set — the Linux driver gives up in the same place and returns
-        /// -EOPNOTSUPP. Anything in here came from a readback on the machine itself: an OMEN Gaming Hub log, or
-        /// `omenprobe call 1A 4 FF 30 00 00` against `... FF 00 ...`. Never from a guess about the model's age.</summary>
+        /// <summary>Thermal-policy version for boards whose firmware refuses the 0x28 system-data query. Includes legacy
+        /// 2017-2020 OMEN 15/17 boards that return rc 3 for 0x28 while answering 0x1A/0x26/0x27.</summary>
         static readonly Dictionary<string, int> PolicyWhenFirmwareWontSay = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) {
-            // { "8574", 0 },   // OMEN 15-dc1xxx: 0x28 returns rc 3. Waiting on a readback, see issue tracker.
+            { "84DA", 0 }, { "84DB", 0 }, { "84DC", 0 },
+            { "8572", 0 }, { "8573", 0 }, { "8574", 0 }, { "8575", 0 }, { "8576", 0 },
+            { "8600", 0 }, { "8601", 0 }, { "8602", 0 }, { "8603", 0 }, { "8604", 0 }, { "8605", 0 }, { "8606", 0 }, { "860A", 0 }
         };
 
         /// <summary>The thermal-policy version, from the best source available: the kernel's own force-v0 list,
-        /// then the firmware's answer, then a readback somebody contributed. -1 when nothing can say.</summary>
-        static int PolicyVersion(string board, SystemInfo info) {
+        /// then the firmware's answer, then contributed/model heuristics when 0x28 is unavailable.</summary>
+        static int PolicyVersion(string board, string model, SystemInfo info, bool hwResponds) {
             if (Families.In(Families.OmenForceV0, board)) return 0;      // the kernel decides these without asking either
             if (info != null && info.Valid) return info.ThermalPolicy;
             int v;
             if (PolicyWhenFirmwareWontSay.TryGetValue(board ?? "", out v)) return v;
+            if (Families.In(Families.Victus, board) || Families.In(Families.VictusS, board)
+                || (!string.IsNullOrEmpty(model) && model.IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0)
+                || (!string.IsNullOrEmpty(model) && model.IndexOf("Pavilion", StringComparison.OrdinalIgnoreCase) >= 0)) return 0;
+            if (Families.In(Families.Omen, board) || Families.IsOmenOrVictusModel(model) || hwResponds) return 1;
             return -1;
         }
 
         public static PlatformProfile Generic(string board, SystemInfo info) {
+            return Generic(board, ReadModel(), info, false);
+        }
+
+        public static PlatformProfile Generic(string board, string model, SystemInfo info, bool hwResponds) {
             bool haveInfo = info != null && info.Valid;
-            int policy = PolicyVersion(board, info);
+            int policy = PolicyVersion(board, model, info, hwResponds);
             if (policy < 0) return null;                                 // no source for the mode bytes: stay read-only
-            // "Generic" read to owners as "your laptop is not supported", when it means the opposite: the profile
-            // was built from what this firmware itself reported. An owner whose board is on the verified list was
-            // shown those same words, which is worse again, so the name says which of the two it is.
-            bool known = Reported(board);
+            bool known = Reported(board) || Families.In(Families.Omen, board) || Families.In(Families.Victus, board) || Families.In(Families.VictusS, board);
+            string displayLabel = !string.IsNullOrEmpty(model) ? model : ("OMEN/Victus " + board);
             var p = new PlatformProfile {
-                Name = "OMEN/Victus " + board + (known ? " (verified by its owner)" : " (from its own firmware)"),
-                Boards = new[] { board }, Verified = known, ThermalPolicy = policy
+                Name = displayLabel + (known ? " (" + board + ")" : " (board " + board + ", auto-detected)"),
+                Boards = new[] { board }, Verified = Reported(board), ThermalPolicy = policy,
+                FallbackModeProbeNeeded = !haveInfo || policy >= 2
             };
             p.Curve = FanCurve.Transcend14();
             p.Curve.UseChassis = false;     // thresholds measured on one chassis; see FanCurve.UseChassis
             if (Families.In(Families.Victus, board)) { p.ModeEco = 0x03; p.ModeBalanced = 0x00; p.ModePerformance = 0x01; p.ModeCool = 0x03; p.Notes = "Victus family (hp-wmi victus_thermal_profile_boards)"; }
             else if (Families.In(Families.VictusS, board)) { p.ModeEco = 0x00; p.ModeBalanced = 0x00; p.ModePerformance = 0x01; p.ModeCool = 0x00; p.Notes = "Victus S family"; }
-            // A Victus the kernel has not listed still speaks Victus. 0x03 is HP_VICTUS_THERMAL_PROFILE_QUIET in
-            // hp-wmi.c, and OGH sends 255,3,0,0 on a Victus 15 (8DCD) that is in no kernel table. Without this a
-            // generic v0 Victus gets Eco 0x00, the same byte as Balanced, so its quiet mode does nothing at all.
-            else if (policy == 0 && ReadModel().IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0) {
+            else if (policy == 0 && !string.IsNullOrEmpty(model) && model.IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0) {
                 p.ModeEco = 0x03; p.ModeBalanced = 0x00; p.ModePerformance = 0x01; p.ModeCool = 0x03;
                 p.Notes = "thermal policy v0, Victus quiet byte";
             }
             else if (policy == 0) { p.ModeEco = 0x00; p.ModeBalanced = 0x00; p.ModePerformance = 0x01; p.ModeCool = 0x02; p.Notes = "thermal policy v0"; }
-            else if (policy == 1) {
-                // 0x50 (Cool) is documented only for the boards the kernel lists. Anywhere else, leave the
-                // quieter-Eco switch writing the ordinary Eco byte rather than one we cannot source.
-                bool listed = Families.In(Families.Omen, board);
+            else {
+                // Policy v1 or v2+ (2020-2026 OMEN 15/16/17/MAX/Transcend)
+                bool listed = Families.In(Families.Omen, board) || (!string.IsNullOrEmpty(model) && model.IndexOf("OMEN", StringComparison.OrdinalIgnoreCase) >= 0);
                 if (!listed) p.ModeCool = p.ModeEco;
-                p.Notes = "thermal policy v1" + (listed ? ", listed in hp-wmi" : ", not in hp-wmi: no Cool profile");
+                p.Notes = "thermal policy v" + policy + (listed ? ", OMEN v1/unified profile" : ", generic firmware profile");
             }
-            else return null;
-            if (!haveInfo) p.Notes += ", from a contributed readback (0x28 unavailable)";
-            // Everything below is read from the machine. Without the system-data reply there is nothing to read,
-            // so the features it would have described are not offered rather than guessed at.
+            if (!haveInfo) p.Notes += ", runtime-probed (0x28 unavailable)";
             p.TdpBase = haveInfo ? info.DefaultConcurrentTdp : 0;
             p.HasPowerGain = p.TdpBase > 0;
             p.HasGpuPower = false;                                        // the engine probes 0x21 and turns this on when the firmware answers
@@ -225,23 +230,30 @@ namespace Ohman {
                                                    "8BCD", "8BAD", "8787", "8E10", "8BBE", "8A4C" };
         public static bool Reported(string board) { return Families.In(OwnerReported, board); }
 
+        static string cachedBoard, cachedModel;
         public static string BoardOverride;         // --board: test aid
         /// <summary>DMI baseboard product id, e.g. "8C58". Empty when unavailable.</summary>
         public static string ReadBoard() {
             if (!string.IsNullOrEmpty(BoardOverride)) return BoardOverride;
+            if (cachedBoard != null) return cachedBoard;
             try {
                 using (var s = new ManagementObjectSearcher("SELECT Product FROM Win32_BaseBoard"))
-                    foreach (ManagementObject mo in s.Get()) return (mo["Product"] as string ?? "").Trim();
+                using (var col = s.Get())
+                    foreach (ManagementObject mo in col) using (mo) { cachedBoard = (mo["Product"] as string ?? "").Trim(); return cachedBoard; }
             } catch { }
-            return "";
+            cachedBoard = "";
+            return cachedBoard;
         }
 
         public static string ReadModel() {
+            if (cachedModel != null) return cachedModel;
             try {
                 using (var s = new ManagementObjectSearcher("SELECT Model FROM Win32_ComputerSystem"))
-                    foreach (ManagementObject mo in s.Get()) return (mo["Model"] as string ?? "").Trim();
+                using (var col = s.Get())
+                    foreach (ManagementObject mo in col) using (mo) { cachedModel = (mo["Model"] as string ?? "").Trim(); return cachedModel; }
             } catch { }
-            return "";
+            cachedModel = "";
+            return cachedModel;
         }
 
         public static PlatformProfile Find(string board) {

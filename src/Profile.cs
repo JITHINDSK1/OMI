@@ -95,9 +95,7 @@ namespace Ohman {
         int preBoostMode = 1;
         FanMode preBoostFanMode = FanMode.Auto;
         int preBoostFanRpm = 33;
-
-        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+        int bgScanTick;
 
         public event Action ProfilesChanged;
         public event Action ActiveProfileChanged;
@@ -279,9 +277,15 @@ namespace Ohman {
                 if (isAutoBoosted) RestorePreBoost();
                 return;
             }
+            bool anyEnabled = false;
+            foreach (var t in cur.Triggers) { if (t.Enabled) { anyEnabled = true; break; } }
+            if (!anyEnabled) {
+                if (isAutoBoosted) RestorePreBoost();
+                return;
+            }
 
-            // Check foreground process
-            string fgProcess = GetForegroundProcessName();
+            // Check foreground process (fast, PID-cached Win32 lookup)
+            string fgProcess = NativeProc.GetForegroundProcessName();
 
             AppTrigger matchedTrigger = null;
             if (!string.IsNullOrEmpty(fgProcess)) {
@@ -293,10 +297,11 @@ namespace Ohman {
                 }
             }
 
-            // Fallback: Check if any trigger process is actively running in background
-            if (matchedTrigger == null) {
+            // Fallback: Check if any trigger process is running in background (every 3rd tick = 4.5s, zero handle leak)
+            bgScanTick++;
+            if (matchedTrigger == null && (bgScanTick % 3 == 0 || isAutoBoosted)) {
                 foreach (var t in cur.Triggers) {
-                    if (t.Enabled && IsProcessRunning(t.ProcessName)) {
+                    if (t.Enabled && NativeProc.IsRunning(t.ProcessName)) {
                         matchedTrigger = t;
                         break;
                     }
@@ -324,7 +329,7 @@ namespace Ohman {
 
                     if (flashCallback != null) {
                         string name = string.IsNullOrEmpty(matchedTrigger.DisplayName) ? matchedTrigger.ProcessName : matchedTrigger.DisplayName;
-                        flashCallback("Auto-Boost: " + name, "Fans boosted to " + (matchedTrigger.TargetFanRpm * 100) + " RPM", matchedTrigger.TargetModeIndex, 2500);
+                        flashCallback("Auto-Boost: " + name, "Fans boosted to " + engine.Rpm(matchedTrigger.TargetFanRpm), matchedTrigger.TargetModeIndex, 2500);
                     }
                 }
             } else {
@@ -349,47 +354,8 @@ namespace Ohman {
             }
         }
 
-        static string GetForegroundProcessName() {
-            try {
-                IntPtr hwnd = GetForegroundWindow();
-                if (hwnd == IntPtr.Zero) return "";
-                uint pid;
-                GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == 0) return "";
-                using (var p = Process.GetProcessById((int)pid)) {
-                    return p.ProcessName;
-                }
-            } catch {
-                return "";
-            }
-        }
-
-        static bool IsProcessRunning(string procName) {
-            if (string.IsNullOrEmpty(procName)) return false;
-            try {
-                string stem = procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? procName.Substring(0, procName.Length - 4) : procName;
-                var list = Process.GetProcessesByName(stem);
-                return list != null && list.Length > 0;
-            } catch {
-                return false;
-            }
-        }
-
         #region File Persistence (profiles.json)
-        static string ProfilesFile {
-            get {
-                string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles.json");
-                try {
-                    // Test write access
-                    using (FileStream fs = File.Open(local, FileMode.OpenOrCreate, FileAccess.Write)) { }
-                    return local;
-                } catch {
-                    string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ohman");
-                    if (!Directory.Exists(appData)) Directory.CreateDirectory(appData);
-                    return Path.Combine(appData, "profiles.json");
-                }
-            }
-        }
+        static string ProfilesFile { get { return DataPaths.Resolve("profiles.json"); } }
 
         public void Save() {
             try {

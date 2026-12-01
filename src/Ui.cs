@@ -210,13 +210,17 @@ namespace Ohman {
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
         [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
         [DllImport("psapi.dll")] static extern int EmptyWorkingSet(IntPtr hwProc);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+
+        System.Threading.Timer bgTrimTimer;
 
         public static void TrimMemory() {
             try {
-                GC.Collect(2, GCCollectionMode.Forced, true);
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
                 GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Forced, true);
-                var h = Process.GetCurrentProcess().Handle;
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                IntPtr h = GetCurrentProcess();
                 SetProcessWorkingSetSize(h, (IntPtr)(-1), (IntPtr)(-1));
                 EmptyWorkingSet(h);
             } catch { }
@@ -327,6 +331,14 @@ namespace Ohman {
             // may never be shown at all, and without a handle there is nowhere to register a hotkey or to hook
             // WM_HOTKEY: every hotkey was silently dead after a reboot.
             new WindowInteropHelper(this).EnsureHandle();
+            bgTrimTimer = new System.Threading.Timer(delegate {
+                if (exiting) return;
+                try {
+                    using (var cp = Process.GetCurrentProcess()) {
+                        if (cp.WorkingSet64 > 18L * 1024L * 1024L) TrimMemory();
+                    }
+                } catch { }
+            }, null, 3500, 30000);
         }
 
         // ---------- construction ----------
@@ -576,11 +588,16 @@ namespace Ohman {
         }
 
         void UpdateFanSliderLimits() {
-            int maxLevel = (E.S.Fan == FanMode.Turbo6200 || E.S.Fan1 > 57 || E.S.Fan2 > 57) ? 62 : 57;
+            bool pctModel = E.P != null && E.P.RpmPerLevel <= 0;
+            int maxLevel = pctModel
+                ? Math.Max(100, E.P.Curve.Ceiling)
+                : ((E.S.Fan == FanMode.Turbo6200 || E.S.Fan1 > 57 || E.S.Fan2 > 57) ? Math.Max(62, E.P.Curve.Ceiling) : Math.Max(57, E.P.Curve.Ceiling));
             if (slFan1 != null) slFan1.Maximum = maxLevel;
             if (slFan2 != null) slFan2.Maximum = maxLevel;
             if (txtTableMaxNote != null) {
-                if (E.S.Fan == FanMode.Turbo6200 || E.S.Fan1 > 57 || E.S.Fan2 > 57) {
+                if (pctModel) {
+                    txtTableMaxNote.Text = "Percentage-based firmware: Fan speed adjustable 0% – " + maxLevel + "%.";
+                } else if (E.S.Fan == FanMode.Turbo6200 || E.S.Fan1 > 57 || E.S.Fan2 > 57) {
                     txtTableMaxNote.Text = "⚡ Heat Wipe Overdrive: Fan ceiling unlocked to 6,200 RPM (129.2%).";
                 } else {
                     txtTableMaxNote.Text = "⚡ High-Performance Control: Fan speed fully adjustable up to 5,700 RPM (118.75%).";
@@ -962,10 +979,11 @@ namespace Ohman {
         void BuildIcons() {
             for (int i = 0; i < 4; i++) icons[i] = MakeIcon(Ui.ModeColor(i), 32);     // tray: 32 px, the mark fills the box
         }
+        static readonly SD.FontFamily MarkFontFamily = new SD.FontFamily("Segoe UI");
         void SetAppIcon(int mode) {
             try {
                 if (appIcons[mode] == null)
-                    using (var big = MakeIcon(Ui.ModeColor(mode), 256))
+                    using (var big = MakeIcon(Ui.ModeColor(mode), 64))
                         appIcons[mode] = Imaging.CreateBitmapSourceFromHIcon(big.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                 Icon = appIcons[mode];
             } catch { }
@@ -998,9 +1016,8 @@ namespace Ohman {
                 if (label == null) return bmp;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 float em = size * (label.Length >= 3 ? 0.46f : 0.68f);
-                using (var path = new System.Drawing.Drawing2D.GraphicsPath())
-                using (var family = new SD.FontFamily("Segoe UI")) {
-                    path.AddString(label, family, (int)SD.FontStyle.Bold, em, new SD.PointF(0, 0), SD.StringFormat.GenericTypographic);
+                using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
+                    path.AddString(label, MarkFontFamily, (int)SD.FontStyle.Bold, em, new SD.PointF(0, 0), SD.StringFormat.GenericTypographic);
                     var bounds = path.GetBounds();
                     using (var m = new System.Drawing.Drawing2D.Matrix()) { m.Translate(mid - bounds.X - bounds.Width / 2, mid - bounds.Y - bounds.Height / 2); path.Transform(m); }
                     // White, not the card colour. On paper a dark glyph has the better contrast ratio against all
@@ -1340,7 +1357,7 @@ namespace Ohman {
             var page = pages[(int)cur];
             if (page == null || pageHost.Width <= 0) return 0;
             page.Measure(new Size(pageHost.Width, double.PositiveInfinity));
-            return page.DesiredSize.Height;
+            return 38 + page.DesiredSize.Height;
         }
         void StopMorph() {
             if (!morphing) return;
@@ -1570,10 +1587,20 @@ namespace Ohman {
             E.S.LightLevel = p.Level;
 
             if (!string.IsNullOrEmpty(p.Colors)) {
-                E.S.LightColors = p.Colors;
-                var cols = Engine.ParseColors(p.Colors, E.Light != null ? E.Light.Zones : 4);
+                int zones = E.Light != null ? Math.Max(1, E.Light.Zones) : 4;
+                var cols = Engine.ParseColors(p.Colors, zones);
+                if (cols == null) {
+                    var parts = p.Colors.Split(',');
+                    var parsed = new List<Rgb>();
+                    foreach (var s in parts) { Rgb c; if (Rgb.TryParse(s.Trim(), out c)) parsed.Add(c); }
+                    if (parsed.Count > 0) {
+                        cols = new Rgb[zones];
+                        for (int i = 0; i < zones; i++) cols[i] = parsed[i % parsed.Count];
+                    }
+                }
                 if (cols != null) {
                     E.LightColors = cols;
+                    E.S.LightColors = Engine.JoinColors(cols);
                 }
             }
 
@@ -1627,6 +1654,10 @@ namespace Ohman {
             ShowToast("Applied lighting preset: " + p.Name, false);
         }
 
+        static readonly Brush PresetActiveBg = Ui.Brush("#2A2622"), PresetIdleBg = Ui.Brush("#161412"),
+            PresetIdleBorder = Ui.Brush("#332E29"), PresetHoverBorder = Ui.Brush("#554F49"),
+            PresetTextFg = Ui.Brush("#DDD"), PresetTagFg = Ui.Brush("#888"), PresetDelFg = Ui.Brush("#777");
+
         void RenderLightPresets() {
             if (pnlLightPresets == null) return;
             pnlLightPresets.Children.Clear();
@@ -1640,8 +1671,8 @@ namespace Ohman {
                 }
 
                 var chip = new Border {
-                    Background = isCurrent ? Ui.Brush("#2A2622") : Ui.Brush("#161412"),
-                    BorderBrush = isCurrent ? Ui.Accent : Ui.Brush("#332E29"),
+                    Background = isCurrent ? PresetActiveBg : PresetIdleBg,
+                    BorderBrush = isCurrent ? Ui.Accent : PresetIdleBorder,
                     BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(10, 6, 10, 6),
@@ -1657,11 +1688,13 @@ namespace Ohman {
                 } catch {
                     dotColor = Color.FromRgb(0, 229, 255);
                 }
+                var dotBrush = new SolidColorBrush(dotColor);
+                dotBrush.Freeze();
                 var dot = new Border {
                     Width = 11,
                     Height = 11,
                     CornerRadius = new CornerRadius(5.5),
-                    Background = new SolidColorBrush(dotColor),
+                    Background = dotBrush,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 7, 0)
                 };
@@ -1671,7 +1704,7 @@ namespace Ohman {
                     Text = preset.Name,
                     FontSize = 11.5,
                     FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
-                    Foreground = isCurrent ? Brushes.White : Ui.Brush("#DDD"),
+                    Foreground = isCurrent ? Brushes.White : PresetTextFg,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 stack.Children.Add(txt);
@@ -1681,7 +1714,7 @@ namespace Ohman {
                     var fxTag = new TextBlock {
                         Text = " \u00b7 " + fx,
                         FontSize = 10,
-                        Foreground = Ui.Brush("#888"),
+                        Foreground = PresetTagFg,
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     stack.Children.Add(fxTag);
@@ -1689,7 +1722,7 @@ namespace Ohman {
                     var offTag = new TextBlock {
                         Text = " \u00b7 Off",
                         FontSize = 10,
-                        Foreground = Ui.Brush("#888"),
+                        Foreground = PresetTagFg,
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     stack.Children.Add(offTag);
@@ -1699,14 +1732,14 @@ namespace Ohman {
                     var btnDel = new TextBlock {
                         Text = " \u00d7",
                         FontSize = 13,
-                        Foreground = Ui.Brush("#777"),
+                        Foreground = PresetDelFg,
                         VerticalAlignment = VerticalAlignment.Center,
                         Margin = new Thickness(6, -1, 0, 0),
                         Cursor = Cursors.Hand,
                         ToolTip = "Delete preset"
                     };
                     btnDel.MouseEnter += delegate { btnDel.Foreground = Brushes.Red; };
-                    btnDel.MouseLeave += delegate { btnDel.Foreground = Ui.Brush("#777"); };
+                    btnDel.MouseLeave += delegate { btnDel.Foreground = PresetDelFg; };
                     btnDel.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e) {
                         e.Handled = true;
                         DeleteLightPreset(preset);
@@ -1717,10 +1750,10 @@ namespace Ohman {
                 chip.Child = stack;
 
                 chip.MouseEnter += delegate {
-                    if (!isCurrent) chip.BorderBrush = Ui.Brush("#554F49");
+                    if (!isCurrent) chip.BorderBrush = PresetHoverBorder;
                 };
                 chip.MouseLeave += delegate {
-                    if (!isCurrent) chip.BorderBrush = Ui.Brush("#332E29");
+                    if (!isCurrent) chip.BorderBrush = PresetIdleBorder;
                 };
 
                 chip.MouseLeftButtonUp += delegate {
@@ -1944,7 +1977,7 @@ namespace Ohman {
                 manPct1.Text = Pct(S.Fan1).TrimEnd('%');
                 manPct2.Text = Pct(S.Fan2).TrimEnd('%');
                 manSub1.Text = E.Rpm(S.Fan1) + " · CPU fan";
-                manSub2.Text = E.Rpm(S.Fan2) + " · GPU fan";
+                manSub2.Text = E.FanCount == 1 ? "Single-fan system" : E.Rpm(S.Fan2) + " · GPU fan";
                 if (emeBadge != null) emeBadge.Visibility = E.IsEme ? Visibility.Visible : Visibility.Collapsed;
                 if (emeFanBadge != null) emeFanBadge.Visibility = E.IsEme ? Visibility.Visible : Visibility.Collapsed;
                 if (batteryFanBanner != null && txtBatteryFanBanner != null) {
@@ -3150,7 +3183,7 @@ namespace Ohman {
                         lastFans = f;
                         if (needTemp) {
                             bigFan1.Text = Level(f[0]);
-                            bigFan2.Text = Level(f[1]);
+                            bigFan2.Text = E.FanCount == 1 ? "--" : Level(f[1]);
                             UpdateFanStatus();
                             if (cur == Page.Fans) UpdateMaxBlock();
                         }
@@ -3568,10 +3601,12 @@ namespace Ohman {
             if (exiting) return;
             exiting = true;
             if (resetting) { try { E.S.Delete(); } catch { } } else { try { E.S.Save(); } catch { } }
+            try { if (bgTrimTimer != null) bgTrimTimer.Dispose(); } catch { }
             try { UnregisterHotkeys(); } catch { }
             try { uiTimer.Stop(); } catch { }
             try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerMode; } catch { }
             try { if (tray != null) { tray.Visible = false; tray.Dispose(); } } catch { }
+            try { for (int i = 0; i < icons.Length; i++) if (icons[i] != null) { IntPtr h = icons[i].Handle; icons[i].Dispose(); DestroyIcon(h); icons[i] = null; } } catch { }
             try { if (osd != null) osd.Close(); } catch { }
             try { if (overlay != null) overlay.Close(); } catch { }
             try { if (trayTempIcon != null) { IntPtr h = trayTempIcon.Handle; trayTempIcon.Dispose(); DestroyIcon(h); } } catch { }
