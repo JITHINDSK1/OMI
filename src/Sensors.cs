@@ -1,8 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
-// Ohman — extra sensors that do not need the BIOS: ACPI thermal zone + CPU utilisation (perf counters)
-// and NVIDIA GPU stats via nvidia-smi. All reads are best-effort and never throw.
+// Ohman — extra sensors via zero-allocation native Windows PDH + Win32 APIs (no .NET PerformanceCounter overhead)
+// and NVIDIA GPU stats via nvidia-smi (with Windows GPU Adapter Memory fallback). All reads are best-effort.
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -14,18 +13,50 @@ namespace Ohman {
 
     public sealed class SensorSnapshot {
         public double CpuTemp = double.NaN, CpuLoad = double.NaN, CpuMhz = double.NaN, CpuWatts = double.NaN;
-        public DateTime GpuRead = DateTime.MinValue;      // when the GPU numbers below were actually measured
+        public DateTime GpuRead = DateTime.MinValue;
         public double GpuTemp = double.NaN, GpuLoad = double.NaN, GpuWatts = double.NaN, GpuMhz = double.NaN;
         public double RamUsedGb = double.NaN, RamTotalGb = double.NaN, RamPercent = double.NaN;
         public double VramUsedMb = double.NaN, VramTotalMb = double.NaN;
         public bool OnBattery;
         public int BatteryPercent = -1;
+
+        public void Reset() {
+            CpuTemp = CpuLoad = CpuMhz = CpuWatts = double.NaN;
+            GpuRead = DateTime.MinValue;
+            GpuTemp = GpuLoad = GpuWatts = GpuMhz = double.NaN;
+            RamUsedGb = RamTotalGb = RamPercent = double.NaN;
+            VramUsedMb = VramTotalMb = double.NaN;
+            OnBattery = false;
+            BatteryPercent = -1;
+        }
     }
 
     public sealed class Sensors : IDisposable {
-        PerformanceCounter[] thermals = new PerformanceCounter[0];
-        PerformanceCounter cpuUtil, cpuFreq, cpuPerf, cpuPower;
-        PerformanceCounter gpuMemCounter;
+        const uint PDH_FMT_DOUBLE = 0x00000200;
+        const int PDH_MORE_DATA = unchecked((int)0x800007D2);
+        const int PDH_ITEM_SIZE = 24; // 64-bit PDH_FMT_COUNTERVALUE_ITEM_W (IntPtr szName + PDH_FMT_COUNTERVALUE)
+
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhOpenQuery(string szDataSource, IntPtr dwUserData, out IntPtr phQuery);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhAddEnglishCounterW(IntPtr hQuery, string szFullCounterPath, IntPtr dwUserData, out IntPtr phCounter);
+        [DllImport("pdh.dll")] static extern int PdhCollectQueryData(IntPtr hQuery);
+        [DllImport("pdh.dll")] static extern int PdhGetFormattedCounterValue(IntPtr hCounter, uint dwFormat, out uint lpdwType, out PDH_FMT_COUNTERVALUE pValue);
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhGetFormattedCounterArrayW(IntPtr hCounter, uint dwFormat, ref uint lpdwBufferSize, out uint lpdwItemCount, IntPtr ItemBuffer);
+        [DllImport("pdh.dll")] static extern int PdhCloseQuery(IntPtr hQuery);
+        [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out ulong idleTime, out ulong kernelTime, out ulong userTime);
+
+        [StructLayout(LayoutKind.Explicit, Size = 16)]
+        struct PDH_FMT_COUNTERVALUE {
+            [FieldOffset(0)] public uint CStatus;
+            [FieldOffset(8)] public double doubleValue;
+        }
+
+        IntPtr pdhQuery, hTemp, hUtil, hFreq, hPerf, hPkg, hGpuMem;
+        IntPtr pdhBuf;
+        uint pdhBufSz;
+        double cachedBaseFreq = double.NaN;
+        ulong prevIdle, prevKernel, prevUser;
+        bool hasPrevTimes;
+
         double fallbackVramTotalMb = double.NaN;
         bool hasNvidiaGpu;
         ManagementObjectSearcher wmiTempSearcher;
@@ -33,66 +64,41 @@ namespace Ohman {
         string nvsmi;
         ProcessStartInfo nvPsi;
         int nvFail;
-        // Asking nvidia-smi anything wakes the discrete GPU. On a hybrid laptop, asking every few seconds stops it
-        // ever reaching its deepest idle state, which costs several watts and shows up as a warmer chassis and busier
-        // fans. So: ask at the normal rate while the GPU is doing something, and back off hard once it goes quiet.
         int gpuQuiet;
         DateTime lastNv = DateTime.MinValue;
-        public volatile bool SkipGpu;                 // set by the UI when the machine is running on the iGPU alone
+        public volatile bool SkipGpu;
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
         readonly object sync = new object();
+        readonly SensorSnapshot[] snaps = { new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot() };
+        int snapIdx;
         SensorSnapshot last = new SensorSnapshot();
         readonly MEMORYSTATUSEX memStat = new MEMORYSTATUSEX();
         Thread worker;
         volatile bool stop;
         volatile int intervalMs = 2000;
-        // Sleeping in 100 ms steps to stay responsive to Stop() costs ten timer interrupts a second for the life of
-        // the process, which is enough to keep the package out of its deeper idle states. One wait for the whole
-        // interval costs one, and the event still ends it immediately.
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         public event Action<SensorSnapshot> Updated;
 
         public Sensors() { }
 
-        /// <summary>Counter setup takes seconds the first time; it runs on the worker so the window is not held back.</summary>
+        static IntPtr AddCounter(IntPtr q, string path) {
+            IntPtr c;
+            return PdhAddEnglishCounterW(q, path, IntPtr.Zero, out c) == 0 ? c : IntPtr.Zero;
+        }
+
         void InitCounters() {
             try {
-                // Machines expose several ACPI thermal zones and the order means nothing: one is as likely to be
-                // a skin sensor, or a constant, as the processor. Keep every zone that reads like a temperature
-                // and take the hottest on each poll; a wrong choice blinds the curve and the thermal guard alike.
-                //
-                // This did NOT fix "CPU stuck at 28 degrees". Choosing a zone once was a real bug, but the owners
-                // still reporting it have exactly one zone and it reads a constant, so there is nothing here to
-                // choose between. That needs a temperature source other than the ACPI zones.
-                var cat = new PerformanceCounterCategory("Thermal Zone Information");
-                string[] inst = cat.GetInstanceNames();
-                Array.Sort(inst);
-                var live = new List<PerformanceCounter>();
-                foreach (string name in inst) {
-                    PerformanceCounter c = null;
-                    try {
-                        c = new PerformanceCounter("Thermal Zone Information", "Temperature", name, true);
-                        double k = c.NextValue();
-                        if (k < 283 || k > 398) { c.Dispose(); continue; }     // 10 C to 125 C; anything else is not a temperature
-                        live.Add(c);
-                    } catch { if (c != null) try { c.Dispose(); } catch { } }
+                if (PdhOpenQuery(null, IntPtr.Zero, out pdhQuery) == 0 && pdhQuery != IntPtr.Zero) {
+                    hTemp = AddCounter(pdhQuery, @"\Thermal Zone Information(*)\Temperature");
+                    hUtil = AddCounter(pdhQuery, @"\Processor Information(_Total)\% Processor Utility");
+                    hFreq = AddCounter(pdhQuery, @"\Processor Information(_Total)\Processor Frequency");
+                    hPerf = AddCounter(pdhQuery, @"\Processor Information(_Total)\% Processor Performance");
+                    hPkg = AddCounter(pdhQuery, @"\Energy Meter(*)\Power");
+                    pdhBufSz = 4096;
+                    pdhBuf = Marshal.AllocHGlobal((int)pdhBufSz);
                 }
-                thermals = live.ToArray();
-                if (thermals.Length > 0) Log.Write("thermal zones: " + thermals.Length + " usable of " + inst.Length + ", hottest wins each poll");
-                else Log.Write("no usable thermal zone among " + inst.Length + "; CPU temperature unavailable");
-            } catch (Exception ex) { Log.Write("no thermal zone counter: " + ex.Message); }
-            try { cpuUtil = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true); cpuUtil.NextValue(); } catch (Exception ex) { Log.Write("no cpu util counter: " + ex.Message); }
-            // "Processor Frequency" is the *base* clock on most machines and never moves, which is what a Ryzen
-            // AI 7 350 owner saw: the number sat at base while the chip boosted. "% Processor Performance" is the
-            // one that tracks the real clock, as a percentage of base, so the two together give the actual MHz.
-            try { cpuFreq = new PerformanceCounter("Processor Information", "Processor Frequency", "_Total", true); cpuFreq.NextValue(); } catch { }
-            try { cpuPerf = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total", true); cpuPerf.NextValue(); } catch (Exception ex) { Log.Write("no cpu performance counter: " + ex.Message); }
-            // CPU package power: the Energy Meter counters (Intel RAPL through Windows' energy metering interface, no driver needed)
-            try {
-                var cat = new PerformanceCounterCategory("Energy Meter");
-                foreach (string inst in cat.GetInstanceNames())
-                    if (inst.IndexOf("PKG", StringComparison.OrdinalIgnoreCase) >= 0) { cpuPower = new PerformanceCounter("Energy Meter", "Power", inst, true); cpuPower.NextValue(); Log.Write("cpu power counter: " + inst); break; }
-            } catch (Exception ex) { Log.Write("no cpu power counter: " + ex.Message); }
+            } catch (Exception ex) { Log.Write("pdh init: " + ex.Message); }
+
             foreach (string p in new string[] { Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe"), @"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe" })
                 if (File.Exists(p)) { nvsmi = p; break; }
             try {
@@ -117,28 +123,62 @@ namespace Ohman {
                 };
             } else {
                 nvsmi = null;
-                try {
-                    var cat = new PerformanceCounterCategory("GPU Adapter Memory");
-                    string[] insts = cat.GetInstanceNames();
-                    if (insts.Length > 0) {
-                        gpuMemCounter = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", insts[0], true);
-                        gpuMemCounter.NextValue();
-                    }
-                } catch { }
+                if (pdhQuery != IntPtr.Zero) hGpuMem = AddCounter(pdhQuery, @"\GPU Adapter Memory(*)\Dedicated Usage");
                 Log.Write("nvidia-smi unavailable or no NVIDIA GPU; using generic Windows GPU memory telemetry");
             }
-            if (thermals.Length == 0) {
+            if (pdhQuery != IntPtr.Zero) {
+                try { PdhCollectQueryData(pdhQuery); } catch { }
+            }
+            hasPrevTimes = GetSystemTimes(out prevIdle, out prevKernel, out prevUser);
+            if (hTemp == IntPtr.Zero) {
                 try {
                     wmiTempSearcher = new ManagementObjectSearcher("root\\wmi", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
                 } catch { }
             }
         }
 
+        bool EnsureArrayBuffer(IntPtr hCounter, out uint count) {
+            count = 0;
+            if (hCounter == IntPtr.Zero || pdhBuf == IntPtr.Zero) return false;
+            uint sz = pdhBufSz;
+            int rc = PdhGetFormattedCounterArrayW(hCounter, PDH_FMT_DOUBLE, ref sz, out count, pdhBuf);
+            if (rc == PDH_MORE_DATA) {
+                Marshal.FreeHGlobal(pdhBuf);
+                pdhBufSz = sz + 512;
+                pdhBuf = Marshal.AllocHGlobal((int)pdhBufSz);
+                sz = pdhBufSz;
+                rc = PdhGetFormattedCounterArrayW(hCounter, PDH_FMT_DOUBLE, ref sz, out count, pdhBuf);
+            }
+            return rc == 0 && count > 0;
+        }
+
+        static double ReadScalar(IntPtr hCounter) {
+            if (hCounter == IntPtr.Zero) return double.NaN;
+            uint t; PDH_FMT_COUNTERVALUE v;
+            int rc = PdhGetFormattedCounterValue(hCounter, PDH_FMT_DOUBLE, out t, out v);
+            return rc == 0 && v.CStatus == 0 ? v.doubleValue : double.NaN;
+        }
+
+        double ReadCpuUtilFallback() {
+            ulong idle, kernel, user;
+            if (!GetSystemTimes(out idle, out kernel, out user)) return double.NaN;
+            if (!hasPrevTimes) {
+                prevIdle = idle; prevKernel = kernel; prevUser = user; hasPrevTimes = true;
+                return double.NaN;
+            }
+            ulong dIdle = idle - prevIdle;
+            ulong dSys = (kernel - prevKernel) + (user - prevUser);
+            prevIdle = idle; prevKernel = kernel; prevUser = user;
+            if (dSys == 0) return 0;
+            double busy = (double)(dSys - dIdle) * 100.0 / (double)dSys;
+            return Math.Max(0, Math.Min(100, busy));
+        }
+
         public void SetInterval(int ms) {
             int now = Math.Max(500, ms);
             if (now == intervalMs) return;
             intervalMs = now;
-            if (now < 3000) wake.Set();        // going faster: take the next reading now rather than after the old wait
+            if (now < 3000) wake.Set();
         }
 
         public void Start() {
@@ -149,22 +189,28 @@ namespace Ohman {
 
         void Loop() {
             InitCounters();
-            // The first read of a delta counter has no window to divide by, so it is thrown away and the panel shows
-            // "--" until the second one. Run the first few passes fast whatever rate is configured, so a window that
-            // opens straight into the tray-rate or battery-rate schedule still has real numbers in it.
             int warm = 3;
             while (!stop) {
                 wake.Reset();
-                var s = new SensorSnapshot();
-                // The same 283..398 K window InitCounters uses, applied on every read and not only the first.
-                // Taking the maximum across zones means one zone reporting nonsense decides the answer for all of
-                // them, and a high enough number would hold the thermal guard on and the fans at maximum.
+                var s = snaps[snapIdx++ & 3];
+                s.Reset();
+
+                if (pdhQuery != IntPtr.Zero) {
+                    try { PdhCollectQueryData(pdhQuery); } catch { }
+                }
+
+                // 1. CPU / ACPI thermal zones (hottest valid zone in 10..125 C)
                 double hot = double.NaN;
-                for (int i = 0; i < thermals.Length; i++) {
-                    try {
-                        double k = thermals[i].NextValue();
+                uint count;
+                if (EnsureArrayBuffer(hTemp, out count)) {
+                    long basePtr = pdhBuf.ToInt64();
+                    for (int i = 0; i < count; i++) {
+                        long off = basePtr + i * PDH_ITEM_SIZE;
+                        uint st = (uint)Marshal.ReadInt32(new IntPtr(off + 8));
+                        if (st != 0) continue;
+                        double k = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(new IntPtr(off + 16)));
                         if (k >= 283 && k <= 398 && (double.IsNaN(hot) || k > hot)) hot = k;
-                    } catch { }
+                    }
                 }
                 if (!double.IsNaN(hot)) s.CpuTemp = Math.Round(hot - 273.15, 1);
                 else if (wmiTempSearcher != null && wmiTempFail < 3) {
@@ -183,36 +229,67 @@ namespace Ohman {
                         else wmiTempFail++;
                     } catch { wmiTempFail++; }
                 }
-                try { if (cpuUtil != null) s.CpuLoad = Math.Min(100, cpuUtil.NextValue()); } catch { }
-                try {
-                    if (cpuFreq != null) {
-                        double base_ = cpuFreq.NextValue();
-                        double pct = double.NaN;
-                        try { if (cpuPerf != null) pct = cpuPerf.NextValue(); } catch { }
-                        // A boosting chip reads over 100 %; a parked one reads well under. Ignore obvious nonsense.
-                        // Without the percentage there is no way to know the real clock, and the base one dressed
-                        // up as the current one is exactly the thing that got reported, so show nothing instead.
-                        s.CpuMhz = (!double.IsNaN(pct) && pct > 1 && pct < 500) ? base_ * pct / 100.0 : double.NaN;
+
+                // 2. CPU Load
+                double util = ReadScalar(hUtil);
+                if (!double.IsNaN(util)) s.CpuLoad = Math.Max(0, Math.Min(100, util));
+                else s.CpuLoad = ReadCpuUtilFallback();
+
+                // 3. CPU Frequency
+                if (double.IsNaN(cachedBaseFreq)) cachedBaseFreq = ReadScalar(hFreq);
+                if (!double.IsNaN(cachedBaseFreq) && cachedBaseFreq > 0) {
+                    double pct = ReadScalar(hPerf);
+                    if (!double.IsNaN(pct) && pct > 1 && pct < 500) s.CpuMhz = cachedBaseFreq * pct / 100.0;
+                }
+
+                // 4. CPU Package Power (PKG first, then APU/CPU fallback for Ryzen/modern mobile chips)
+                if (EnsureArrayBuffer(hPkg, out count)) {
+                    long basePtr = pdhBuf.ToInt64();
+                    double pkgVal = double.NaN, altVal = double.NaN;
+                    for (int i = 0; i < count; i++) {
+                        long off = basePtr + i * PDH_ITEM_SIZE;
+                        uint st = (uint)Marshal.ReadInt32(new IntPtr(off + 8));
+                        if (st != 0) continue;
+                        double mw = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(new IntPtr(off + 16)));
+                        if (mw <= 0) continue;
+                        string name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(new IntPtr(off)));
+                        if (!string.IsNullOrEmpty(name)) {
+                            if (name.IndexOf("PKG", StringComparison.OrdinalIgnoreCase) >= 0) { pkgVal = mw / 1000.0; break; }
+                            if (double.IsNaN(altVal) && (name.IndexOf("CPU Power", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Apu Power", StringComparison.OrdinalIgnoreCase) >= 0))
+                                altVal = mw / 1000.0;
+                        }
                     }
-                } catch { }
-                try { if (cpuPower != null) s.CpuWatts = Watts(cpuPower.NextValue() / 1000.0); } catch { }
+                    double chosen = !double.IsNaN(pkgVal) ? pkgVal : altVal;
+                    if (!double.IsNaN(chosen)) s.CpuWatts = Watts(chosen);
+                }
+
+                // 5. Battery & RAM
                 try {
                     var ps = System.Windows.Forms.SystemInformation.PowerStatus;
                     s.OnBattery = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline;
                     s.BatteryPercent = (int)Math.Round(ps.BatteryLifePercent * 100);
                 } catch { }
                 ReadRam(s);
-                // nvidia-smi wakes the discrete GPU; ask it every other tick and keep the previous numbers in between
+
+                // 6. GPU / VRAM
                 if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.Now; ReadNvidia(s); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.Now; }
-                else if (nvsmi == null && gpuMemCounter != null && !SkipGpu) {
-                    try {
-                        s.VramUsedMb = Math.Round(gpuMemCounter.NextValue() / (1024.0 * 1024.0), 0);
+                else if (nvsmi == null && hGpuMem != IntPtr.Zero && !SkipGpu) {
+                    if (EnsureArrayBuffer(hGpuMem, out count)) {
+                        long basePtr = pdhBuf.ToInt64();
+                        double bestMem = 0;
+                        for (int i = 0; i < count; i++) {
+                            long off = basePtr + i * PDH_ITEM_SIZE;
+                            uint st = (uint)Marshal.ReadInt32(new IntPtr(off + 8));
+                            if (st != 0) continue;
+                            double bytes = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(new IntPtr(off + 16)));
+                            if (bytes > bestMem) bestMem = bytes;
+                        }
+                        if (bestMem > 0) s.VramUsedMb = Math.Round(bestMem / (1024.0 * 1024.0), 0);
                         if (!double.IsNaN(fallbackVramTotalMb)) s.VramTotalMb = fallbackVramTotalMb;
-                    } catch { }
+                    }
                 }
                 else lock (sync) { s.GpuTemp = last.GpuTemp; s.GpuLoad = last.GpuLoad; s.GpuWatts = last.GpuWatts; s.GpuMhz = last.GpuMhz; s.VramUsedMb = last.VramUsedMb; s.VramTotalMb = last.VramTotalMb; s.GpuRead = last.GpuRead; }
-                // carrying the last number forward is fine for a display; it is not fine for the fan curve, which would
-                // believe an idle GPU while a job heats it up between two backed-off reads
+
                 if (s.GpuRead != DateTime.MinValue && (DateTime.Now - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
                 lock (sync) last = s;
                 var h = Updated; if (h != null) { try { h(s); } catch { } }
@@ -221,8 +298,6 @@ namespace Ohman {
             }
         }
 
-        /// <summary>Every other tick while the GPU is busy; every 30 s once it has been idle three times running. Work
-        /// that could be heating the GPU almost always shows on the CPU first, so a busy CPU brings the rate back at once.</summary>
         bool DueForGpu(SensorSnapshot s) {
             bool cpuBusy = !double.IsNaN(s.CpuLoad) && s.CpuLoad > 25;
             double want = gpuQuiet >= 3 && !cpuBusy ? GpuIdleMs : Math.Max(4000, intervalMs * 2);
@@ -233,18 +308,17 @@ namespace Ohman {
             if (busy) gpuQuiet = 0;
             else if (gpuQuiet < 100) gpuQuiet++;
         }
-        // The Energy Meter counter is an energy delta divided by the sampling window, so a short or missed window
-        // reports a number the package cannot physically draw. Drop those, then average a few readings: a watt figure
-        // that jumps 40 W between two glances reads as broken even when each sample is honest.
+
         double wattsAvg = double.NaN;
         static readonly double WattsCeiling = 200;
         double Watts(double w) {
-            if (w <= 0 || w > WattsCeiling) return wattsAvg;                       // nothing believable this time; keep what we had
+            if (w <= 0 || w > WattsCeiling) return wattsAvg;
             if (double.IsNaN(wattsAvg)) { wattsAvg = w; return w; }
-            if (w > wattsAvg * 2.5 && w > 60) return wattsAvg;                     // a single spike, not the CPU waking up
+            if (w > wattsAvg * 2.5 && w > 60) return wattsAvg;
             wattsAvg += (w - wattsAvg) * 0.45;
             return wattsAvg;
         }
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         class MEMORYSTATUSEX {
             public uint dwLength;
@@ -280,7 +354,7 @@ namespace Ohman {
                     if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } nvFail++; return; }
                     if (string.IsNullOrEmpty(line)) { nvFail++; return; }
                     string[] parts = line.Split(',');
-                    if (parts.Length < 4) { nvFail++; return; }             // a dropped field would shift the columns
+                    if (parts.Length < 4) { nvFail++; return; }
                     double v;
                     if (double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0 && v < 130) s.GpuTemp = v;
                     if (double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 100) s.GpuLoad = v;
@@ -298,16 +372,9 @@ namespace Ohman {
         public void Dispose() {
             stop = true;
             wake.Set();
-            try {
-                for (int i = 0; i < thermals.Length; i++) { try { thermals[i].Dispose(); } catch { } }
-                if (cpuUtil != null) cpuUtil.Dispose();
-                if (cpuFreq != null) cpuFreq.Dispose();
-                if (cpuPerf != null) cpuPerf.Dispose();
-                if (cpuPower != null) cpuPower.Dispose();
-                if (gpuMemCounter != null) gpuMemCounter.Dispose();
-                if (wmiTempSearcher != null) wmiTempSearcher.Dispose();
-            } catch { }
+            try { if (pdhQuery != IntPtr.Zero) { PdhCloseQuery(pdhQuery); pdhQuery = IntPtr.Zero; } } catch { }
+            try { if (pdhBuf != IntPtr.Zero) { Marshal.FreeHGlobal(pdhBuf); pdhBuf = IntPtr.Zero; } } catch { }
+            try { if (wmiTempSearcher != null) { wmiTempSearcher.Dispose(); wmiTempSearcher = null; } } catch { }
         }
     }
 }
-

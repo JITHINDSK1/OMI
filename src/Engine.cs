@@ -580,7 +580,7 @@ namespace Ohman {
         }
         void WorkLoop() {
             while (!stopping) {
-                workReady.WaitOne(500);
+                workReady.WaitOne();
                 for (; ; ) {
                     Action a;
                     lock (work) { if (work.Count == 0) break; a = work.Dequeue(); }

@@ -109,7 +109,18 @@ namespace Ohman {
             engine = e;
             flashCallback = flash;
             Load();
-            triggerTimer.Start();
+            SyncTriggerTimer();
+        }
+
+        public void SyncTriggerTimer() {
+            var cur = ActiveProfile;
+            bool need = false;
+            if (cur != null && cur.Triggers != null) {
+                foreach (var t in cur.Triggers) { if (t.Enabled) { need = true; break; } }
+            }
+            if (!need && isAutoBoosted) RestorePreBoost();
+            if (need) { if (!triggerTimer.IsEnabled) triggerTimer.Start(); }
+            else if (triggerTimer.IsEnabled) triggerTimer.Stop();
         }
 
         public void InitializeDefaults() {
@@ -396,6 +407,7 @@ namespace Ohman {
                 sb.AppendLine("  ]");
                 sb.AppendLine("}");
                 File.WriteAllText(ProfilesFile, sb.ToString(), Encoding.UTF8);
+                SyncTriggerTimer();
             } catch (Exception ex) {
                 Log.Write("ProfileManager.Save failed: " + ex.Message);
             }

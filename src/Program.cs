@@ -112,7 +112,7 @@ namespace Ohman {
             app.DispatcherUnhandledException += delegate(object o, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) { Log.Write("UI EXCEPTION: " + e.Exception); e.Handled = true; };
 
             MainWindow win;
-            try { win = new MainWindow(engine, sensors, shot, settings); }
+            try { win = new MainWindow(engine, sensors, shot, settings, hidden && shot == null); }
             catch (Exception ex) {
                 Log.Write("window init failed: " + ex);
                 MessageBox.Show(AppName + " could not build its window:\n\n" + ex.Message + "\n\nSee " + FileStem + ".log.", AppName, MessageBoxButton.OK, MessageBoxImage.Error);

@@ -213,6 +213,9 @@ namespace Ohman {
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
 
         System.Threading.Timer bgTrimTimer;
+        bool uiBuilt;
+        bool profileCallbacksWired;
+        readonly ManualResetEvent stopListenEvent = new ManualResetEvent(false);
 
         public static void TrimMemory() {
             try {
@@ -226,12 +229,14 @@ namespace Ohman {
             } catch { }
         }
 
-        public MainWindow(Engine engine, Sensors s, string screenshot, bool settingsOpen) {
+        public MainWindow(Engine engine, Sensors s, string screenshot, bool settingsOpen)
+            : this(engine, s, screenshot, settingsOpen, false) { }
+
+        public MainWindow(Engine engine, Sensors s, string screenshot, bool settingsOpen, bool startHidden) {
             E = engine;
             sensors = s;
             screenshotPath = screenshot;
             openSettings = settingsOpen;
-            Ui.LoadFonts();
             Title = Program.DisplayName;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanMinimize;
@@ -243,42 +248,16 @@ namespace Ohman {
             SnapsToDevicePixels = true;
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-            root = LoadXaml();
-            Content = root;
-            foreach (System.Collections.DictionaryEntry entry in root.Resources) {
-                Resources[entry.Key] = entry.Value;
-            }
-            root.Resources["UiFont"] = Ui.UiFont;
-            root.Resources["MonoFont"] = Ui.MonoFont;
-            // the live accent: a bound brush (unfreezable) behind the XAML's DynamicResource references and the code-built controls
-            accentSrc = new ColorSource { Color = Ui.ModeColor(E.ModeIndex) }; accent = accentSrc.MakeBrush();
-            root.Resources["Accent"] = accent;
-            Ui.Accent = accent;
-            FindAll();
-            Bounds();
-            BuildRail();
-            BuildHome();
-            BuildFans();
-            BuildKeyboard();
-            BuildRemap();
-            BuildProfiles();
-            BuildProcessPickerModal();
-            BuildInput();
-            BuildSettings();
+
+            // Always initialize lightweight background services (tray, hotkeys, remapping, profiles) even when started hidden
             BuildIcons();
             BuildTray();
-            Wire();
-            Position();
-            GuardText();
-            if (!E.P.HasPowerGain) powerRow.Visibility = Visibility.Collapsed;
-            SetAccent(E.ModeIndex, false);
-            Navigate(Page.Home, false);
-            root.Measure(new Size(Width, double.PositiveInfinity));
-            if (pageHost.DesiredSize.Height > 100) Height = Math.Ceiling(pageHost.DesiredSize.Height);    // first frame already at the right size
-            // This catches a page getting shorter. It cannot catch one getting taller: pageHost is aligned to the top
-            // inside a clipping grid, so its ActualHeight is min(what the page wants, what the window has) and a page
-            // that wants more than the window already is reports no change at all. Content that grows calls Remeasure.
-            pageHost.SizeChanged += delegate { Morph(true); };
+            LoadRemaps();
+            ProfileManager.Instance.Initialize(E, Flash);
+
+            if (!startHidden) {
+                EnsureUiBuilt();
+            }
 
             E.StateChanged += delegate { Dispatcher.BeginInvoke((Action)Refresh); };
             E.Toast += delegate(string m, bool err) { Dispatcher.BeginInvoke((Action)delegate { ShowToast(m, err); }); };
@@ -335,10 +314,49 @@ namespace Ohman {
                 if (exiting) return;
                 try {
                     using (var cp = Process.GetCurrentProcess()) {
-                        if (cp.WorkingSet64 > 18L * 1024L * 1024L) TrimMemory();
+                        long limit = uiBuilt ? 26L * 1024L * 1024L : 12L * 1024L * 1024L;
+                        if (cp.WorkingSet64 > limit) TrimMemory();
                     }
                 } catch { }
             }, null, 3500, 30000);
+        }
+
+        void EnsureUiBuilt() {
+            if (uiBuilt) return;
+            uiBuilt = true;
+            Ui.LoadFonts();
+            root = LoadXaml();
+            Content = root;
+            foreach (System.Collections.DictionaryEntry entry in root.Resources) {
+                Resources[entry.Key] = entry.Value;
+            }
+            root.Resources["UiFont"] = Ui.UiFont;
+            root.Resources["MonoFont"] = Ui.MonoFont;
+            accentSrc = new ColorSource { Color = Ui.ModeColor(E.ModeIndex) }; accent = accentSrc.MakeBrush();
+            root.Resources["Accent"] = accent;
+            Ui.Accent = accent;
+            FindAll();
+            Bounds();
+            BuildRail();
+            BuildHome();
+            BuildFans();
+            BuildKeyboard();
+            BuildRemap();
+            BuildProfiles();
+            BuildProcessPickerModal();
+            BuildInput();
+            BuildSettings();
+            Wire();
+            Position();
+            GuardText();
+            if (!E.P.HasPowerGain) powerRow.Visibility = Visibility.Collapsed;
+            SetAccent(E.ModeIndex, false);
+            SetAppIcon(E.ModeIndex);
+            Navigate(Page.Home, false);
+            root.Measure(new Size(Width, double.PositiveInfinity));
+            if (pageHost.DesiredSize.Height > 100) Height = Math.Ceiling(38 + pageHost.DesiredSize.Height);
+            pageHost.SizeChanged += delegate { Morph(true); };
+            Refresh();
         }
 
         // ---------- construction ----------
@@ -1409,6 +1427,7 @@ namespace Ohman {
         }
 
         void SetAccent(int modeIndex, bool animate) {
+            if (!uiBuilt) return;
             Color c = Ui.ModeColor(modeIndex);
             if (!animate) { accentSrc.BeginAnimation(ColorSource.ColorProperty, null); accentSrc.Color = c; }
             else Ui.GlideColor(accentSrc, c, 320);
@@ -2545,9 +2564,11 @@ namespace Ohman {
                 OpenProcessPickerModal();
             };
 
-            ProfileManager.Instance.Initialize(E, Flash);
-            ProfileManager.Instance.ProfilesChanged += delegate { Dispatcher.BeginInvoke((Action)UpdateProfilesUi); };
-            ProfileManager.Instance.ActiveProfileChanged += delegate { Dispatcher.BeginInvoke((Action)UpdateProfilesUi); };
+            if (!profileCallbacksWired) {
+                profileCallbacksWired = true;
+                ProfileManager.Instance.ProfilesChanged += delegate { Dispatcher.BeginInvoke((Action)UpdateProfilesUi); };
+                ProfileManager.Instance.ActiveProfileChanged += delegate { Dispatcher.BeginInvoke((Action)UpdateProfilesUi); };
+            }
             UpdateProfilesUi();
         }
 
@@ -2665,6 +2686,7 @@ namespace Ohman {
         }
 
         void UpdateProfilesUi() {
+            if (!uiBuilt) return;
             var p = CurrentEditingProfile;
             if (p == null) return;
             syncing = true;
@@ -2943,7 +2965,7 @@ namespace Ohman {
         }
         /// <summary>The key line: green when the OMEN key is known, amber when it has never been seen.</summary>
         void UpdateKeyStatus() {
-            if (E.Learning) return;
+            if (!uiBuilt || E.Learning) return;
             bool learned = E.S.KeyId != 0, seen = E.LastEventTime != DateTime.MinValue;
             bool known = learned || seen || (E.P.Verified && E.KeyId != 0);
             keyDot.Fill = known ? Ui.OkBrush : Ui.WarnBrush;
@@ -2951,6 +2973,7 @@ namespace Ohman {
             btnLearn.Text = known ? "Relearn" : "Learn";
         }
         void UpdateUpdateRow() {
+            if (!uiBuilt) return;
             string staged = E.Staged;
             bool newer = E.UpdateAvailable;
             // Three states, and the difference that matters is whether the new build is already on disk. Only
@@ -3050,19 +3073,32 @@ namespace Ohman {
             Bg(delegate { E.SetMode(idx, false); });
         }
         void SelectMode(int idx, bool animate) {
+            if (shownMode != idx) {
+                shownMode = idx;
+                try { tray.Icon = icons[idx]; } catch { }
+                if (uiBuilt) { SetAccent(idx, animate && IsVisible); SetAppIcon(idx); }
+            }
+            if (!uiBuilt) return;
             modeSeg.Select(idx, animate && IsVisible);
             txtHomeTitle.Text = Engine.ModeNames[idx];
-            if (shownMode != idx) { shownMode = idx; SetAccent(idx, animate && IsVisible); SetAppIcon(idx); try { tray.Icon = icons[idx]; } catch { } }
             UpdateFanSliderLimits();
         }
 
         public void Refresh() {
             PollRate();                       // the fan mode decides how fast the sensors have to run; it changes here
+            var S = E.S;
+            int mi = E.ModeIndex;
+            if (!uiBuilt) {
+                if (shownMode != mi) { shownMode = mi; try { tray.Icon = icons[mi]; } catch { } }
+                RefreshTray();
+                string tipOnly = Program.DisplayName + " · " + E.ModeName + " · " + E.CurrentTdp + " W" + (S.Fan == FanMode.Max ? " · max fan" : "");
+                if (tray != null) tray.Text = tipOnly.Length > 63 ? tipOnly.Substring(0, 63) : tipOnly;
+                UpdateOverlay();
+                return;
+            }
             bool wasSyncing = syncing;
             syncing = true;
             try {
-                var S = E.S;
-                int mi = E.ModeIndex;
                 SelectMode(mi, true);
                 slPower.Value = S.TdpOffset;
                 txtPower.Text = "+" + S.TdpOffset + " W";
@@ -3141,7 +3177,7 @@ namespace Ohman {
             onBattery = s.OnBattery;
             UpdateTrayTemp(s.CpuTemp);
             if (!double.IsNaN(s.CpuTemp)) { tempTrail.Add(s.CpuTemp); if (tempTrail.Count > 8) tempTrail.RemoveAt(0); sensorsSeen = true; }
-            if (!IsVisible) return;          // the rest of this writes text nobody is looking at
+            if (!uiBuilt || !IsVisible) return;          // the rest of this writes text nobody is looking at
             if (cur == Page.Fans) { UpdateCurveLive(); UpdateMaxBlock(); UpdateFanFooter(); }
             bigCpu.Text = double.IsNaN(s.CpuTemp) ? "--" : s.CpuTemp.ToString("0", CultureInfo.InvariantCulture);
             bigGpu.Text = double.IsNaN(s.GpuTemp) ? "--" : s.GpuTemp.ToString("0", CultureInfo.InvariantCulture);
@@ -3171,7 +3207,7 @@ namespace Ohman {
 
         void ReadHardwareAsync() {
             if (reading || (!E.BiosOk && !E.Hw.IsDemo)) return;
-            bool needTemp = IsVisible;
+            bool needTemp = uiBuilt && IsVisible;
             reading = true;
             ThreadPool.QueueUserWorkItem(delegate {
                 int[] f = null;
@@ -3559,6 +3595,7 @@ namespace Ohman {
             } else WindowStartupLocation = WindowStartupLocation.CenterScreen;
         }
         public void ShowPanel() {
+            EnsureUiBuilt();
             Show();
             WindowState = WindowState.Normal;
             Activate();
@@ -3585,11 +3622,13 @@ namespace Ohman {
                 if (Program.ShowEvent != null) handles.Add(Program.ShowEvent);
                 if (Program.ExitEvent != null) handles.Add(Program.ExitEvent);
                 if (handles.Count == 0) return;
+                handles.Add(stopListenEvent);
+                var arr = handles.ToArray();
                 while (!exiting) {
                     try {
-                        int i = WaitHandle.WaitAny(handles.ToArray(), 1000);
-                        if (i == WaitHandle.WaitTimeout) continue;
-                        if (handles[i] == Program.ExitEvent) { Log.Write("exit requested by another instance"); Dispatcher.BeginInvoke((Action)ExitApp); break; }
+                        int i = WaitHandle.WaitAny(arr, Timeout.Infinite);
+                        if (arr[i] == stopListenEvent) break;
+                        if (arr[i] == Program.ExitEvent) { Log.Write("exit requested by another instance"); Dispatcher.BeginInvoke((Action)ExitApp); break; }
                         Dispatcher.BeginInvoke((Action)ShowPanel);
                     } catch { break; }
                 }
@@ -3600,6 +3639,7 @@ namespace Ohman {
         void ExitApp() {
             if (exiting) return;
             exiting = true;
+            try { stopListenEvent.Set(); } catch { }
             if (resetting) { try { E.S.Delete(); } catch { } } else { try { E.S.Save(); } catch { } }
             try { if (bgTrimTimer != null) bgTrimTimer.Dispose(); } catch { }
             try { UnregisterHotkeys(); } catch { }
@@ -3621,7 +3661,7 @@ namespace Ohman {
 
         // ---------- transient status: a small strip over the bottom of the page ----------
         void ShowToast(string msg, bool err) {
-            if (E.GuardActive && !err) return;
+            if (!uiBuilt || (E.GuardActive && !err)) return;
             txtToast.Text = msg;
             txtToast.Foreground = err ? Ui.Brush(Ui.Danger) : Ui.TextB;
             Ui.Fade(toast, 0.92, 140);
@@ -3652,7 +3692,7 @@ namespace Ohman {
                     on = autostart;
                     if (on) Dispatcher.BeginInvoke((Action)delegate { ShowToast("Starts with Windows from now on (Settings to change)", false); });
                 }
-                Dispatcher.BeginInvoke((Action)delegate { autostart = on; syncing = true; tgAutostart.IsChecked = on; syncing = false; });
+                Dispatcher.BeginInvoke((Action)delegate { autostart = on; if (uiBuilt) { syncing = true; tgAutostart.IsChecked = on; syncing = false; } });
             });
         }
         void SetAutostart(bool on) {
