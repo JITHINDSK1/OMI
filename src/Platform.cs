@@ -178,6 +178,11 @@ namespace Ohman {
             return Generic(board, ReadModel(), info, false);
         }
 
+        public static bool IsKnownFamily(string board, string model) {
+            return Reported(board) || Families.In(Families.Omen, board) || Families.In(Families.Victus, board)
+                || Families.In(Families.VictusS, board) || Families.IsOmenOrVictusModel(model);
+        }
+
         public static PlatformProfile Generic(string board, string model, SystemInfo info, bool hwResponds) {
             bool haveInfo = info != null && info.Valid;
             int policy = PolicyVersion(board, model, info, hwResponds);

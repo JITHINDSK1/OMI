@@ -119,6 +119,7 @@ namespace Ohman {
         public bool InfoDismissed = false;          // the first-on-this-board note, closed by the user
         public bool Guard = true;                   // thermal guard: force max fan when the machine runs away
         public bool CleanExit = true;               // false while running; detects crash/kill on next startup
+        public bool AllowUnverifiedWrites = false;  // explicit opt-in for unknown/unlisted boards
         public bool UpdateOnLaunch = true;          // ask GitHub for the latest release when Ohman starts (once a day)
         public string KeyCommand = "";              // KeyAction.Run: command line the OMEN key starts
         public bool KeyRemapEnabled = true;         // global keyboard remapping toggle
@@ -209,6 +210,7 @@ namespace Ohman {
                         case "TrayTemp": if (bool.TryParse(v, out b)) s.TrayTemp = b; break;
                         case "Guard": if (bool.TryParse(v, out b)) s.Guard = b; break;
                         case "CleanExit": if (bool.TryParse(v, out b)) s.CleanExit = b; break;
+                        case "AllowUnverifiedWrites": if (bool.TryParse(v, out b)) s.AllowUnverifiedWrites = b; break;
                         case "UpdateOnLaunch": if (bool.TryParse(v, out b)) s.UpdateOnLaunch = b; break;
                         case "KeyCommand": s.KeyCommand = v; break;
                         case "KeyRemapEnabled": if (bool.TryParse(v, out b)) s.KeyRemapEnabled = b; break;
@@ -267,6 +269,7 @@ namespace Ohman {
                 sb.AppendLine("KeyCommand=" + KeyCommand);
                 sb.AppendLine("Guard=" + Guard);
                 sb.AppendLine("CleanExit=" + CleanExit);
+                sb.AppendLine("AllowUnverifiedWrites=" + AllowUnverifiedWrites);
                 sb.AppendLine("UpdateOnLaunch=" + UpdateOnLaunch);
                 sb.AppendLine("KeyRemapEnabled=" + KeyRemapEnabled);
                 sb.AppendLine("KeyRemaps=" + KeyRemaps);
@@ -336,6 +339,16 @@ namespace Ohman {
         public ILighting Light;                             // null = this keyboard has no controllable lighting (or read-only board)
         public Rgb[] LightColors = new Rgb[0];              // what the app believes the zones show
         public bool ReadOnly { get { return !Supported && !Hw.IsDemo; } }
+        public bool UnverifiedBoardCanOptIn { get; private set; }
+        public void EnableUnverifiedWrites() {
+            S.AllowUnverifiedWrites = true;
+            S.Save();
+            Supported = true;
+            UnverifiedBoardCanOptIn = false;
+            Log.Write("USER OPT-IN: enabled experimental firmware writes on unverified board '" + Board + "'");
+            ApplyAll(true);
+            Changed();
+        }
 
         int cachedHwFanTop = -2;
         public int HardwareFanTableMax {
@@ -464,7 +477,15 @@ namespace Ohman {
                             }
                         } catch { }
                         P = g;
-                        Supported = true;
+                        bool knownFam = Platforms.IsKnownFamily(Board, Model);
+                        if (!knownFam && !S.AllowUnverifiedWrites) {
+                            Supported = false;
+                            UnverifiedBoardCanOptIn = hwResponds;
+                            Log.Write("unverified board '" + Board + "': defaulting to read-only monitoring (opt-in required to enable writes)");
+                        } else {
+                            Supported = true;
+                            if (!knownFam) Log.Write("unverified board '" + Board + "': writes enabled via user opt-in");
+                        }
                         Generic = true;
                         Log.Write("adaptive profile: " + g.Notes + " · modes " + g.ModeEco.ToString("X2") + "/" + g.ModeBalanced.ToString("X2") + "/" + g.ModePerformance.ToString("X2") + " · powerGain=" + g.HasPowerGain + " (base " + g.TdpBase + " W) · gpuPower=" + g.HasGpuPower + " · fan ceiling " + g.Curve.Ceiling + (g.RpmPerLevel == 0 ? "%" : " (x" + g.RpmPerLevel + " rpm)"));
                     } else Log.Write("adaptive profile not possible (no hpqBIntM OMEN/Victus match); read-only");
@@ -475,6 +496,7 @@ namespace Ohman {
                 try { GpuMode = Hw.GetGpuMode(); graphicsReadable = true; }
                 catch (Exception ex) { Log.Write("graphics mode read: " + ex.Message + " - graphics switching not offered"); }
                 Log.Write("BIOS ok: fans=" + FanCount + " policy=v" + Info.ThermalPolicy + " swFan=" + Info.SwFanControl + " defPL4=" + Info.DefaultPl4 + "W baseTdp=" + Info.DefaultConcurrentTdp + "W raw=" + Info.Hex + (Hw.IsDemo ? " (DEMO)" : ""));
+                Log.Write("opcodes enabled: readOnly=" + ReadOnly + " 0x1A=" + (!modeRefused && !ReadOnly) + " 0x21/0x22=" + (P.HasGpuPower && !ReadOnly) + " 0x28=" + Info.Valid + " 0x29=" + (P.HasPowerGain && !ReadOnly) + " 0x2E/0x27=" + (!ReadOnly && FanCount > 0) + " 0x2F=" + (FanCount >= 0) + " 0x52=" + graphicsReadable);
             } catch (Exception ex) { BiosOk = false; LastError = ex.Message; Log.Write("BIOS self-test FAILED: " + ex.Message); }
             // Everything above only looked. Everything below changes the machine, and the support report wants the
             // first half without the second: it must describe this laptop, not reconfigure it.

@@ -435,6 +435,15 @@ namespace Ohman {
             txtTableMaxNote = F<TextBlock>("TxtTableMaxNote");
             errBanner = F<FrameworkElement>("ErrBanner");
             txtErr = F<TextBlock>("TxtErr");
+            errBanner.MouseLeftButtonUp += delegate {
+                if (!E.UnverifiedBoardCanOptIn || !E.ReadOnly) return;
+                if (MessageBox.Show(this,
+                        "Board '" + E.Board + "' is not in OMI's verified OMEN/Victus list.\n\n"
+                        + "Enable experimental fan/mode/power writes? Monitoring remains safe, but firmware writes on unlisted boards are unverified.",
+                        Program.DisplayName, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) {
+                    Bg(delegate { E.EnableUnverifiedWrites(); });
+                }
+            };
             infoBanner = F<FrameworkElement>("InfoBanner");
             txtInfo = F<TextBlock>("TxtInfo");
             infoClose = F<Border>("InfoClose");
@@ -3137,6 +3146,7 @@ namespace Ohman {
                 bool err = (!E.BiosOk || E.ReadOnly) && !E.Hw.IsDemo;
                 errBanner.Visibility = err ? Visibility.Visible : Visibility.Collapsed;
                 if (err) txtErr.Text = !E.BiosOk ? "BIOS interface unavailable: " + E.LastError
+                    : E.UnverifiedBoardCanOptIn ? "Unverified board (" + E.Board + "). Read-only monitoring active. Click here to opt in to experimental writes."
                     : "Unsupported laptop (board " + E.Board + "). Read-only: nothing is written to the firmware. Run tools\\support-info.cmd and open a GitHub issue to add it.";
                 bool firstHere = E.Generic && !E.Hw.IsDemo && !S.InfoDismissed && !Platforms.Reported(E.Board);
                 infoBanner.Visibility = firstHere ? Visibility.Visible : Visibility.Collapsed;
