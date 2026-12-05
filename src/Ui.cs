@@ -235,6 +235,7 @@ namespace Ohman {
         public MainWindow(Engine engine, Sensors s, string screenshot, bool settingsOpen, bool startHidden) {
             E = engine;
             sensors = s;
+            E.BindSensors(s);
             screenshotPath = screenshot;
             openSettings = settingsOpen;
             Title = Program.DisplayName;
@@ -820,12 +821,12 @@ namespace Ohman {
         }
 
         void BuildSettings() {
-            keySeg = new Seg(Choice.Key, new[] { "Next mode", "Open this window", "Toggle max fan", "Start a command of your choice", null }, null, Seg.Kind.Compact);
+            keySeg = new Seg(Choice.Key, new[] { "Next mode", "Open this window", "Toggle max fan", null }, null, Seg.Kind.Compact);
             F<Border>("KeySegHost").Child = keySeg;
             keySeg.Picked += delegate(int i) {
                 KeyAction a = Choice.KeyActions[i];
                 E.SetKey(a);
-                keyCmdRow.Visibility = a == KeyAction.Run ? Visibility.Visible : Visibility.Collapsed;
+                keyCmdRow.Visibility = Visibility.Collapsed;
             };
             gpuSeg = new Seg(new[] { "Base", "Boost", "Max", "Auto" },
                 new[] { "The GPU's standard power limit",
@@ -850,9 +851,7 @@ namespace Ohman {
                 else { GpuLevel g = (GpuLevel)i; Bg(delegate { E.SetGpu(g, false, false); }); }
             };
             if (!E.P.HasGpuPower) gpuRow.Visibility = Visibility.Collapsed;
-            txtKeyCmd.LostFocus += delegate { E.SetKeyCommand(txtKeyCmd.Text); };
-            txtKeyCmd.TextChanged += delegate { txtKeyCmdHint.Visibility = txtKeyCmd.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
-            txtKeyCmd.KeyDown += delegate(object o, KeyEventArgs ke) { if (ke.Key == Key.Enter) { E.SetKeyCommand(txtKeyCmd.Text); ShowToast("OMEN key runs: " + (E.S.KeyCommand.Length > 0 ? E.S.KeyCommand : "(nothing)"), false); } };
+            keyCmdRow.Visibility = Visibility.Collapsed;
             BuildRefreshRates();
             BuildGraphicsModes();
             learnTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
@@ -2903,15 +2902,7 @@ namespace Ohman {
             gfxSeg.Picked += delegate(int i) { SwitchGraphics((int)gfxSeg.Tags[i]); };
         }
         void RunKeyCommand() {
-            string cmd = E.S.KeyCommand.Trim();
-            if (cmd.Length == 0) { ShowToast("OMEN key: no command set (Settings)", true); return; }
-            try {
-                string file = cmd, args = "";
-                if (cmd.StartsWith("\"")) { int q = cmd.IndexOf('"', 1); if (q > 0) { file = cmd.Substring(1, q - 1); args = cmd.Substring(q + 1).Trim(); } }
-                else { int sp = cmd.IndexOf(' '); if (sp > 0) { file = cmd.Substring(0, sp); args = cmd.Substring(sp + 1); } }
-                Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true });
-                Flash("OMEN key", cmd, E.ModeIndex);
-            } catch (Exception ex) { ShowToast("OMEN key command failed: " + ex.Message, true); }
+            ShowToast("Custom elevated key commands are disabled for security", true);
         }
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
         int trayTempShown = int.MinValue;
@@ -3119,8 +3110,7 @@ namespace Ohman {
                 RefreshLighting();
                 if (cur == Page.Fans) RefreshFans(true);
                 keySeg.Select(Choice.Of(S.Key), IsVisible && cur == Page.Settings);
-                keyCmdRow.Visibility = S.Key == KeyAction.Run ? Visibility.Visible : Visibility.Collapsed;
-                if (!txtKeyCmd.IsKeyboardFocused) txtKeyCmd.Text = S.KeyCommand;
+                keyCmdRow.Visibility = Visibility.Collapsed;
                 tgLowHzBattery.IsChecked = S.LowHzOnBattery;
                 tgTrayTemp.IsChecked = S.TrayTemp;
                 tgGuard.IsChecked = S.Guard;
@@ -3241,7 +3231,7 @@ namespace Ohman {
                 case KeyAction.Cycle: CycleWithFlash(); break;
                 case KeyAction.Show: TogglePanel(); break;
                 case KeyAction.MaxFan: ToggleMaxWithFlash(); break;
-                case KeyAction.Run: RunKeyCommand(); break;
+                case KeyAction.Off: break;
             }
         }
         string TempSummary() {

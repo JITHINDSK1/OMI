@@ -61,13 +61,23 @@ namespace Ohman {
         bool hasNvidiaGpu;
         ManagementObjectSearcher wmiTempSearcher;
         int wmiTempFail;
+        int wmiTempCooldown;
         string nvsmi;
         ProcessStartInfo nvPsi;
         int nvFail;
         int gpuQuiet;
+        volatile bool forceGpuRefresh;
         DateTime lastNv = DateTime.MinValue;
         public volatile bool SkipGpu;
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
+        public bool HasNvidiaGpu { get { return hasNvidiaGpu && nvsmi != null; } }
+        public bool IsGpuActive { get { return HasNvidiaGpu && gpuQuiet < 3; } }
+        public bool IsGpuStale { get { return HasNvidiaGpu && (lastNv == DateTime.MinValue || (DateTime.Now - lastNv).TotalMilliseconds > GpuStaleMs); } }
+        public void RequestGpuRefresh() {
+            if (!HasNvidiaGpu || SkipGpu) return;
+            forceGpuRefresh = true;
+            wake.Set();
+        }
         readonly object sync = new object();
         readonly SensorSnapshot[] snaps = { new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot() };
         int snapIdx;
@@ -212,22 +222,32 @@ namespace Ohman {
                         if (k >= 283 && k <= 398 && (double.IsNaN(hot) || k > hot)) hot = k;
                     }
                 }
-                if (!double.IsNaN(hot)) s.CpuTemp = Math.Round(hot - 273.15, 1);
-                else if (wmiTempSearcher != null && wmiTempFail < 3) {
-                    try {
-                        double wHot = double.NaN;
-                        using (var col = wmiTempSearcher.Get()) {
-                            foreach (ManagementObject mo in col) using (mo) {
-                                object raw = mo["CurrentTemperature"];
-                                if (raw != null) {
-                                    double k = Convert.ToDouble(raw, CultureInfo.InvariantCulture) / 10.0;
-                                    if (k >= 283 && k <= 398 && (double.IsNaN(wHot) || k > wHot)) wHot = k;
+                if (!double.IsNaN(hot)) { s.CpuTemp = Math.Round(hot - 273.15, 1); wmiTempFail = 0; wmiTempCooldown = 0; }
+                else if (wmiTempSearcher != null) {
+                    if (wmiTempCooldown > 0) {
+                        wmiTempCooldown--;
+                    } else {
+                        try {
+                            double wHot = double.NaN;
+                            using (var col = wmiTempSearcher.Get()) {
+                                foreach (ManagementObject mo in col) using (mo) {
+                                    object raw = mo["CurrentTemperature"];
+                                    if (raw != null) {
+                                        double k = Convert.ToDouble(raw, CultureInfo.InvariantCulture) / 10.0;
+                                        if (k >= 283 && k <= 398 && (double.IsNaN(wHot) || k > wHot)) wHot = k;
+                                    }
                                 }
                             }
+                            if (!double.IsNaN(wHot)) { s.CpuTemp = Math.Round(wHot - 273.15, 1); wmiTempFail = 0; wmiTempCooldown = 0; }
+                            else {
+                                wmiTempFail++;
+                                if (wmiTempFail >= 3) wmiTempCooldown = Math.Min(30, 5 * (wmiTempFail - 2));
+                            }
+                        } catch {
+                            wmiTempFail++;
+                            if (wmiTempFail >= 3) wmiTempCooldown = Math.Min(30, 5 * (wmiTempFail - 2));
                         }
-                        if (!double.IsNaN(wHot)) { s.CpuTemp = Math.Round(wHot - 273.15, 1); wmiTempFail = 0; }
-                        else wmiTempFail++;
-                    } catch { wmiTempFail++; }
+                    }
                 }
 
                 // 2. CPU Load
@@ -299,6 +319,7 @@ namespace Ohman {
         }
 
         bool DueForGpu(SensorSnapshot s) {
+            if (forceGpuRefresh) { forceGpuRefresh = false; return true; }
             bool cpuBusy = !double.IsNaN(s.CpuLoad) && s.CpuLoad > 25;
             double want = gpuQuiet >= 3 && !cpuBusy ? GpuIdleMs : Math.Max(4000, intervalMs * 2);
             return (DateTime.Now - lastNv).TotalMilliseconds >= want;

@@ -44,18 +44,28 @@ echo [1/5] Stopping any running instances...
 taskkill /F /IM OMI.exe >nul 2>&1
 timeout /t 1 /nobreak >nul
 
-:: 4. Set installation directory
-set "INSTALL_DIR=%LOCALAPPDATA%\Programs\OMI"
+:: 4. Set installation directory (admin-protected Program Files + ProgramData config)
+set "INSTALL_DIR=%ProgramFiles%\OMI"
+set "CONFIG_DIR=%ProgramData%\OMI"
+set "OLD_INSTALL_DIR=%LOCALAPPDATA%\Programs\OMI"
 set "TARGET_EXE=%INSTALL_DIR%\OMI.exe"
 
 echo [2/5] Installing to: %INSTALL_DIR%
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
+if not exist "%CONFIG_DIR%" mkdir "%CONFIG_DIR%"
+icacls "%INSTALL_DIR%" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" >nul 2>&1
+icacls "%CONFIG_DIR%" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" >nul 2>&1
+if exist "%OLD_INSTALL_DIR%\omi.state" if not exist "%CONFIG_DIR%\omi.state" copy /Y "%OLD_INSTALL_DIR%\omi.state" "%CONFIG_DIR%\omi.state" >nul 2>&1
+if exist "%OLD_INSTALL_DIR%\profiles.json" if not exist "%CONFIG_DIR%\profiles.json" copy /Y "%OLD_INSTALL_DIR%\profiles.json" "%CONFIG_DIR%\profiles.json" >nul 2>&1
+if exist "%OLD_INSTALL_DIR%\lighting_presets.json" if not exist "%CONFIG_DIR%\lighting_presets.json" copy /Y "%OLD_INSTALL_DIR%\lighting_presets.json" "%CONFIG_DIR%\lighting_presets.json" >nul 2>&1
 copy /Y "OMI.exe" "%TARGET_EXE%" >nul
 if %errorLevel% neq 0 (
-    echo [X] Failed to copy %SOURCE_EXE% to target directory.
+    echo [X] Failed to copy OMI.exe to target directory.
     pause
     exit /b 1
 )
+copy /Y "uninstall.cmd" "%INSTALL_DIR%\uninstall.cmd" >nul 2>&1
+if exist "%OLD_INSTALL_DIR%" rmdir /S /Q "%OLD_INSTALL_DIR%" >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Unblock-File -Path '%TARGET_EXE%' -ErrorAction SilentlyContinue" >nul 2>&1
 
 :: 5. Create Shortcuts (Start Menu & Desktop)

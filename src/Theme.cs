@@ -152,8 +152,8 @@ namespace Ohman {
         public static readonly FanMode[] FanModes = { FanMode.Auto, FanMode.Max, FanMode.Custom, FanMode.Manual, FanMode.Turbo6200 };
         public static int Of(FanMode m) { for (int i = 0; i < FanModes.Length; i++) if (FanModes[i] == m) return i; return 0; }
 
-        public static readonly string[] Key = { "Cycle", "Panel", "Max fan", "Run", "Off" };
-        public static readonly KeyAction[] KeyActions = { KeyAction.Cycle, KeyAction.Show, KeyAction.MaxFan, KeyAction.Run, KeyAction.Off };
+        public static readonly string[] Key = { "Cycle", "Panel", "Max fan", "Off" };
+        public static readonly KeyAction[] KeyActions = { KeyAction.Cycle, KeyAction.Show, KeyAction.MaxFan, KeyAction.Off };
         public static int Of(KeyAction a) { for (int i = 0; i < KeyActions.Length; i++) if (KeyActions[i] == a) return i; return 0; }
 
         // lighting is two settings (mode 0 off / 1 ours / 2 Windows, and the effect) shown as one list

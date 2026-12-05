@@ -36,8 +36,14 @@ namespace Ohman {
     /// <summary>When to stop trusting the curve and force the fans, and when it is safe to stop forcing them. The
     /// chassis numbers belong to this board's 0x23 sensor, so they are model data like the curve itself.</summary>
     public sealed class GuardLimits {
+        public const int GuardIntervalMs = 10000;
+        public const double CpuHardCeiling = 95.0;      // unconditional: overrides user fan overrides & all modes
+        public const double GpuHardCeiling = 88.0;      // unconditional: overrides user fan overrides & all modes
+        public const double QuietEmergencyCpu = 85.0;   // Quiet mode switches to Balanced at this threshold
+        public const int MissingSensorTimeoutSec = 30;  // fail-safe timeout if a previously working sensor drops out
         public int CpuHot = 90, ChassisHot = 56;        // engage at or above either
-        public int CpuSafe = 78, ChassisSafe = 48;      // release after SafeSeconds below both
+        public int GpuHot = 86, GpuSafe = 76;           // dGPU thermal guard engage / hysteresis release
+        public int CpuSafe = 78, ChassisSafe = 48;      // release after SafeSeconds below all
         public int SafeSeconds = 60;
         public int StallCpu = 70, StallLevelSum = 10;   // warm, but both fans reading under ~500 rpm
         public int MaxFanCoolBelow = 60, MaxFanCoolSeconds = 120;   // when a max-fan session hands itself back

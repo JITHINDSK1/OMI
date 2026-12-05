@@ -18,16 +18,50 @@ namespace Ohman {
 
     public static class DataPaths {
         static string dataDir;
+        public static bool IsElevated() {
+            try {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                return id != null && new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            } catch { return false; }
+        }
+        public static void EnsureAdminAcl(string dir) {
+            try {
+                if (!IsElevated() || string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+                var ds = Directory.GetAccessControl(dir);
+                ds.SetAccessRuleProtection(true, false);
+                var admins = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null);
+                var system = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null);
+                var users = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null);
+                var flags = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+                ds.ResetAccessRule(new System.Security.AccessControl.FileSystemAccessRule(admins, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(system, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, System.Security.AccessControl.FileSystemRights.ReadAndExecute, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                Directory.SetAccessControl(dir, ds);
+            } catch { }
+        }
         public static string Dir {
             get {
                 if (dataDir != null) return dataDir;
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                try {
-                    string probe = Path.Combine(baseDir, ".omi_write_test");
-                    using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
-                    dataDir = baseDir;
-                    return dataDir;
-                } catch { }
+                string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                bool inProgFiles = !string.IsNullOrEmpty(progFiles) && baseDir.StartsWith(progFiles, StringComparison.OrdinalIgnoreCase);
+                if (inProgFiles && IsElevated()) {
+                    string progData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OMI");
+                    try {
+                        if (!Directory.Exists(progData)) Directory.CreateDirectory(progData);
+                        EnsureAdminAcl(progData);
+                        dataDir = progData;
+                        return dataDir;
+                    } catch { }
+                }
+                if (!inProgFiles) {
+                    try {
+                        string probe = Path.Combine(baseDir, ".omi_write_test");
+                        using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
+                        dataDir = baseDir;
+                        return dataDir;
+                    } catch { }
+                }
                 string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OMI");
                 try {
                     if (!Directory.Exists(local)) Directory.CreateDirectory(local);
@@ -39,10 +73,17 @@ namespace Ohman {
         public static string Resolve(string fileName) {
             string p = Path.Combine(Dir, fileName);
             if (!File.Exists(p) && Dir != AppDomain.CurrentDomain.BaseDirectory) {
-                try {
-                    string oldLocal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ohman", fileName);
-                    if (File.Exists(oldLocal)) File.Copy(oldLocal, p, false);
-                } catch { }
+                string[] legacyDirs = {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "OMI"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OMI"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ohman")
+                };
+                foreach (string d in legacyDirs) {
+                    try {
+                        string old = Path.Combine(d, fileName);
+                        if (File.Exists(old)) { File.Copy(old, p, false); break; }
+                    } catch { }
+                }
             }
             return p;
         }

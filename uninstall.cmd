@@ -40,13 +40,21 @@ del /F /Q "%USERPROFILE%\Desktop\Ohman.lnk" >nul 2>&1
 
 :: 5. Remove program files
 echo [4/4] Removing installed files...
-set "INSTALL_DIR=%LOCALAPPDATA%\Programs\OMI"
+set "INSTALL_DIR=%ProgramFiles%\OMI"
 if exist "%INSTALL_DIR%" (
     rmdir /S /Q "%INSTALL_DIR%" >nul 2>&1
 )
-set "OLD_INSTALL_DIR=%LOCALAPPDATA%\Programs\Ohman"
+set "CONFIG_DIR=%ProgramData%\OMI"
+if exist "%CONFIG_DIR%" (
+    rmdir /S /Q "%CONFIG_DIR%" >nul 2>&1
+)
+set "OLD_INSTALL_DIR=%LOCALAPPDATA%\Programs\OMI"
 if exist "%OLD_INSTALL_DIR%" (
     rmdir /S /Q "%OLD_INSTALL_DIR%" >nul 2>&1
+)
+set "OLD_OHMAN_DIR=%LOCALAPPDATA%\Programs\Ohman"
+if exist "%OLD_OHMAN_DIR%" (
+    rmdir /S /Q "%OLD_OHMAN_DIR%" >nul 2>&1
 )
 
 echo.

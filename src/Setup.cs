@@ -131,15 +131,25 @@ namespace OmiSetup {
                 SetStatus("Stopping running OMI processes...", 40);
                 StopProcesses();
 
-                // 3. Extract OMI.exe and files
-                SetStatus("Deploying OMI to local programs directory...", 60);
-                string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                string installDir = Path.Combine(appData, "Programs", "OMI");
+                // 3. Extract OMI.exe and files to admin-protected Program Files\OMI
+                SetStatus("Deploying OMI to Program Files...", 60);
+                string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string installDir = Path.Combine(progFiles, "OMI");
                 Directory.CreateDirectory(installDir);
+                ApplyAdminOnlyWriteAcl(installDir);
+
+                string progData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OMI");
+                Directory.CreateDirectory(progData);
+                ApplyAdminOnlyWriteAcl(progData);
+
+                // Migrate config files from legacy %LOCALAPPDATA%\Programs\OMI
+                string oldInstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "OMI");
+                MigrateLegacyConfig(oldInstallDir, progData);
 
                 string targetExe = Path.Combine(installDir, "OMI.exe");
                 ExtractResource("OMI.exe", targetExe);
                 ExtractResource("uninstall.cmd", Path.Combine(installDir, "uninstall.cmd"));
+                try { if (Directory.Exists(oldInstallDir)) Directory.Delete(oldInstallDir, true); } catch { }
 
                 // Remove Mark-of-the-Web (Zone.Identifier) if present to eliminate SmartScreen
                 try { DeleteFile(targetExe + ":Zone.Identifier"); } catch { }
@@ -254,9 +264,37 @@ namespace OmiSetup {
             } catch { }
         }
 
+        static void ApplyAdminOnlyWriteAcl(string dir) {
+            try {
+                var ds = Directory.GetAccessControl(dir);
+                ds.SetAccessRuleProtection(true, false);
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                var flags = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+                ds.ResetAccessRule(new System.Security.AccessControl.FileSystemAccessRule(admins, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(system, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, System.Security.AccessControl.FileSystemRights.ReadAndExecute, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                Directory.SetAccessControl(dir, ds);
+            } catch { }
+        }
+
+        static void MigrateLegacyConfig(string oldDir, string newDir) {
+            try {
+                if (!Directory.Exists(oldDir)) return;
+                string[] files = { "omi.state", "profiles.json", "lighting_presets.json" };
+                foreach (string f in files) {
+                    string src = Path.Combine(oldDir, f);
+                    string dst = Path.Combine(newDir, f);
+                    if (File.Exists(src) && !File.Exists(dst)) File.Copy(src, dst, false);
+                }
+            } catch { }
+        }
+
         static void ConfigureAutostartTask(string targetExe) {
             try {
-                var psi = new ProcessStartInfo("schtasks.exe", "/Create /TN \"OMI\" /TR \"\\\"" + targetExe + "\\\" --hidden\" /SC ONLOGON /RL HIGHEST /F") {
+                string schtasks = Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+                var psi = new ProcessStartInfo(schtasks, "/Create /TN \"OMI\" /TR \"\\\"" + targetExe + "\\\" --hidden\" /SC ONLOGON /RL HIGHEST /F") {
                     CreateNoWindow = true,
                     UseShellExecute = false
                 };

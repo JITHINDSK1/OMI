@@ -13,7 +13,7 @@ using System.Threading;
 namespace Ohman {
 
     public enum FanMode { Auto = 0, Max = 1, Manual = 2, Custom = 3, Turbo6200 = 4 }   // Custom = the user's own curve, per mode
-    public enum KeyAction { Cycle = 0, Show = 1, MaxFan = 2, Off = 3, Run = 4 }
+    public enum KeyAction { Cycle = 0, Show = 1, MaxFan = 2, Off = 3 }
     public enum GpuLevel { Base = 0, Boost = 1, Max = 2 }   // {cTGP,PPAB} = {0,0} / {0,1} / {1,1} — the three payloads OGH sends
 
     /// <summary>Fan, power-gain and GPU choices are remembered per performance mode (like tabs): switching to a mode applies its own set.</summary>
@@ -172,7 +172,7 @@ namespace Ohman {
                         case "EcoCool": if (bool.TryParse(v, out b)) s.EcoCool = b; break;
                         case "EmeConfirmed":
                         case "UnleashedConfirmed": if (bool.TryParse(v, out b)) s.EmeConfirmed = b; break;
-                        case "Key": if (TryInt(v, out n)) s.Key = (KeyAction)Math.Max(0, Math.Min(4, n)); break;
+                        case "Key": if (TryInt(v, out n)) s.Key = (KeyAction)Math.Max(0, Math.Min(3, n == 4 ? 1 : n)); break;
                         case "KeyId": if (TryInt(v, out n)) s.KeyId = (uint)n; break;
                         case "KeyData": if (TryInt(v, out n)) s.KeyData = (uint)n; break;
                         case "SuppressOgh": if (bool.TryParse(v, out b)) s.SuppressOgh = b; break;
@@ -346,6 +346,13 @@ namespace Ohman {
         }
         public bool Supports5700Rpm { get { return true; } }
         DateTime userFanOverrideUntil = DateTime.MinValue;
+        Sensors boundSensors;
+        bool cpuTempEverValid, gpuTempEverValid;
+        DateTime lastCpuTempValidAt = DateTime.MinValue, lastGpuTempValidAt = DateTime.MinValue;
+        DateTime engineStartAt = DateTime.Now;
+        bool missingSensorWarned, sensorFailSafeActive;
+        int fanReadFailCount;
+        public void BindSensors(Sensors s) { boundSensors = s; }
 
         ManagementEventWatcher watcher;
         System.Threading.Timer heartbeat;
@@ -483,7 +490,7 @@ namespace Ohman {
             ApplyAll(false);
             StartKeyWatcher();
             heartbeat = new System.Threading.Timer(delegate { Heartbeat(); }, null, S.HeartbeatSec * 1000, S.HeartbeatSec * 1000);
-            guard = new System.Threading.Timer(delegate { GuardTick(); }, null, 10000, 10000);
+            guard = new System.Threading.Timer(delegate { GuardTick(); }, null, GuardLimits.GuardIntervalMs, GuardLimits.GuardIntervalMs);
             fanTimer = new System.Threading.Timer(delegate { FanTick(); }, null, 5000, 5000);
         }
 
@@ -1268,9 +1275,10 @@ namespace Ohman {
         void GuardTick() {
             if (!BiosOk || Hw.IsDemo || ReadOnly) return;      // read-only boards: nothing to force, the firmware's own limits apply
             if (!S.Guard) {
-                if (GuardActive || Emergency71Active) {
+                if (GuardActive || Emergency71Active || sensorFailSafeActive) {
                     GuardActive = false;
                     Emergency71Active = false;
+                    sensorFailSafeActive = false;
                     guardSafeSince = DateTime.MinValue;
                     emergency71SafeSince = DateTime.MinValue;
                     curLevel1 = curLevel2 = -1;
@@ -1279,25 +1287,94 @@ namespace Ohman {
                 }
                 return;
             }
+            DateTime now = DateTime.Now;
             double t = CpuTemp;
-            bool cpuKnown = !double.IsNaN(t);
-            // If the user explicitly changed fan recently, don't stomp on their setting unless critical runaway (>= 95C)
-            if (DateTime.Now < userFanOverrideUntil && (!cpuKnown || t < 95.0)) {
+            double g = GpuTemp;
+            bool cpuKnown = !double.IsNaN(t) && t >= 10.0 && t <= 125.0;
+            bool gpuKnown = !double.IsNaN(g) && g > 0.0 && g < 130.0;
+            if (cpuKnown) { cpuTempEverValid = true; lastCpuTempValidAt = now; }
+            if (gpuKnown) { gpuTempEverValid = true; lastGpuTempValidAt = now; }
+
+            // If dGPU is active and reading is stale/missing, request an immediate refresh without waking an idle dGPU.
+            if (boundSensors != null && boundSensors.IsGpuActive && (!gpuKnown || boundSensors.IsGpuStale)) {
+                boundSensors.RequestGpuRefresh();
+            }
+
+            // Unconditional hard thermal ceiling: overrides user fan overrides and every mode.
+            bool hardCeilingHit = (cpuKnown && t >= GuardLimits.CpuHardCeiling) || (gpuKnown && g >= GuardLimits.GpuHardCeiling);
+            if (hardCeilingHit) {
+                if (userFanOverrideUntil != DateTime.MinValue) {
+                    userFanOverrideUntil = DateTime.MinValue;
+                    Log.Write("HARD THERMAL CEILING (" + (cpuKnown ? "CPU " + t.ToString("0") + "°" : "") + (gpuKnown ? " GPU " + g.ToString("0") + "°" : "") + "): overriding user fan hold");
+                }
+            } else if (now < userFanOverrideUntil) {
                 return;
             }
+
+            // Missing-sensor fail-safe:
+            // - Previously worked in this session -> max fan + visible warning if missing > MissingSensorTimeoutSec.
+            // - Never worked on this board -> conservative fan floor + warning once (never max fan).
+            bool cpuLost = cpuTempEverValid && !cpuKnown && (now - lastCpuTempValidAt).TotalSeconds >= GuardLimits.MissingSensorTimeoutSec;
+            bool gpuLostWhileActive = boundSensors != null && boundSensors.IsGpuActive && gpuTempEverValid && (!gpuKnown || boundSensors.IsGpuStale)
+                && (now - lastGpuTempValidAt).TotalSeconds >= GuardLimits.MissingSensorTimeoutSec;
+            if (cpuLost || gpuLostWhileActive) {
+                if (!sensorFailSafeActive) {
+                    sensorFailSafeActive = true;
+                    GuardActive = true;
+                    StopStepDown();
+                    string which = cpuLost ? "CPU" : "GPU";
+                    Log.Write("SENSOR FAIL-SAFE engaged: " + which + " temperature lost > " + GuardLimits.MissingSensorTimeoutSec + "s");
+                    Fire(Toast, which + " temperature sensor lost: fans set to max", true);
+                    lock (applySync) MaxFan(true, "Sensor fail-safe max fan");
+                    Changed();
+                } else {
+                    lock (applySync) MaxFan(true, "Sensor fail-safe max fan");
+                }
+                return;
+            }
+            if (sensorFailSafeActive && cpuKnown && (!boundSensors.IsGpuActive || gpuKnown)) {
+                sensorFailSafeActive = false;
+                Log.Write("sensor fail-safe cleared: readings recovered");
+            }
+            if (!cpuTempEverValid && !cpuKnown && (now - engineStartAt).TotalSeconds >= GuardLimits.MissingSensorTimeoutSec && !missingSensorWarned) {
+                missingSensorWarned = true;
+                Log.Write("CPU temperature sensor unavailable on this board; using conservative curve fallback");
+                Fire(Toast, "CPU temp unavailable: using conservative fan floor", true);
+            }
+
             try {
-                int[] f;
-                int c;
-                lock (applySync) { f = Hw.GetFanLevels(); c = Hw.GetTemperature(); }
+                int[] f = null;
+                int c = -1;
+                bool fanReadOk = false;
+                try {
+                    lock (applySync) { f = Hw.GetFanLevels(); c = Hw.GetTemperature(); }
+                    fanReadOk = f != null && f.Length >= 2 && f[0] >= 0;
+                    if (fanReadOk) fanReadFailCount = 0; else fanReadFailCount++;
+                } catch (Exception fex) {
+                    fanReadFailCount++;
+                    Log.Write("guard sensor read (" + fanReadFailCount + "): " + fex.Message);
+                }
+                if (!fanReadOk && fanReadFailCount >= 3 && cpuKnown && t >= P.Guard.StallCpu) {
+                    if (!GuardActive) {
+                        GuardActive = true;
+                        guardSafeSince = DateTime.MinValue;
+                        StopStepDown();
+                        Log.Write("FAN SENSOR FAIL-SAFE engaged: fan read failed " + fanReadFailCount + "x at cpu=" + t.ToString("0") + "°C");
+                        Fire(Toast, "Fan read failed at " + t.ToString("0") + "°: fans to max", true);
+                    }
+                    lock (applySync) MaxFan(true, "Fan sensor fail-safe");
+                    Changed();
+                    return;
+                }
                 GuardChassis = c;
-                
-                double emergThresh = (S.ModeIndex == 0) ? 85.0 : P.Guard.CpuHot;
-                bool emergencyHot = cpuKnown && t >= emergThresh;
+
+                double emergThresh = (S.ModeIndex == 0) ? GuardLimits.QuietEmergencyCpu : P.Guard.CpuHot;
+                bool emergencyHot = (cpuKnown && t >= emergThresh) || hardCeilingHit;
                 if (emergencyHot && !Emergency71Active) {
                     Emergency71Active = true;
                     emergency71SafeSince = DateTime.MinValue;
                     StopStepDown();
-                    Log.Write("EMERGENCY GUARD engaged: cpu=" + t.ToString("0") + "°C");
+                    Log.Write("EMERGENCY GUARD engaged: cpu=" + (cpuKnown ? t.ToString("0") : "?") + "°C gpu=" + (gpuKnown ? g.ToString("0") : "?") + "°C");
                     Fire(Toast, "Emergency " + (int)emergThresh + "°C: fans to max", true);
                     if (S.ModeIndex == 0) {
                         Log.Write("Emergency: switching Quiet -> Balanced");
@@ -1311,46 +1388,51 @@ namespace Ohman {
                         emergency71SafeSince = DateTime.MinValue;
                         lock (applySync) MaxFan(true, "Emergency max fan");
                     } else {
-                        if (emergency71SafeSince == DateTime.MinValue) emergency71SafeSince = DateTime.Now;
-                        else if ((DateTime.Now - emergency71SafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
+                        if (emergency71SafeSince == DateTime.MinValue) emergency71SafeSince = now;
+                        else if ((now - emergency71SafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
                             Emergency71Active = false;
                             Log.Write("Emergency guard released");
                             Fire(Toast, "Emergency guard released", false);
                             if (!GuardActive) {
                                 curLevel1 = curLevel2 = Math.Max(57, P.Curve.Ceiling);
-                                lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
+                                lock (applySync) { ApplyFanCore(); lastFanWrite = now; }
                             }
                             Changed();
                         }
                     }
                 }
-                
+
                 // On a board nobody has verified, the chassis sensor may not mean what the profile's thresholds assume.
-                // Wait until it has read cool once; until then the CPU and the stall test carry the guard on their own.
+                // Wait until it has read cool once; until then the CPU, GPU and stall test carry the guard on their own.
                 if (c >= 0 && c < P.Guard.ChassisSafe) chassisScaleKnown = true;
                 bool chassisUsable = P.Verified || chassisScaleKnown;
-                bool hot = (cpuKnown && t >= P.Guard.CpuHot) || (chassisUsable && c >= P.Guard.ChassisHot);
-                bool stalled = cpuKnown && t >= P.Guard.StallCpu && (FanCount == 1
+                bool hot = (cpuKnown && t >= P.Guard.CpuHot)
+                    || (gpuKnown && g >= P.Guard.GpuHot)
+                    || (chassisUsable && c >= P.Guard.ChassisHot)
+                    || hardCeilingHit;
+                bool stalled = fanReadOk && cpuKnown && t >= P.Guard.StallCpu && (FanCount == 1
                     ? (f[0] >= 0 && f[0] < Math.Max(4, P.Guard.StallLevelSum / 2))
                     : (f[0] >= 0 && f[1] >= 0 && (f[0] + f[1]) < P.Guard.StallLevelSum));
                 if ((hot || stalled) && !GuardActive) {
                     GuardActive = true;
                     guardSafeSince = DateTime.MinValue;
                     StopStepDown();
-                    Log.Write("THERMAL GUARD engaged: cpu=" + (cpuKnown ? t.ToString("0") : "?") + " chassis=" + c + " fans=" + f[0] + "/" + f[1] + (stalled ? " (stalled)" : ""));
-                    Fire(Toast, "Thermal guard: fans to max (CPU " + (cpuKnown ? t.ToString("0") + "°" : "?") + ", chassis " + c + "°)", true);
+                    Log.Write("THERMAL GUARD engaged: cpu=" + (cpuKnown ? t.ToString("0") : "?") + " gpu=" + (gpuKnown ? g.ToString("0") : "?") + " chassis=" + c + " fans=" + (fanReadOk ? f[0] + "/" + f[1] : "?/?") + (stalled ? " (stalled)" : ""));
+                    Fire(Toast, "Thermal guard: fans to max (" + (cpuKnown ? "CPU " + t.ToString("0") + "°" : "?") + (gpuKnown ? ", GPU " + g.ToString("0") + "°" : "") + ")", true);
                     lock (applySync) MaxFan(true, "Guard max fan");
                     Changed();
                 } else if (GuardActive) {
-                    bool safe = (!cpuKnown || t < P.Guard.CpuSafe) && (!chassisUsable || c < P.Guard.ChassisSafe);
+                    bool safe = (!cpuKnown || t < P.Guard.CpuSafe)
+                        && (!gpuKnown || g < P.Guard.GpuSafe)
+                        && (!chassisUsable || c < P.Guard.ChassisSafe);
                     if (!safe) { guardSafeSince = DateTime.MinValue; lock (applySync) MaxFan(true, "Guard max fan"); }
-                    else if (guardSafeSince == DateTime.MinValue) guardSafeSince = DateTime.Now;
-                    else if ((DateTime.Now - guardSafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
+                    else if (guardSafeSince == DateTime.MinValue) guardSafeSince = now;
+                    else if ((now - guardSafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
                         GuardActive = false;
                         Log.Write("thermal guard released; fan mode back to " + S.Fan);
                         Fire(Toast, "Thermal guard released", false);
                         curLevel1 = curLevel2 = Math.Max(57, P.Curve.Ceiling);         // were at max fan; step down gracefully if cooling allows
-                        lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }   // the current mode's own fan setting, nothing saved
+                        lock (applySync) { ApplyFanCore(); lastFanWrite = now; }   // the current mode's own fan setting, nothing saved
                         Changed();
                     }
                 }

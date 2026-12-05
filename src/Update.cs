@@ -8,6 +8,8 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace Ohman {
@@ -16,6 +18,7 @@ namespace Ohman {
     public sealed class Release {
         public string Tag;              // "1.0.6", never with the leading v
         public string AssetUrl;         // browser_download_url of the bare exe
+        public string Sha256Url;        // browser_download_url of SHA256SUMS.txt
         public long Size;               // its exact length, the one thing the download can be measured against
     }
 
@@ -79,6 +82,8 @@ namespace Ohman {
                     long n;
                     if (long.TryParse(Number(body, "size", at) ?? "", NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) r.Size = n;
                 }
+                int sumAt = body.IndexOf("\"name\":\"SHA256SUMS.txt\"", StringComparison.OrdinalIgnoreCase);
+                if (sumAt >= 0) r.Sha256Url = Field(body, "browser_download_url", sumAt);
                 Log.Write("update check: latest release " + r.Tag + ", running " + Program.Version
                     + (r.AssetUrl == null ? " (no " + AssetName + " asset on it)" : ""));
                 return r;
@@ -117,25 +122,57 @@ namespace Ohman {
         /// <summary>Download the release's executable beside ours and check it is what it says it is. True when
         /// there is now a staged build ready to go in. Failure is quiet on purpose: nothing has been offered to
         /// the owner yet, and the next check will try again.</summary>
+        static bool IsGitHubHttpsUrl(string url) {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u)) return false;
+            if (!string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase)) return false;
+            string host = u.Host;
+            return host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string FetchExpectedSha256(string shaUrl) {
+            if (!IsGitHubHttpsUrl(shaUrl)) return null;
+            var req = (HttpWebRequest)WebRequest.Create(shaUrl);
+            req.UserAgent = Program.AppName + "/" + Program.Version;
+            req.Timeout = req.ReadWriteTimeout = 10000;
+            using (var resp = (HttpWebResponse)req.GetResponse()) {
+                if (!IsGitHubHttpsUrl(resp.ResponseUri.ToString())) return null;
+                using (var sr = new StreamReader(resp.GetResponseStream())) {
+                    string line;
+                    while ((line = sr.ReadLine()) != null) {
+                        string t = line.Trim();
+                        if (t.Length < 66) continue;
+                        if (t.IndexOf(AssetName, StringComparison.OrdinalIgnoreCase) >= 0) {
+                            string hex = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+                            if (hex.Length == 64) return hex.ToLowerInvariant();
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
         public static bool Stage(Release r) {
-            if (r == null || string.IsNullOrEmpty(r.AssetUrl) || !CanReplace) return false;
+            if (r == null || string.IsNullOrEmpty(r.AssetUrl) || !IsGitHubHttpsUrl(r.AssetUrl) || !CanReplace) return false;
+            if (string.IsNullOrEmpty(r.Sha256Url) || !IsGitHubHttpsUrl(r.Sha256Url)) {
+                Log.Write("update rejected: release has no SHA256SUMS.txt");
+                return false;
+            }
             if (!Newer(r.Tag, Program.Version)) return false;
             string part = StagePath + ".part";
             try {
                 ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                string expectedSha = FetchExpectedSha256(r.Sha256Url);
+                if (string.IsNullOrEmpty(expectedSha)) throw new Exception("SHA256SUMS.txt missing " + AssetName + " hash");
                 var req = (HttpWebRequest)WebRequest.Create(r.AssetUrl);
                 req.UserAgent = Program.AppName + "/" + Program.Version;
                 req.Timeout = 15000;
                 req.ReadWriteTimeout = 60000;
                 using (var resp = (HttpWebResponse)req.GetResponse()) {
-                    // GitHub hands release assets off to its own object store, so the URL we end on is not the
-                    // one we asked for. Anywhere outside those two names and we are no longer talking to GitHub.
-                    Uri u = resp.ResponseUri;
-                    string host = u.Host;
-                    bool ok = u.Scheme == "https" && (host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-                        || host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase)
-                        || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase));
-                    if (!ok) throw new Exception("redirected to " + u.Scheme + "://" + host);
+                    if (!IsGitHubHttpsUrl(resp.ResponseUri.ToString()))
+                        throw new Exception("redirected to " + resp.ResponseUri);
                     using (var src = resp.GetResponseStream())
                     using (var dst = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None)) {
                         var buf = new byte[64 * 1024];
@@ -143,10 +180,10 @@ namespace Ohman {
                         while ((n = src.Read(buf, 0, buf.Length)) > 0) dst.Write(buf, 0, n);
                     }
                 }
-                if (!Verify(part, r)) throw new Exception("what arrived is not " + AssetName + " " + r.Tag);
+                if (!Verify(part, r, expectedSha)) throw new Exception("cryptographic/version verification failed for " + AssetName + " " + r.Tag);
                 try { if (File.Exists(StagePath)) File.Delete(StagePath); } catch { }
                 File.Move(part, StagePath);
-                Log.Write("update " + r.Tag + " staged");
+                Log.Write("update " + r.Tag + " staged and verified (SHA-256 + Authenticode)");
                 return true;
             } catch (Exception ex) {
                 Log.Write("update download failed: " + ex.Message);
@@ -155,12 +192,74 @@ namespace Ohman {
             }
         }
 
-        /// <summary>Is the file on disk the build the release said it would be? The length catches a download cut
-        /// short, and the version resource catches the wrong asset entirely - which is the one that would
-        /// otherwise get as far as being offered to the owner.</summary>
-        static bool Verify(string path, Release r) {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WINTRUST_FILE_INFO {
+            public uint cbStruct;
+            public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct WINTRUST_DATA {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pFile;
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+        }
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
+        static extern int WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+        static bool VerifyAuthenticode(string path) {
+            Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); // WINTRUST_ACTION_GENERIC_VERIFY_V2
+            var fi = new WINTRUST_FILE_INFO { cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)), pcwszFilePath = path };
+            IntPtr pFile = Marshal.AllocHGlobal(Marshal.SizeOf(fi));
+            try {
+                Marshal.StructureToPtr(fi, pFile, false);
+                var wd = new WINTRUST_DATA {
+                    cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA)),
+                    dwUIChoice = 2,          // WTD_UI_NONE
+                    fdwRevocationChecks = 0, // WTD_REVOKE_NONE
+                    dwUnionChoice = 1,       // WTD_CHOICE_FILE
+                    pFile = pFile,
+                    dwStateAction = 0
+                };
+                int hr = WinVerifyTrust(IntPtr.Zero, ref action, ref wd);
+                return hr == 0;
+            } finally {
+                Marshal.FreeHGlobal(pFile);
+            }
+        }
+
+        static string ComputeSha256(string path) {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(path)) {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new System.Text.StringBuilder(64);
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        static bool Verify(string path, Release r, string expectedSha256) {
             var fi = new FileInfo(path);
             if (r.Size > 0 && fi.Length != r.Size) { Log.Write("update: " + fi.Length + " bytes, the release says " + r.Size); return false; }
+            string actualSha = ComputeSha256(path);
+            if (!string.Equals(actualSha, expectedSha256, StringComparison.OrdinalIgnoreCase)) {
+                Log.Write("update: SHA-256 mismatch (got " + actualSha + ", expected " + expectedSha256 + ")");
+                return false;
+            }
+            if (!VerifyAuthenticode(path)) {
+                Log.Write("update: Authenticode signature check failed");
+                return false;
+            }
             string v = VersionOf(path);
             if (string.IsNullOrEmpty(v)) { Log.Write("update: the download has no version resource"); return false; }
             if (v != r.Tag && !v.StartsWith(r.Tag + ".", StringComparison.Ordinal)) {
@@ -192,6 +291,7 @@ namespace Ohman {
             try {
                 if (string.IsNullOrEmpty(exe)) throw new Exception("cannot find the running executable");
                 if (!File.Exists(stage)) throw new Exception("nothing staged");
+                if (!VerifyAuthenticode(stage)) throw new Exception("staged update failed Authenticode verification");
                 try { if (File.Exists(old)) File.Delete(old); } catch { }
                 // Windows will not delete a running image but it will rename one, and that is the whole trick:
                 // the new build takes the name the autostart task and every shortcut already point at, and the
