@@ -736,13 +736,31 @@ namespace Ohman {
             }
         }
 
+        bool ConfirmExtremeFan(string modeLabel) {
+            if (E.S.ExtremeFanConfirmed) return true;
+            var res = MessageBox.Show(this,
+                modeLabel + " runs fans above HP's normal 4800 RPM curve ceiling.\n\n"
+                + "This increases acoustic noise and mechanical wear. OMI automatically exits extreme speeds after " + Engine.ExtremeFanMaxMinutes + " minutes (or on cool-down).\n\n"
+                + "Continue?",
+                Program.DisplayName, MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (res == MessageBoxResult.Yes) {
+                E.S.ExtremeFanConfirmed = true;
+                E.S.Save();
+                return true;
+            }
+            return false;
+        }
+
         void BuildFans() {
             fanSeg = new Seg(Choice.Fan, new[] { "This model's own curve", "Both fans at full speed", "Your own curve, remembered per mode", "Fixed levels, held", "Heat Wipe: Direct 6,200 RPM hardware thermal overdrive" }, null, Seg.Kind.Page);
             F<Border>("FanSegHost").Child = fanSeg;
             fanSeg.Picked += delegate(int i) {
                 FanMode m = Choice.FanModes[i];
                 int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value;
-                if (m == FanMode.Turbo6200) { f1 = 62; f2 = 62; }
+                if (m == FanMode.Turbo6200) {
+                    if (!ConfirmExtremeFan("Heat Wipe (6200 RPM)")) { RefreshFans(true); return; }
+                    f1 = 62; f2 = 62;
+                }
                 Bg(delegate { E.SetFan(m, f1, f2, false); });
                 E.S.Fan = m;
                 RefreshFans(true);            // the page follows at once; the engine's own Changed arrives after the write
@@ -788,7 +806,15 @@ namespace Ohman {
             };
             slRamp.ValueChanged += delegate { int r = (int)slRamp.Value; txtRamp.Text = r + " s"; if (!syncing) Bg(delegate { E.SetCurveRamp(r); }); };
             fanDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-            fanDebounce.Tick += delegate { fanDebounce.Stop(); int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value; Bg(delegate { E.SetFan(FanMode.Manual, f1, f2, false); }); };
+            fanDebounce.Tick += delegate {
+                fanDebounce.Stop();
+                int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value;
+                if ((f1 > 48 || f2 > 48) && !ConfirmExtremeFan("Manual fan >4800 RPM")) {
+                    f1 = Math.Min(48, f1); f2 = Math.Min(48, f2);
+                    syncing = true; slFan1.Value = f1; slFan2.Value = f2; syncing = false;
+                }
+                Bg(delegate { E.SetFan(FanMode.Manual, f1, f2, false); });
+            };
             RoutedPropertyChangedEventHandler<double> fanSlid = delegate(object o, RoutedPropertyChangedEventArgs<double> ev) {
                 bool was = syncing;
                 if (!was && E.S.ManualLinked) {

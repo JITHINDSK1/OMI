@@ -120,6 +120,7 @@ namespace Ohman {
         public bool Guard = true;                   // thermal guard: force max fan when the machine runs away
         public bool CleanExit = true;               // false while running; detects crash/kill on next startup
         public bool AllowUnverifiedWrites = false;  // explicit opt-in for unknown/unlisted boards
+        public bool ExtremeFanConfirmed = false;    // one-time disclosure for Turbo6200 / >4800 RPM
         public bool UpdateOnLaunch = true;          // ask GitHub for the latest release when Ohman starts (once a day)
         public string KeyCommand = "";              // KeyAction.Run: command line the OMEN key starts
         public bool KeyRemapEnabled = true;         // global keyboard remapping toggle
@@ -211,6 +212,7 @@ namespace Ohman {
                         case "Guard": if (bool.TryParse(v, out b)) s.Guard = b; break;
                         case "CleanExit": if (bool.TryParse(v, out b)) s.CleanExit = b; break;
                         case "AllowUnverifiedWrites": if (bool.TryParse(v, out b)) s.AllowUnverifiedWrites = b; break;
+                        case "ExtremeFanConfirmed": if (bool.TryParse(v, out b)) s.ExtremeFanConfirmed = b; break;
                         case "UpdateOnLaunch": if (bool.TryParse(v, out b)) s.UpdateOnLaunch = b; break;
                         case "KeyCommand": s.KeyCommand = v; break;
                         case "KeyRemapEnabled": if (bool.TryParse(v, out b)) s.KeyRemapEnabled = b; break;
@@ -270,6 +272,7 @@ namespace Ohman {
                 sb.AppendLine("Guard=" + Guard);
                 sb.AppendLine("CleanExit=" + CleanExit);
                 sb.AppendLine("AllowUnverifiedWrites=" + AllowUnverifiedWrites);
+                sb.AppendLine("ExtremeFanConfirmed=" + ExtremeFanConfirmed);
                 sb.AppendLine("UpdateOnLaunch=" + UpdateOnLaunch);
                 sb.AppendLine("KeyRemapEnabled=" + KeyRemapEnabled);
                 sb.AppendLine("KeyRemaps=" + KeyRemaps);
@@ -526,7 +529,9 @@ namespace Ohman {
 
         System.Threading.Timer fanTimer;
         // ---------- max fan: a session with a length, and two ways to end by itself ----------
+        public const int ExtremeFanMaxMinutes = 20;
         DateTime maxSince = DateTime.MinValue, maxCoolSince = DateTime.MinValue;
+        DateTime extremeSince = DateTime.MinValue, extremeCoolSince = DateTime.MinValue;
         string maxStopReason = "";
         public int MaxMinutes { get { return maxSince == DateTime.MinValue ? 0 : (int)(DateTime.Now - maxSince).TotalMinutes; } }
         public TimeSpan MaxLeft {
@@ -541,6 +546,11 @@ namespace Ohman {
         void NoteFanMode(FanMode mode) {
             if (mode == FanMode.Max) { if (maxSince == DateTime.MinValue) { maxSince = DateTime.Now; maxCoolSince = DateTime.MinValue; } }
             else { maxSince = DateTime.MinValue; maxCoolSince = DateTime.MinValue; }
+            if (mode == FanMode.Turbo6200 || (mode == FanMode.Manual && (S.Fan1 > 48 || S.Fan2 > 48))) {
+                if (extremeSince == DateTime.MinValue) { extremeSince = DateTime.Now; extremeCoolSince = DateTime.MinValue; }
+            } else {
+                extremeSince = DateTime.MinValue; extremeCoolSince = DateTime.MinValue;
+            }
         }
         /// <summary>True when the max-fan session has run its course: the chips are cool again, or the timer expired.</summary>
         bool MaxShouldStop() {
@@ -562,13 +572,50 @@ namespace Ohman {
                     if (Emergency71Active || GuardActive) return;
                     switch (S.Fan) {
                         case FanMode.Auto: case FanMode.Custom: AutoTick(false); break;
-                        case FanMode.Turbo6200:
+                        case FanMode.Turbo6200: {
+                            if (extremeSince == DateTime.MinValue) extremeSince = DateTime.Now;
+                            bool timeUp = (DateTime.Now - extremeSince).TotalMinutes >= ExtremeFanMaxMinutes;
+                            bool coolDown = false;
+                            if (S.MaxBackWhenCool) {
+                                double ct = double.IsNaN(CpuTemp) ? GpuTemp : double.IsNaN(GpuTemp) ? CpuTemp : Math.Max(CpuTemp, GpuTemp);
+                                if (!double.IsNaN(ct) && ct < P.Guard.MaxFanCoolBelow) {
+                                    if (extremeCoolSince == DateTime.MinValue) extremeCoolSince = DateTime.Now;
+                                    else if ((DateTime.Now - extremeCoolSince).TotalSeconds >= P.Guard.MaxFanCoolSeconds) coolDown = true;
+                                } else extremeCoolSince = DateTime.MinValue;
+                            }
+                            if (timeUp || coolDown) {
+                                string reason = timeUp ? ExtremeFanMaxMinutes + " min limit" : "below " + P.Guard.MaxFanCoolBelow + "°C";
+                                Log.Write("Heat Wipe (6200 RPM) auto-exited (" + reason + "); returning to Auto");
+                                Fire(Toast, "Heat Wipe ended (" + reason + ") · fans Auto", false);
+                                S.Fan = FanMode.Auto;
+                                NoteFanMode(FanMode.Auto);
+                                S.Save();
+                                ApplyFanCore();
+                                Changed();
+                                break;
+                            }
                             if ((DateTime.Now - lastFanWrite).TotalSeconds >= 30) {
                                 WriteLevels(62, 62, "Heat Wipe (6200 RPM) overdrive");
                                 lastFanWrite = DateTime.Now;
                             }
                             break;
+                        }
                         case FanMode.Manual:
+                            if ((S.Fan1 > 48 || S.Fan2 > 48)) {
+                                if (extremeSince == DateTime.MinValue) extremeSince = DateTime.Now;
+                                else if ((DateTime.Now - extremeSince).TotalMinutes >= ExtremeFanMaxMinutes) {
+                                    S.Fan1 = Math.Min(48, S.Fan1);
+                                    S.Fan2 = Math.Min(48, S.Fan2);
+                                    extremeSince = DateTime.MinValue;
+                                    S.Save();
+                                    WriteLevels(S.Fan1, S.Fan2, "Extreme manual fan timeout");
+                                    lastFanWrite = DateTime.Now;
+                                    Log.Write("Manual >4800 RPM auto-capped to 4800 RPM after " + ExtremeFanMaxMinutes + " min");
+                                    Fire(Toast, "Extreme fan speed capped to 4800 RPM (20 min limit)", false);
+                                    Changed();
+                                    break;
+                                }
+                            }
                             if (curLevel1 == 0 || curLevel2 == 0) {
                                 double restartLimit = (ModeIndex == 0) ? 70.0 : 50.0;
                                 double cTemp = CpuTemp, gTemp = GpuTemp;
@@ -1219,6 +1266,7 @@ namespace Ohman {
             int ceiling = (mode == FanMode.Turbo6200 || f1 > 57 || f2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
             S.Fan1 = ClampLevel(f1, ceiling);
             S.Fan2 = ClampLevel(f2, ceiling);
+            NoteFanMode(mode);
             S.Save();
 
             // When user changes fan, respect the user's explicit command and release any thermal guard max-fan hold
