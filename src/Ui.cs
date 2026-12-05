@@ -2893,10 +2893,29 @@ namespace Ohman {
             UpdateKeyboardUi();
         }
 
+        DispatcherTimer kbdLockTimer;
+        const int KeyboardLockTimeoutMinutes = 10;
+
         void SetKeyboardLocked(bool locked) {
             keyboardLocked = locked;
+            if (locked) {
+                if (kbdLockTimer == null) {
+                    kbdLockTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(KeyboardLockTimeoutMinutes) };
+                    kbdLockTimer.Tick += delegate {
+                        kbdLockTimer.Stop();
+                        if (keyboardLocked) {
+                            Log.Write("keyboard lock auto-unlocked after " + KeyboardLockTimeoutMinutes + " min timeout");
+                            SetKeyboardLocked(false);
+                        }
+                    };
+                }
+                kbdLockTimer.Stop();
+                kbdLockTimer.Start();
+            } else if (kbdLockTimer != null) {
+                kbdLockTimer.Stop();
+            }
             UpdateKeyboardUi();
-            ShowToast(locked ? "Keyboard Locked (Press Ctrl+Alt+K to restore)" : "Keyboard Restored", false);
+            ShowToast(locked ? "Keyboard Locked (Ctrl+Alt+K or 10 min auto-unlock)" : "Keyboard Restored", false);
         }
 
         void UpdateKeyboardUi() {
