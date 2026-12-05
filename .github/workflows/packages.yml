@@ -9,6 +9,8 @@ on:
       - "src/Platform.cs"
       - "src/Sensors.cs"
       - "src/Display.cs"
+      - "src/Hid.cs"
+      - "src/Lighting.cs"
       - ".github/workflows/packages.yml"
     tags: ["v*"]
   workflow_dispatch:
@@ -36,6 +38,7 @@ jobs:
           dotnet pack packages/Omi.HpBios/Omi.HpBios.csproj -c Release -o nupkgs
           dotnet pack packages/Omi.Sensors/Omi.Sensors.csproj -c Release -o nupkgs
           dotnet pack packages/Omi.Display/Omi.Display.csproj -c Release -o nupkgs
+          dotnet pack packages/Omi.Lighting/Omi.Lighting.csproj -c Release -o nupkgs
           Get-ChildItem nupkgs
 
       - name: Push to GitHub Packages

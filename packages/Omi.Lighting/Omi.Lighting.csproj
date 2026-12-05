@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>5</LangVersion>
+    <PackageId>Omi.Lighting</PackageId>
+    <Version>2.1.0</Version>
+    <Authors>JITHINDSK1</Authors>
+    <Description>4-zone HP BIOS (0x20009), driverless Win32 HID LampArray (0x59) per-key RGB, and Windows Dynamic Lighting library extracted from OMI.</Description>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul</RepositoryUrl>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Management" />
+    <ProjectReference Include="..\Omi.HpBios\Omi.HpBios.csproj" />
+    <Compile Include="..\..\src\Hid.cs" Link="Hid.cs" />
+    <Compile Include="..\..\src\Lighting.cs" Link="Lighting.cs" />
+  </ItemGroup>
+</Project>

@@ -347,7 +347,7 @@ namespace Ohman {
             }
         }
 
-        internal static readonly byte[] Z4 = new byte[] { 0, 0, 0, 0 };
+        public static readonly byte[] Z4 = new byte[] { 0, 0, 0, 0 };
 
         public int GetFanCount() { var d = Call(OP_FAN_COUNT, Z4, 4); return d.Length > 0 ? d[0] : -1; }
         /// <summary>How many fans this machine has. 0x2C answers with one nibble per fan (OmenMon's FanType:
