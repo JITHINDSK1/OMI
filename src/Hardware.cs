@@ -188,7 +188,7 @@ namespace Ohman {
                 try { if (File.Exists(Path + ".1")) File.Delete(Path + ".1"); } catch { }
             }
         }
-        public static string Path = DataPaths.Resolve(Program.FileStem + ".log");
+        public static string Path = DataPaths.Resolve("omi.log");
         public static void Write(string s) {
             try {
                 lock (Sync) {

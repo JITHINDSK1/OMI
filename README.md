@@ -225,6 +225,7 @@ src/
 ## 📄 License & Trademarks
 
 - **Code**: Licensed under [GPL-3.0-or-later](LICENSE).
+- **NuGet Packages (GitHub Packages)**: Reusable libraries (`Omi.HpBios`, `Omi.Sensors`, `Omi.Display`) under `packages/` are published to GitHub Packages via `.github/workflows/packages.yml` (`https://nuget.pkg.github.com/JITHINDSK1/index.json`).
 - **Architecture & AI Handoff**: See [AI_HANDOFF.md](AI_HANDOFF.md) for the complete file map, dependency graph, build pipeline, and GitHub Packages evaluation.
 - **Audit**: See [AUDIT_FINDINGS.md](AUDIT_FINDINGS.md) and [docs/AUDIT_AND_CHANGES.md](docs/AUDIT_AND_CHANGES.md).
 - **Fonts**: IBM Plex Sans / Mono licensed under the [SIL Open Font License 1.1](fonts/OFL.txt).
