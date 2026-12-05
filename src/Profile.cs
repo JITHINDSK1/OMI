@@ -457,10 +457,18 @@ namespace Ohman {
                 } else if (l.StartsWith("}") || l.StartsWith("},")) {
                     if (inTriggers && curT != null) {
                         if (curP != null && !string.IsNullOrEmpty(curT.ProcessName)) {
+                            curT.TargetFanRpm = Math.Max(0, Math.Min(100, curT.TargetFanRpm));
+                            curT.TargetModeIndex = Math.Max(0, Math.Min(3, curT.TargetModeIndex));
                             curP.Triggers.Add(curT);
                         }
                         curT = null;
                     } else if (!inTriggers && curP != null) {
+                        curP.ModeIndex = Math.Max(0, Math.Min(3, curP.ModeIndex));
+                        if (!Enum.IsDefined(typeof(FanMode), curP.FanMode)) curP.FanMode = FanMode.Auto;
+                        curP.FanRpm = Math.Max(0, Math.Min(100, curP.FanRpm));
+                        curP.PowerGain = Math.Max(0, Math.Min(15, curP.PowerGain));
+                        curP.LightEffect = Math.Max(-1, Math.Min(3, curP.LightEffect));
+                        curP.LightLevel = Math.Max(0, Math.Min(100, curP.LightLevel));
                         Profiles.Add(curP);
                         curP = null;
                     }

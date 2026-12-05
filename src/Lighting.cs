@@ -445,6 +445,10 @@ namespace Ohman {
                     cur = new LightPreset();
                 } else if (l.StartsWith("}") || l.StartsWith("},")) {
                     if (cur != null && !string.IsNullOrEmpty(cur.Name)) {
+                        cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
+                        cur.Effect = Math.Max(0, Math.Min(3, cur.Effect));
+                        cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
+                        cur.Level = Math.Max(0, Math.Min(100, cur.Level));
                         list.Add(cur);
                     }
                     cur = null;

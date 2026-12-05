@@ -1137,11 +1137,22 @@ namespace Ohman {
             if (Math.Abs(pct - Math.Round(pct)) < 0.05) return ((int)Math.Round(pct)) + "%";
             return pct.ToString("0.##") + "%";
         }
-        void ApplyPowerCore() { if (P.HasPowerGain) Try(delegate { Hw.SetConcurrentTdp(CurrentTdp); }, "Set power"); }
+        public bool PowerGainAllowed {
+            get {
+                if (!P.HasPowerGain || OnBattery) return false;
+                if (Info.Valid && Info.AdapterWatts > 0 && Info.AdapterWatts < 90) return false;
+                return true;
+            }
+        }
+        void ApplyPowerCore() {
+            if (!P.HasPowerGain) return;
+            int targetW = PowerGainAllowed ? CurrentTdp : BaseTdp;
+            Try(delegate { Hw.SetConcurrentTdp(targetW); }, "Set power");
+        }
         void ApplyGpuCore() {
             if (!P.HasGpuPower) return;
             // payloads come from the platform profile (Transcend 14: Base {0,0,1,75}, Boost {0,1,1,87}, Max {1,1,1,87} as OGH sends them)
-            GpuLevel g = EffectiveGpu;
+            GpuLevel g = OnBattery ? GpuLevel.Base : EffectiveGpu;
             byte[] p = g == GpuLevel.Max ? P.GpuMax : g == GpuLevel.Boost ? P.GpuBoost : P.GpuBase;
             Try(delegate { Hw.SetGpuPower(p[0] != 0, p[1] != 0, p[3]); }, "GPU power");
         }

@@ -211,6 +211,7 @@ namespace Ohman {
         public int DefaultPl4;           // byte 5 (W)
         public int DefaultConcurrentTdp; // byte 8 (W) — base for the "+15 W" slider
         public int GpuModes;             // byte 7: bitmask of graphics modes the firmware offers (1 iGPU-only, 2 Hybrid, 4 Discrete, 8 Advanced Optimus)
+        public int AdapterWatts;         // byte 0: PSU/adapter limit (W)
         public byte[] Raw = new byte[0];
         public string Hex { get { return Bios.Hex(Raw, 12); } }
     }
@@ -425,32 +426,30 @@ namespace Ohman {
             var s = new SystemInfo { Raw = d };
             if (d.Length >= 9) {
                 s.Valid = true;
+                s.AdapterWatts = d[0];
                 s.ThermalPolicy = d[3];
                 s.SwFanControl = (d[4] & 1) != 0;
                 s.DefaultPl4 = d[5];
                 s.DefaultConcurrentTdp = d[8];
                 s.GpuModes = d[7];
+                if (s.DefaultConcurrentTdp > 0) lastBaseTdp = s.DefaultConcurrentTdp;
             }
             return s;
         }
 
+        int lastBaseTdp;
         // Decompiled from OGH PerformanceControlHelper.SetFanMode: {0xFF, mode, Convert.ToByte(fanControlByBios), 0}
-        public void SetMode(byte mode, bool fanControlByBios) { Call(OP_SET_MODE, new byte[] { 0xFF, mode, (byte)(fanControlByBios ? 1 : 0), 0 }, 0); }
+        public void SetMode(byte mode, bool fanControlByBios) {
+            if (mode != 0x00 && mode != 0x01 && mode != 0x02 && mode != 0x03 && mode != 0x30 && mode != 0x31 && mode != 0x50)
+                throw new ArgumentOutOfRangeException("mode", "Unsupported BIOS mode byte 0x" + mode.ToString("X2"));
+            Call(OP_SET_MODE, new byte[] { 0xFF, mode, (byte)(fanControlByBios ? 1 : 0), 0 }, 0);
+        }
 
 
         public void SetMaxFan(bool on) { Call(OP_MAX_FAN_SET, new byte[] { (byte)(on ? 1 : 0) }, 0); }
-        // 18 was described here as the lowest level any HP firmware keeps a fan spinning. It is not: it is the
-        // lower bound of OGH's custom-curve editor, and OGH's own default tables for these machines start at 0.
-        // The Transcend 14's is [0, 23, 25, 27, ...]; an OMEN Transcend 14 (2025) runs its fans off entirely
-        // until 74 C. So 0 is a level HP itself writes through this same command, and refusing to pass it on was
-        // why four owners could silence their fans with OGH and not with Ohman.
-        //
-        // What stays refused is 1..17. Nothing writes those deliberately, and a fan asked for a speed it cannot
-        // hold is worse than one told to stop: it is off, but nothing above knows it is.
         public const int AbsoluteFloor = 18;
-        // Exactly 0 is off. Anything negative is a sentinel that escaped from somewhere above, and the safe
-        // reading of "I do not know" is the floor, never stopped.
-        static int Level(int v) { return v == 0 ? 0 : Math.Max(AbsoluteFloor, Math.Min(255, v)); }
+        public const int MaxFanLevel = 100;
+        static int Level(int v) { return v == 0 ? 0 : Math.Max(AbsoluteFloor, Math.Min(MaxFanLevel, v)); }
         public void SetFanLevels(int fan1, int fan2) {
             // OGH on this machine sends a 128-byte buffer with the two levels in front; mirror it exactly.
             var d = new byte[128];
@@ -460,11 +459,15 @@ namespace Ohman {
         }
 
         public void SetConcurrentTdp(int watts) {
-            Call(OP_CPU_POWER_SET, new byte[] { 0xFF, 0xFF, 0xFF, (byte)Math.Max(0, Math.Min(255, watts)) }, 0);
+            int minW = lastBaseTdp > 0 ? lastBaseTdp : 15;
+            int maxW = lastBaseTdp > 0 ? lastBaseTdp + 15 : 100;
+            int clamped = Math.Max(minW, Math.Min(maxW, watts));
+            Call(OP_CPU_POWER_SET, new byte[] { 0xFF, 0xFF, 0xFF, (byte)clamped }, 0);
         }
 
         public void SetGpuPower(bool customTgp, bool ppab, int peakTemp) {
-            Call(OP_GPU_POWER_SET, new byte[] { (byte)(customTgp ? 1 : 0), (byte)(ppab ? 1 : 0), 1, (byte)peakTemp }, 0);
+            int clampedTemp = Math.Max(65, Math.Min(87, peakTemp));
+            Call(OP_GPU_POWER_SET, new byte[] { (byte)(customTgp ? 1 : 0), (byte)(ppab ? 1 : 0), 1, (byte)clampedTemp }, 0);
         }
 
         // Graphics switching lives in the legacy mailbox: command 1 = read BIOS config, 2 = write; type 0x52.
