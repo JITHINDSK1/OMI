@@ -372,7 +372,15 @@ namespace Ohman {
             // ---- the GPU's own limits, for any report about wattage
             sb.AppendLine("NVIDIA power limits");
             try {
-                var psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=name,power.limit,power.default_limit,power.min_limit,power.max_limit --format=csv,noheader") {
+                string nvsmi = null;
+                foreach (string cand in new string[] {
+                    System.IO.Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe"),
+                    @"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+                }) {
+                    if (System.IO.File.Exists(cand)) { nvsmi = cand; break; }
+                }
+                if (nvsmi == null) throw new System.IO.FileNotFoundException("nvidia-smi.exe not found in System32 or NVSMI");
+                var psi = new ProcessStartInfo(nvsmi, "--query-gpu=name,power.limit,power.default_limit,power.min_limit,power.max_limit --format=csv,noheader") {
                     UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
                 };
                 using (var pr = Process.Start(psi)) {

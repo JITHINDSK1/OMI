@@ -950,7 +950,7 @@ namespace Ohman {
                         // Explorer first, browser second, so the issue form is the window left in front. The
                         // report is too big for a URL, so it travels as a paste or as the revealed file.
                         if (path.Length > 0)
-                            try { Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true }); }
+                            try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "/select,\"" + path + "\"") { UseShellExecute = true }); }
                             catch (Exception ex) { Log.Write("could not reveal the report: " + ex.Message); }
                         try { Process.Start(new ProcessStartInfo(Support.IssueUrl(E, r)) { UseShellExecute = true }); }
                         catch (Exception ex) { Log.Write("could not open the issue form: " + ex.Message); }
@@ -988,7 +988,7 @@ namespace Ohman {
                                 + Program.DisplayName + " closes now. Delete " + Program.AppName + ".exe when it does.",
                             Program.DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
                         if (folder.Length > 0)
-                            try { Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true }); } catch { }
+                            try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), folder) { UseShellExecute = true }); } catch { }
                         ExitApp();
                     });
                 });
@@ -1245,7 +1245,7 @@ namespace Ohman {
                 Program.DisplayName, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) { Refresh(); return; }
             if (!E.SetGpuMode(m)) { Refresh(); return; }
-            if (answer == MessageBoxResult.Yes) { try { Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 5 /c \"" + Program.DisplayName + ": graphics mode change\"") { CreateNoWindow = true, UseShellExecute = false }); } catch (Exception ex) { ShowToast("Restart failed: " + ex.Message, true); } }
+            if (answer == MessageBoxResult.Yes) { try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 5 /c \"" + Program.DisplayName + ": graphics mode change\"") { CreateNoWindow = true, UseShellExecute = false }); } catch (Exception ex) { ShowToast("Restart failed: " + ex.Message, true); } }
             else ShowToast(Engine.GpuModeNames[m] + " after the next restart", false);
             Refresh();
         }
@@ -3728,7 +3728,7 @@ namespace Ohman {
             int rc;
             if (on) {
                 // registered from XML: a task made with plain "schtasks /Create" stops the app when the laptop goes on battery and refuses to start it on battery
-                string tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Program.FileStem + "-task.xml");
+                string tmp = System.IO.Path.Combine(DataPaths.Dir, Program.FileStem + "-task.xml");
                 try { System.IO.File.WriteAllText(tmp, TaskXml(exe), System.Text.Encoding.Unicode); } catch (Exception ex) { Log.Write("task xml: " + ex.Message); }
                 rc = RunSchtasks("/Create /TN " + Program.AppName + " /XML \"" + tmp + "\" /F");
                 try { System.IO.File.Delete(tmp); } catch { }
@@ -3755,7 +3755,8 @@ namespace Ohman {
         }
         static string SchtasksOut(string args) {
             try {
-                var psi = new ProcessStartInfo("schtasks.exe", args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true };
+                string schtasks = System.IO.Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+                var psi = new ProcessStartInfo(schtasks, args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true };
                 var outLines = new System.Text.StringBuilder();
                 using (var p = new Process()) {
                     p.StartInfo = psi;
@@ -3773,7 +3774,8 @@ namespace Ohman {
         }
         static int RunSchtasks(string args) {
             try {
-                using (var p = Process.Start(new ProcessStartInfo("schtasks.exe", args) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden })) {
+                string schtasks = System.IO.Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+                using (var p = Process.Start(new ProcessStartInfo(schtasks, args) { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden })) {
                     if (p.WaitForExit(5000)) return p.ExitCode;
                     try { p.Kill(); } catch { }
                     p.WaitForExit(2000);

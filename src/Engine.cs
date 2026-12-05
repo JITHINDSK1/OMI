@@ -1582,7 +1582,8 @@ namespace Ohman {
         public void SetOghTasks(bool disable) {
             if (Hw.IsDemo) return;
             try {
-                var psi = new ProcessStartInfo("schtasks.exe", "/Query /FO CSV /NH") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true };
+                string schtasks = System.IO.Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+                var psi = new ProcessStartInfo(schtasks, "/Query /FO CSV /NH") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true };
                 string csv = "";
                 var outLines = new System.Text.StringBuilder();
                 using (var q = new Process()) {
@@ -1597,7 +1598,8 @@ namespace Ohman {
                 foreach (string line in csv.Split('\n')) {
                     if (!line.StartsWith("\"\\OmenInstallMonitor", StringComparison.OrdinalIgnoreCase)) continue;
                     string task = line.Split('"')[1];
-                    using (var c = Process.Start(new ProcessStartInfo("schtasks.exe", "/Change /TN \"" + task + "\" " + (disable ? "/DISABLE" : "/ENABLE")) { CreateNoWindow = true, UseShellExecute = false })) {
+                    if (task.IndexOfAny(new[] { '"', '&', '|', ';', '<', '>', '\r', '\n' }) >= 0) continue;
+                    using (var c = Process.Start(new ProcessStartInfo(schtasks, "/Change /TN \"" + task + "\" " + (disable ? "/DISABLE" : "/ENABLE")) { CreateNoWindow = true, UseShellExecute = false })) {
                         if (c.WaitForExit(5000)) { if (c.ExitCode == 0) n++; else Log.Write("schtasks " + task + " rc=" + c.ExitCode); }
                         else { try { c.Kill(); } catch { } c.WaitForExit(2000); if (!c.HasExited) Log.Write("could not stop " + task); Log.Write("schtasks " + task + " timed out"); }
                     }
