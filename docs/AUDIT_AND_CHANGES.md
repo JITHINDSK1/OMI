@@ -79,3 +79,10 @@ Observed directly on the test machine (`AMD Ryzen AI 7 350 w/ Radeon 860M`, AMD 
 | `254fa6c` | Added customizable keyboard lighting presets (`Lighting.cs`) with save, delete, and built-in themes. |
 | `cefc983` | Expanded universal OMEN/Victus compatibility, non-NVIDIA/WMI sensor fallbacks, and aggressive RAM optimization (~8–17 MB WS). |
 | `e86fb44` | Switched sensors (`Sensors.cs`) to zero-alloc native PDH, deferred hidden UI construction, and eliminated idle thread wakeups (~0.068% CPU, ~1–15 MB WS). |
+| `d35e9c4` | **Group 1:** Hardened Thermal Guard (added `GpuTemp`, active-dGPU staleness refresh, missing-sensor fail-safe, unconditional `95 °C`/`88 °C` hard ceilings, fan-read fail-safe, WMI temp retry/backoff), moved install/config to `%ProgramFiles%\OMI` + `%ProgramData%\OMI` with admin-only write ACLs, disabled `KeyCommand` LPE, and added HTTPS + SHA-256 + Authenticode verification in `Update.cs`. |
+| `2a6f8c8` | **Group 2:** Added OEM defaults restore (`ModeBalanced`, `0x29` `BaseTdp`, `0x22` `GpuBase`, `MaxFan(false)`) on exit/unhandled exception/dirty-startup, AC/DC & resume sync, and tray **Restore OEM defaults** action. |
+| `b2a746f` | **Group 3:** Enforced lowest-layer WMI bounds in `Hardware.cs`, clamped JSON profile/preset loads, and gated power gain on `!OnBattery` + `0x28` adapter limit. |
+| `c960adb` | **Group 4:** Gated unknown/unlisted boards to read-only monitoring by default with explicit logged opt-in and opcode logging. |
+| `afe2930` | **Group 5:** Added 20-minute timeout, cool-down auto-exit, and one-time disclosure for `Turbo6200` and `>4800 RPM` manual modes. |
+| `df98174` | **Group 6:** Resolved `nvidia-smi.exe`, `schtasks.exe`, `explorer.exe`, and `shutdown.exe` via explicit system paths and moved task XML out of `%TEMP%`. |
+| `78891b3` | **Group 7:** Added 10-minute auto-unlock timeout to keyboard lock alongside `Ctrl+Alt+K`. |

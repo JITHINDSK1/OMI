@@ -48,8 +48,15 @@ foreach ($rel in $targetFiles) {
     if (-not $rel) { continue }
     $full = Join-Path $PSScriptRoot "..\$rel"
     if (Test-Path $full) {
-        Write-Host "[+] Signing $rel with Authenticode (SHA256)..." -ForegroundColor Cyan
-        $sig = Set-AuthenticodeSignature -FilePath $full -Certificate $cert -HashAlgorithm SHA256
+        Write-Host "[+] Signing $rel with Authenticode (SHA256 + RFC 3161 timestamp)..." -ForegroundColor Cyan
+        $sig = $null
+        try {
+            $sig = Set-AuthenticodeSignature -FilePath $full -Certificate $cert -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+        } catch { }
+        if (-not $sig -or $sig.Status -ne "Valid") {
+            Write-Host "    [!] Timestamp server unavailable; signing without timestamp..." -ForegroundColor Yellow
+            $sig = Set-AuthenticodeSignature -FilePath $full -Certificate $cert -HashAlgorithm SHA256
+        }
         $color = if ($sig.Status -eq "Valid") { "Green" } else { "Yellow" }
         Write-Host "    Signature status: $($sig.Status) ($($sig.StatusMessage))" -ForegroundColor $color
     }

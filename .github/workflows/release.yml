@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af68 # v4.2.2
 
       - name: Build
         shell: cmd
@@ -41,21 +41,32 @@ jobs:
           Compress-Archive -Path dist\OMI-$tag -DestinationPath dist\OMI-$tag-win-x64.zip
           Copy-Item OMI.exe dist\OMI.exe
           if (Test-Path OMI-Setup.exe) { Copy-Item OMI-Setup.exe dist\OMI-Setup.exe }
+          $hashes = @()
+          foreach ($f in @("dist\OMI.exe", "dist\OMI-Setup.exe", "dist\OMI-$tag-win-x64.zip")) {
+            if (Test-Path $f) {
+              $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+              $hashes += "$h  $(Split-Path $f -Leaf)"
+            }
+          }
+          $hashes | Out-File -FilePath dist\SHA256SUMS.txt -Encoding ascii
           Get-ChildItem dist
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b5404499ed2b424334960a9e7 # v4.6.2
         with:
           name: OMI
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
 
       - name: Release
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@c95a048da8aa796b786d7c5c47a2ecc7e2c91b88 # v2.2.1
         with:
           files: |
             dist/OMI.exe
             dist/OMI-Setup.exe
             dist/*.zip
+            dist/SHA256SUMS.txt
           generate_release_notes: true
           draft: false
