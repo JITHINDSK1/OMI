@@ -108,7 +108,10 @@ namespace Ohman {
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-            AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Log.Write("UNHANDLED: " + e.ExceptionObject); };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) {
+                Log.Write("UNHANDLED: " + e.ExceptionObject);
+                try { engine.Park(true); } catch { }
+            };
             app.DispatcherUnhandledException += delegate(object o, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) { Log.Write("UI EXCEPTION: " + e.Exception); e.Handled = true; };
 
             MainWindow win;

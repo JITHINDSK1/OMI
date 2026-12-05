@@ -118,6 +118,7 @@ namespace Ohman {
         public int FanBeforeMax = 0;                // FanMode that Max interrupted; survives a restart
         public bool InfoDismissed = false;          // the first-on-this-board note, closed by the user
         public bool Guard = true;                   // thermal guard: force max fan when the machine runs away
+        public bool CleanExit = true;               // false while running; detects crash/kill on next startup
         public bool UpdateOnLaunch = true;          // ask GitHub for the latest release when Ohman starts (once a day)
         public string KeyCommand = "";              // KeyAction.Run: command line the OMEN key starts
         public bool KeyRemapEnabled = true;         // global keyboard remapping toggle
@@ -207,6 +208,7 @@ namespace Ohman {
                         case "LowHzOnBattery": if (bool.TryParse(v, out b)) s.LowHzOnBattery = b; break;
                         case "TrayTemp": if (bool.TryParse(v, out b)) s.TrayTemp = b; break;
                         case "Guard": if (bool.TryParse(v, out b)) s.Guard = b; break;
+                        case "CleanExit": if (bool.TryParse(v, out b)) s.CleanExit = b; break;
                         case "UpdateOnLaunch": if (bool.TryParse(v, out b)) s.UpdateOnLaunch = b; break;
                         case "KeyCommand": s.KeyCommand = v; break;
                         case "KeyRemapEnabled": if (bool.TryParse(v, out b)) s.KeyRemapEnabled = b; break;
@@ -264,6 +266,7 @@ namespace Ohman {
                 sb.AppendLine("TrayTemp=" + TrayTemp);
                 sb.AppendLine("KeyCommand=" + KeyCommand);
                 sb.AppendLine("Guard=" + Guard);
+                sb.AppendLine("CleanExit=" + CleanExit);
                 sb.AppendLine("UpdateOnLaunch=" + UpdateOnLaunch);
                 sb.AppendLine("KeyRemapEnabled=" + KeyRemapEnabled);
                 sb.AppendLine("KeyRemaps=" + KeyRemaps);
@@ -476,6 +479,11 @@ namespace Ohman {
             // Everything above only looked. Everything below changes the machine, and the support report wants the
             // first half without the second: it must describe this laptop, not reconfigure it.
             if (!apply) { InitLight(); Log.Write("probe only: nothing was applied"); return; }
+            if (!S.CleanExit && BiosOk && !Hw.IsDemo && !ReadOnly) {
+                Log.Write("previous run did not exit cleanly; restoring OEM defaults first");
+                RestoreOemDefaults(true);
+            }
+            if (!S.NoPersist) { S.CleanExit = false; S.Save(); }
             // take the key over only where we can also take over the fans; on an unknown board OGH stays in charge
             if (S.SuppressOgh && !Hw.IsDemo && Supported) { KillOgh(); new Thread(delegate() { SetOghTasks(true); }) { IsBackground = true }.Start(); }
             if (S.EcoOnBattery && OnBattery && ModeIndex != 0) { ecoForcedByBattery = true; modeBeforeBattery = ModeIndex; S.SavedModeOverride = modeBeforeBattery; S.ModeIndex = 0; Log.Write("on battery at start: Eco (user mode " + ModeNames[modeBeforeBattery] + " kept)"); }
@@ -625,11 +633,9 @@ namespace Ohman {
             if (BiosOk && !Hw.IsDemo && !ReadOnly) {
                 try {
                     lock (applySync) {
-                        Try(delegate { Hw.SetMode(P.ModeBalanced, OnBattery); }, "Reset mode");
-                        MaxFan(false, "Reset max fan");
-                        WriteLevels(P.Curve.Fallback, P.Curve.Fallback, "Reset fan level");
+                        RestoreOemDefaultsCore(true);
                     }
-                    done.Add("set the mode back to balanced and handed the fans back");
+                    done.Add("set mode to balanced, reset 0x29 TDP & 0x22 GPU power, and handed fans back");
                 } catch (Exception ex) { Log.Write("reset firmware: " + ex.Message); }
             }
             try {
@@ -650,6 +656,36 @@ namespace Ohman {
         /// starting a game would therefore leave the fans idle while the chips climb. Fallback is the level
         /// the curve uses when it cannot see a temperature at all, which is exactly the situation we are about
         /// to be in, so it is the right number to leave behind. Never writes lower than what is already set.</summary>
+        void RestoreOemDefaultsCore(bool quiet) {
+            Try(delegate { Hw.SetMode(P.ModeBalanced, OnBattery); }, "Restore OEM mode");
+            if (P.HasPowerGain && BaseTdp > 0) Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore OEM TDP");
+            if (P.HasGpuPower) Try(delegate { Hw.SetGpuPower(P.GpuBase[0] != 0, P.GpuBase[1] != 0, P.GpuBase[3]); }, "Restore OEM GPU power");
+            MaxFan(false, "Max fan off");
+            int cur = Math.Max(curLevel1, curLevel2);
+            int want = quiet && cur >= 0 ? cur : Math.Max(P.Curve.Fallback, cur);
+            WriteLevels(want, want, "Restore OEM fan level");
+        }
+
+        public void RestoreOemDefaults(bool quiet) {
+            if (!BiosOk || Hw.IsDemo || ReadOnly) return;
+            try {
+                lock (applySync) RestoreOemDefaultsCore(quiet);
+                Log.Write("restored OEM defaults (mode=Balanced, 0x29=" + BaseTdp + "W, 0x22=GpuBase, maxFan=off)");
+            } catch (Exception ex) { Log.Write("restore OEM defaults: " + ex.Message); }
+        }
+
+        public void RestoreOemNow() {
+            S.ModeIndex = 1;
+            S.Modes[1].Fan = FanMode.Auto;
+            S.Modes[1].TdpOffset = 0;
+            S.Modes[1].Gpu = GpuLevel.Base;
+            S.Modes[1].GpuAuto = true;
+            S.Save();
+            RestoreOemDefaults(false);
+            Fire(Toast, "Restored OEM defaults (Balanced · " + BaseTdp + " W · BIOS auto fans)", false);
+            Changed();
+        }
+
         public void Park() { Park(false); }
         /// <param name="quiet">Nothing is going to need the parting level raised: Windows is logging off or
         /// restarting, or a replacement build is starting this second. The level we leave behind is replayed by
@@ -664,31 +700,11 @@ namespace Ohman {
                 if (!Hw.IsDemo && S.TookWinLighting && WinLighting.Present) {
                     WinLighting.SetControl(true);
                     S.TookWinLighting = false;
-                    S.Save();
                     Log.Write("handed the keyboard back to Windows Dynamic Lighting");
                 }
             } catch (Exception ex) { Log.Write("release lighting: " + ex.Message); }
-            if (!BiosOk || Hw.IsDemo || ReadOnly) return;
-            try {
-                // Max fan is a flag the firmware holds until something clears it, and once we have exited nothing
-                // will. This used to return early when Max was on or the guard was engaged - "already at maximum,
-                // leave it there" - which on the way out means leaving it there for good. Two owners reported the
-                // fans running flat out until they rebooted or slept the machine, one after using Max, one after
-                // the guard fired. Whatever we were doing, the fans go back to the firmware before we go.
-                MaxFan(false, "Max fan off on exit");
-                // The level is still written high on purpose. The firmware replays the last pair for about two
-                // minutes before its own curve resumes, and that is the handover: a hot machine keeps its cooling
-                // across it rather than dropping to a middling level the moment we quit.
-                // curLevel is -1 until a level has actually been written, and in Max fan mode nothing ever writes
-                // one, so quiet + -1 used to come out as Math.Max(0, -1) = 0: a machine that was on max fan
-                // because it was hot, restarted, and left with its fans stopped for the two minutes the EC
-                // replays the last pair. Quiet only means "do not raise a level we know"; not knowing one is
-                // exactly the case Fallback exists for.
-                int cur = Math.Max(curLevel1, curLevel2);
-                int want = quiet && cur >= 0 ? cur : Math.Max(P.Curve.Fallback, cur);
-                lock (applySync) WriteLevels(want, want, "Fan level on exit");
-                Log.Write("parked fans at " + want + " and cleared max fan; the firmware resumes its own curve within ~120 s");
-            } catch (Exception ex) { Log.Write("park fans: " + ex.Message); }
+            RestoreOemDefaults(quiet);
+            if (!S.NoPersist) { S.CleanExit = true; S.Save(); }
         }
 
         public void Dispose() {
@@ -1440,8 +1456,14 @@ namespace Ohman {
         }
 
         public void OnResume() {
-            // firmware state is lost across sleep; re-apply after the WMI provider is back
-            new Thread(delegate() { Thread.Sleep(4000); Log.Write("resume: re-applying"); ApplyAll(false); }) { IsBackground = true }.Start();
+            // firmware state is lost across sleep / Modern Standby; re-read AC/DC state and re-apply after WMI is back
+            new Thread(delegate() {
+                Thread.Sleep(4000);
+                try { OnBattery = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline; } catch { }
+                Log.Write("resume: re-applying (onBattery=" + OnBattery + ")");
+                ApplyAll(false);
+                GuardTick();
+            }) { IsBackground = true }.Start();
         }
 
         public void OnPowerSource(bool onBattery) {
@@ -1453,7 +1475,13 @@ namespace Ohman {
                 if (onBattery && !ecoForcedByBattery && ModeIndex != 0) { ecoForcedByBattery = true; modeBeforeBattery = ModeIndex; S.SavedModeOverride = modeBeforeBattery; Say("On battery → Eco"); SetModeCore(0, false); return; }
                 if (!onBattery && ecoForcedByBattery) { ecoForcedByBattery = false; S.SavedModeOverride = -1; SetModeCore(modeBeforeBattery, false); Say("Plugged in → " + ModeName); return; }
             }
-            if (changed) lock (applySync) SetBiosMode(false);
+            if (changed) {
+                lock (applySync) {
+                    SetBiosMode(false);
+                    ApplyPowerCore();
+                    ApplyGpuCore();
+                }
+            }
         }
 
         // ---------- OGH suppression ----------

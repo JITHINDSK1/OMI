@@ -1183,6 +1183,7 @@ namespace Ohman {
             }
 
             menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(Item("Restore OEM defaults", delegate { Bg(delegate { E.RestoreOemNow(); }); }));
             menu.Items.Add(Item("Show " + Program.DisplayName, delegate { ShowPanel(); }));
             menu.Items.Add(Item("Exit", delegate { ExitApp(); }));
             menu.Opening += delegate { RefreshTray(); };
