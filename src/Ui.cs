@@ -213,6 +213,7 @@ namespace Ohman {
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
 
         System.Threading.Timer bgTrimTimer;
+        volatile bool windowVisible;
         bool uiBuilt;
         bool profileCallbacksWired;
         readonly ManualResetEvent stopListenEvent = new ManualResetEvent(false);
@@ -278,6 +279,7 @@ namespace Ohman {
                 }
             };
             IsVisibleChanged += delegate {
+                windowVisible = IsVisible;
                 PollRate();
                 if (IsVisible) ReadHardwareAsync();
                 else TrimMemory();
@@ -296,8 +298,6 @@ namespace Ohman {
                         if (E.S.Fan == FanMode.Turbo6200) UpdateTurbo6200Block();
                     }
                 }
-                memTick++;
-                if (memTick % 8 == 0) TrimMemory();
             };
             PollRate();
             UpdateOverlay();
@@ -312,10 +312,10 @@ namespace Ohman {
             // WM_HOTKEY: every hotkey was silently dead after a reboot.
             new WindowInteropHelper(this).EnsureHandle();
             bgTrimTimer = new System.Threading.Timer(delegate {
-                if (exiting) return;
+                if (exiting || windowVisible) return;
                 try {
                     using (var cp = Process.GetCurrentProcess()) {
-                        long limit = uiBuilt ? 26L * 1024L * 1024L : 12L * 1024L * 1024L;
+                        long limit = uiBuilt ? 20L * 1024L * 1024L : 12L * 1024L * 1024L;
                         if (cp.WorkingSet64 > limit) TrimMemory();
                     }
                 } catch { }
@@ -1300,7 +1300,6 @@ namespace Ohman {
             Morph(animate);
             if (live) CrossFade(old, page, (RailW + pageHost.Width) * Math.Ceiling(NaturalHeight()) > was);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate { PlaceRailPill(animate); });
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)TrimMemory);
             Log.Write("page " + p);
         }
 
@@ -3595,7 +3594,7 @@ namespace Ohman {
             Morph(false);
             StateChanged += delegate { if (WindowState == WindowState.Minimized) TrimMemory(); };
             var initTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-            initTrimTimer.Tick += delegate { initTrimTimer.Stop(); TrimMemory(); };
+            initTrimTimer.Tick += delegate { initTrimTimer.Stop(); if (!IsVisible) TrimMemory(); };
             initTrimTimer.Start();
             if (Program.JustUpdated) ShowToast("Updated to " + Program.Version, false);
             if (Program.FlashTest) Flash("Performance mode", ModeSubs[2], 2);

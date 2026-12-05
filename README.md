@@ -43,9 +43,9 @@ If you prefer not to install anything:
 
 ## ⚡ What is this Overhaul?
 
-This overhaul transforms the laptop companion into **OMI** — an ultra-lightweight interface with a **Silk Blend** gradient background (`RenderMode.SoftwareOnly`), translucent glass card styling, an always-on-top telemetry overlay, stepped fan cooling, multi-profile customization with instant <kbd>Alt</kbd> + <kbd>W</kbd> switching, keyboard remapping, and low idle overhead:
+This overhaul transforms the laptop companion into **OMI** — an ultra-lightweight interface with a **Silk Blend** gradient background, translucent glass card styling, an always-on-top telemetry overlay, stepped fan cooling, multi-profile customization with instant <kbd>Alt</kbd> + <kbd>W</kbd> switching, keyboard remapping, and low idle overhead:
 
-- **Silk Blend Background**: Smooth static Silk Blend linear gradient (`#16130E` → `#0C1617` → `#63959C`) rendered via WPF software composition (`RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`) for minimal RAM and 0% idle GPU usage.
+- **Silk Blend Background**: Smooth static Silk Blend linear gradient (`#16130E` → `#0C1617` → `#63959C`) with hardware-accelerated WPF animations when open and automatic background memory trimming when minimized to the tray.
 - **Customizable Profiles with <kbd>Alt</kbd> + <kbd>W</kbd> Hotkey**: Create unlimited tailored profiles (Gaming, Productivity, Silent Night, Heat Wipe) configuring starting fan speeds (Auto Curve, 0 RPM silent, Fixed, 5700 RPM Turbo, 6200 RPM Heat Wipe), power gain, and RGB lighting.
 - **Process Auto-Boost Triggers & In-App Process Picker**: Automatically ramp fan speeds and mode when specific games or background operations launch, with a convenient running application selector modal (no browsing File Explorer).
 - **Zero-RPM Fan Thresholds**: Fans completely shut off (0 RPM) when CPU & GPU temperatures are under 45°C (or under 70°C in Quiet mode).

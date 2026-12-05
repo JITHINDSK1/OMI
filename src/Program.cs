@@ -107,7 +107,6 @@ namespace Ohman {
             sensors.Start();
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) {
                 Log.Write("UNHANDLED: " + e.ExceptionObject);
                 try { engine.Park(true); } catch { }
