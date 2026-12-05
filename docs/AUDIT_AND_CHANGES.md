@@ -1,0 +1,81 @@
+# OMI — Hardware, Sensor, Power & Overclocking Audit & Changelog
+
+This document audits every subsystem in OMI (`src/`) that reads sensors or modifies fan, power, GPU, thermal, or input settings, and records all major changes through commit `e86fb44`.
+
+---
+
+## 1. Safety & Overclocking Audit (What OMI Does and Does Not Touch)
+
+| Area | Status in Current Code | Exact Mechanism & Limits |
+| :--- | :--- | :--- |
+| **CPU Overclocking / Undervolting** | **Not implemented (None)** | OMI does **not** alter CPU multipliers, BCLK, core voltages, V/F curves, PBO/CO, or AMD SMU/Intel MSR registers. No `WinRing0`, `RyzenAdj`, or third-party kernel drivers are used. |
+| **GPU Core / Memory Overclocking** | **Not implemented (None)** | OMI does **not** touch GPU core/memory clock offsets, fanless VBIOS flashes, or NVAPI overclocking. |
+| **CPU / Concurrent Power Limits (`0x29`)** | **OEM BIOS-bounded (`+0` to `+15 W`)** | Uses HP's sanctioned BIOS WMI method `hpqBIntM` opcode `OP_CPU_POWER_SET (0x29)` via `SetConcurrentTdp(watts)` (`src/Hardware.cs`). Sends `{ 0xFF, 0xFF, 0xFF, watts }`, leaving PL1/PL2/PL4 untouched (`0xFF`) and adjusting only HP's Smart Performance Gain concurrent CPU+GPU budget (`BaseTdp` to `BaseTdp + TdpGainMax`, clamped to `0..15` in `Engine.cs`, `Profile.cs`, and `Platform.cs`). |
+| **GPU Power / Dynamic Boost (`0x21`/`0x22`)** | **OEM BIOS presets only** | Uses `OP_GPU_POWER_SET (0x22)` (`{ cTGP, PPAB, DState, PeakTemp }`) with HP's stock 3 levels (`GpuBase`, `GpuBoost`, `GpuMax`, e.g. `{0,0,1,75}`, `{0,1,1,87}`, `{1,1,1,87}`), only when `0x21` responds. |
+| **Windows Power Mode Overlay** | **Standard OS power overlay** | `SetWinPowerOverlay` (`src/Engine.cs`) mirrors the active OMI mode into the standard Windows power-mode overlay when `SyncWinPower` is enabled. Does not force hidden OS power-plan hacks or unlock hidden processor throttle bypasses. |
+| **Fan Control (`0x2E`/`0x27`) & Thermal Guard** | **HP BIOS WMI with thermal safety** | Uses `OP_FAN_LEVEL_SET (0x2E)` and `OP_MAX_FAN_SET (0x27)` with keep-alive `OP_FAN_COUNT (0x10)`. Thermal Guard (`GuardTick` in `src/Engine.cs`) enforces emergency/max fan on high CPU/chassis temperatures or stalled fans, while allowing explicit user fan overrides (`userFanOverrideUntil` 60 s release window) and full fan range up to firmware ceiling (`>= 62` in Turbo6200 / Heat Wipe or firmware table ceiling). |
+
+> **Historical Power-Limit Note (`9b8c10a` → `fd3307f`):**  
+> An earlier experiment (`9b8c10a`) raised the Power Gain slider cap to `+45 W`, which was **reverted in `fd3307f`** back to HP's stock `+15 W` (`TdpGainMax = 15`, `Math.Min(15, ...)`). Current `main` strictly enforces HP's `+15 W` BIOS cap.
+
+---
+
+## 2. Sensor Reading Audit (`src/Sensors.cs`)
+
+All sensor values in OMI are **read-only telemetry**. OMI never spoofs, clamps-down, or injects synthetic values into OS/BIOS sensors.
+
+1. **CPU / ACPI Temperature (`CpuTemp`)**
+   * Primary: Native PDH (`\Thermal Zone Information(*)\Temperature`) reading Kelvin and converting to °C (`k - 273.15`, valid range `10..125 °C`, hottest valid zone wins).
+   * Fallback: `root\wmi` `MSAcpi_ThermalZoneTemperature` (with failure backoff after 3 failures).
+2. **CPU Load (`CpuLoad`)**
+   * Primary: Native PDH (`\Processor Information(_Total)\% Processor Utility`, clamped `0..100%`).
+   * Fallback: Win32 `GetSystemTimes` delta calculation (`ReadCpuUtilFallback`).
+3. **CPU Frequency (`CpuMhz`)**
+   * Native PDH `\Processor Information(_Total)\Processor Frequency` × `\Processor Information(_Total)\% Processor Performance / 100.0`.
+4. **CPU Package Power (`CpuWatts`)**
+   * Native PDH `\Power Meter(*)\Power` (mW → W, smoothed via `Watts()`): prioritizes `PKG` (`RAPL_Package0_PKG`), with `CPU Power` / `Apu Power` fallback for AMD Ryzen / modern mobile APUs.
+5. **GPU Telemetry (`GpuTemp`, `GpuLoad`, `GpuWatts`, `GpuMhz`, `VramUsedMb`, `VramTotalMb`)**
+   * NVIDIA systems: Polls `nvidia-smi.exe` only when due (`DueForGpu` avoids waking an idle dGPU unnecessarily; clears stale readings after `GpuStaleMs`).
+   * Non-NVIDIA / iGPU fallback: Native PDH `\GPU Adapter Memory(*)\Dedicated Usage` + `Win32_VideoController.AdapterRAM` (`fallbackVramTotalMb`).
+6. **System RAM & Battery (`RamUsedGb`, `RamTotalGb`, `RamPercent`, `OnBattery`, `BatteryPercent`)**
+   * `GlobalMemoryStatusEx` P/Invoke and `SystemInformation.PowerStatus`.
+7. **Chassis / IR Temperature & Fan RPM (`src/Hardware.cs`, `src/Engine.cs`)**
+   * Chassis/IR temp via BIOS `OP_TEMP (0x23)` (with `FanCurve.UseChassis` safety gating on unmeasured boards).
+   * Fan RPM/levels via `OP_FAN_LEVEL_GET (0x2D)` and `OP_FAN_TABLE_GET (0x2F)` (gracefully handling `rc=3` / unsupported `0x2F` on non-gaming HP laptops).
+
+---
+
+## 3. Verified Reference Snapshot (`OMEN Gaming Laptop 16-ap0xxx`, Board `8D26`)
+
+Observed directly on the test machine (`AMD Ryzen AI 7 350 w/ Radeon 860M`, AMD official cTDP `15–54 W`, default `28 W`):
+
+* **BIOS `0x28` (`SystemDesignData`)**: `E6 00 2D 01 0B 00 01 07 2D 00 00 00 ...`
+  * Adapter limit: `230 W` (`0xE6`)
+  * `DefaultPl4`: `0 W` (individual PL1/PL2/PL4 bytes left `0xFF` on `0x29`)
+  * `DefaultConcurrentTdp`: `45 W` (`0x2D`)
+  * Smart Performance Gain range: `45 W` (`+0 W`) to `60 W` (`+15 W` HP cap)
+* **Windows Power Plan (`powercfg`)**: `Balanced` (`381b4222-f694-41f0-9685-ff5bb260df2e`), `PROCTHROTTLEMAX = 100%`, `PROCTHROTTLEMIN = 5%`.
+
+---
+
+## 4. Chronological Summary of Changes
+
+| Commit | Summary of Change |
+| :--- | :--- |
+| `564a9f8` | Added dedicated 6200 RPM overdrive fan mode (`Turbo6200` / Heat Wipe) with custom UI view. |
+| `bbd5b05`, `1441a5b` | Fixed `StaticResource` / `NamedObject` XAML issues and added comprehensive `README.md`. |
+| `199877e` | Added keyboard remapping, per-key lighting, initial RAM optimizations, and removed unused activity/security tabs. |
+| `671357c` | Added Input Controls tab (keyboard lock / hardware management). |
+| `9b8c10a` → `fd3307f` | Temporarily tested `+45 W` Power Gain slider, then **reverted to stock `+15 W`** and streamlined Keyboard Lock. |
+| `c772b9a` | Performance optimizations, Settings scrolling fix, renamed Unleashed & Heat Wipe modes, game-safe overlay overhaul. |
+| `8c03333` | Added 1-click install and uninstall scripts and updated docs. |
+| `cadc569` | Added customizable profiles system (`Profile.cs`), `Alt+W` quick-switching, running process picker, and auto-boost triggers. |
+| `c6cc252`, `6c9dd98` | Rebranded application to **OMI**, added translucent glass UI and GPU-accelerated background. |
+| `cec3bd7` | Gracefully handled unsupported fan table opcode `0x2F` (`rc=3`) on non-gaming HP laptops. |
+| `cbc29d0` | Implemented 21st.dev Silk Blend gradient background and reduced working set to ~30 MB. |
+| `ebea21d` | Standardized build, release workflow, and scripts exclusively to `OMI.exe`. |
+| `50acdf1` | Added `OMI-Setup.exe` installer and Authenticode code signing (`CN=JITHINDSK1`) to eliminate SmartScreen warnings. |
+| `a8413ed` | Allowed explicit user fan overrides over Thermal Guard (`userFanOverrideUntil`) and unlocked fan speeds beyond 4800 RPM across modes. |
+| `254fa6c` | Added customizable keyboard lighting presets (`Lighting.cs`) with save, delete, and built-in themes. |
+| `cefc983` | Expanded universal OMEN/Victus compatibility, non-NVIDIA/WMI sensor fallbacks, and aggressive RAM optimization (~8–17 MB WS). |
+| `e86fb44` | Switched sensors (`Sensors.cs`) to zero-alloc native PDH, deferred hidden UI construction, and eliminated idle thread wakeups (~0.068% CPU, ~1–15 MB WS). |
