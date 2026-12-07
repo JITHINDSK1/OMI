@@ -3194,7 +3194,18 @@ namespace Ohman {
             bigGpu.Text = double.IsNaN(s.GpuTemp) ? "--" : s.GpuTemp.ToString("0", CultureInfo.InvariantCulture);
             bigCpu.Foreground = TempBrush(s.CpuTemp);
             bigGpu.Foreground = TempBrush(s.GpuTemp);
-            subCpu.Text = "CPU" + (double.IsNaN(s.CpuLoad) ? "" : " · " + s.CpuLoad.ToString("0") + "%") + (double.IsNaN(s.CpuMhz) || s.CpuMhz <= 0 ? "" : " · " + (s.CpuMhz / 1000).ToString("0.0") + " GHz") + (double.IsNaN(s.CpuWatts) ? "" : " · " + s.CpuWatts.ToString("0") + " W");
+            bool staticAcpi = s.CpuTempSource == "ACPI (static)";
+            subCpu.Text = "CPU" + (double.IsNaN(s.CpuLoad) ? "" : " · " + s.CpuLoad.ToString("0") + "%")
+                + (double.IsNaN(s.CpuMhz) || s.CpuMhz <= 0 ? "" : " · " + (s.CpuMhz / 1000).ToString("0.0") + " GHz")
+                + (double.IsNaN(s.CpuWatts) ? "" : " · " + s.CpuWatts.ToString("0") + " W")
+                + (staticAcpi ? " · static ACPI" : "");
+            string cpuTip = staticAcpi
+                ? "Windows ACPI sensor on this model reports a static ~28°C. Run HWiNFO (Shared Memory enabled), Core Temp, or LibreHardwareMonitor for live CPU die temperatures."
+                : (string.IsNullOrEmpty(s.CpuTempSource) ? null : "Source: " + s.CpuTempSource);
+            if (!string.Equals(bigCpu.ToolTip as string, cpuTip, StringComparison.Ordinal)) {
+                bigCpu.ToolTip = cpuTip;
+                subCpu.ToolTip = cpuTip;
+            }
             subGpu.Text = "GPU" + (double.IsNaN(s.GpuLoad) ? "" : " · " + s.GpuLoad.ToString("0") + "%") + (double.IsNaN(s.GpuWatts) ? "" : " · " + s.GpuWatts.ToString("0") + " W");
             if (bigRamUsed != null) {
                 bigRamUsed.Text = double.IsNaN(s.RamUsedGb) ? "--" : s.RamUsedGb.ToString("0.0", CultureInfo.InvariantCulture);

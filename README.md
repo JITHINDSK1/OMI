@@ -135,7 +135,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
   - Select active apps and operations directly from a live running process picker dialog—**no browsing through File Explorer required**.
 
 ### 8. Compatibility, Sensors & Self-Update
-- **Multi-Source OMEN & Victus Compatibility**: Auto-detects boards across `Families.Omen`, `Families.Victus`, and `Families.VictusS` using both `Model` and `SystemFamily`, probes passive `0x2D` fan counts and `0x23` thermal indices, and combines high-precision/standard PDH thermal zones, ACPI/WMI temperature fallbacks, `DriverStore` `nvidia-smi.exe` resolution, and generic PDH GPU load.
+- **Multi-Source OMEN & Victus Compatibility**: Auto-detects boards across `Families.Omen`, `Families.Victus`, and `Families.VictusS` using both `Model` and `SystemFamily`, probes passive `0x2D` fan counts and `0x23` thermal indices, and detects CPU temperatures across PDH `\Thermal Zone Information(*)` + `\MPTF Information(*)`, ACPI/WMI fallbacks, `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`, HP BIOS `0x23` (`0..5`) when Windows ACPI is stuck at a static `~28°C` stub (e.g. OMEN MAX `16-ah0000`), plus zero-driver shared-memory/WMI monitors (**HWiNFO Shared Memory**, **Core Temp**, **LibreHardwareMonitor**, **OpenHardwareMonitor**) if running. Also resolves `DriverStore` `nvidia-smi.exe` and generic PDH GPU load.
 - **Zero-Telemetry Self-Update**: Checks `JITHINDSK1/OMI` over HTTPS (`api.github.com` with `github.com/.../releases/latest` fallback), downloads and verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures in-app via **Update now** → **Restart OMI to update** (falling back to the Releases page only if download/signature verification fails).
 
 ### 9. Hotkeys & Shortcuts Summary

@@ -1,6 +1,6 @@
 # OMI — AI & Developer Handoff Reference
 
-**Current Timeline:** Tag `v2.3.0.1` (2026-12-07) · Version `2.3.0.1` · Branch `main`  
+**Current Timeline:** Tag `v2.3.1` (2026-12-07) · Version `2.3.1` · Branch `main`  
 **Language / Compiler:** C# 5 syntax compatible with Windows in-box `.NET Framework 4.8` `csc.exe` (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).  
 **External NuGet Packages:** **None (0)** consumed by OMI. (Four reusable libraries are published from `packages/` to GitHub Packages: `Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, `Omi.Lighting`.)
 
@@ -53,7 +53,7 @@
 All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespace Ohman`.
 
 ### Core Entry & Hardware Layer
-* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.3.0.1"`, `Publisher="JITHINDSK1"`).
+* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.3.1"`, `Publisher="JITHINDSK1"`).
 * **`Program.cs`**: Entry point (`Main`, WPF-free until `--screenshot` or user opens the window), single-instance named mutex + IPC show/exit events, CLI switches (`--demo`, `--probe`, `--hidden`, `--set`, `--lamps`, `--make-ico`, `--updated`), elevation check (`Bios` vs `DemoHardware`), `AppDomain.UnhandledException` cleanup hook (`engine.Park(true)`). Calls `Engine.Init()`, `Sensors.Start()`, and `CoreHost.Run(...)` (or `WpfLauncher.RunScreenshot(...)`).
 * **`Hardware.cs`**:
   * `DataPaths`: Resolves storage directory (`%ProgramData%\OMI` with admin-only write ACLs when elevated under `%ProgramFiles%\OMI`, else `BaseDirectory` or `%LOCALAPPDATA%\OMI`) and migrates legacy `%LOCALAPPDATA%\Programs\OMI` / `Ohman` files.
@@ -65,7 +65,7 @@ All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespa
 * **`Platform.cs`**: `PlatformProfile`, `GuardLimits` (named constants: `GuardIntervalMs=10000`, `CpuHardCeiling=95`, `GpuHardCeiling=88`, `QuietEmergencyCpu=85`, `MissingSensorTimeoutSec=30`), `FanCurve`, `Families` (OMEN/Victus board lists), `ReadBoard()`, `ReadModel()` (querying both `Model` and `SystemFamily`), and `Platforms.Generic` / `IsKnownFamily`.
 
 ### Telemetry & Control Engine
-* **`Sensors.cs`**: Background `"sensors"` thread using zero-alloc native PDH (`pdh.dll`: high-precision + standard `\Thermal Zone Information(*)`, `\Processor Information(_Total)`, `\Energy Meter(*)\Power`, `\GPU Adapter Memory(*)`, `\GPU Engine(*)\Utilization Percentage`), `NativePower.ReadBattery`, `GetSystemTimes` fallback, always-available `ReadThermalWmiFallback()` (`MSAcpi_ThermalZoneTemperature`, `Win32_PerfFormattedData_Counters_ThermalZoneInformation`, `Win32_TemperatureProbe` with retry/backoff), and on-demand `nvidia-smi.exe` (resolved via `SystemDirectory`, `DriverStore\FileRepository\nv*`, and `NVSMI`, preserving idle dGPU sleep). Exposes `Current`, `IsGpuActive`, `IsGpuStale`, and `RequestGpuRefresh()`.
+* **`Sensors.cs`**: Background `"sensors"` thread reading optional external CPU die monitors (zero-alloc shared-memory `Global\HWiNFO_SENS_SM2` & `CoreTempMappingObjectEx`, plus lazy WMI `root\LibreHardwareMonitor`, `root\OpenHardwareMonitor`, and `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`), zero-alloc native PDH (`\Thermal Zone Information(*)` + `\MPTF Information(*)\Temperature`, `\Processor Information(_Total)`, `\Energy Meter(*)\Power`, `\GPU Adapter Memory(*)`, `\GPU Engine(*)\Utilization Percentage`), `NativePower.ReadBattery`, `GetSystemTimes` fallback, `ReadThermalWmiFallback()` + HP BIOS `0x23` `GetMaxTemperature()` escape when Windows ACPI stays missing/static (~28 °C), and on-demand `nvidia-smi.exe`. Exposes `Current`, `CpuTempSource`, `BiosTempFallback`, `IsGpuActive`, `IsGpuStale`, and `RequestGpuRefresh()`.
 * **`Engine.cs`**: Central state machine owning `Settings` (`omi.state`), `Engine.Init()`, `ApplyAll()`, `SetMode()`, `SetFan()`, `SetTdpOffset()`, `SetGpu()`, `FanTick()`, `Heartbeat()`, `GuardTick()`, `RestoreOemDefaults()`, `FactoryReset()`, `OnResume()`, `OnPowerSource()`, and `KillOgh()` / `SetOghTasks()`.
   * Reads `Sensors` values directly via `Engine.BindSensors(sensors)` without depending on WPF.
 * **`Profile.cs`**: `ProfileManager` (`profiles.json` with clamped JSON load), `Alt+W` profile cycling, and `System.Threading.Timer` + `NativeProc` auto-boost triggers (WPF-free).

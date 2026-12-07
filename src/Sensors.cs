@@ -13,6 +13,7 @@ namespace Ohman {
 
     public sealed class SensorSnapshot {
         public double CpuTemp = double.NaN, CpuLoad = double.NaN, CpuMhz = double.NaN, CpuWatts = double.NaN;
+        public string CpuTempSource = "";
         public DateTime GpuRead = DateTime.MinValue;
         public double GpuTemp = double.NaN, GpuLoad = double.NaN, GpuWatts = double.NaN, GpuMhz = double.NaN;
         public double RamUsedGb = double.NaN, RamTotalGb = double.NaN, RamPercent = double.NaN;
@@ -22,6 +23,7 @@ namespace Ohman {
 
         public void Reset() {
             CpuTemp = CpuLoad = CpuMhz = CpuWatts = double.NaN;
+            CpuTempSource = "";
             GpuRead = DateTime.MinValue;
             GpuTemp = GpuLoad = GpuWatts = GpuMhz = double.NaN;
             RamUsedGb = RamTotalGb = RamPercent = double.NaN;
@@ -44,18 +46,50 @@ namespace Ohman {
         [DllImport("pdh.dll")] static extern int PdhCloseQuery(IntPtr hQuery);
         [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out ulong idleTime, out ulong kernelTime, out ulong userTime);
 
+        const uint FILE_MAP_READ = 0x0004;
+        const uint SYNCHRONIZE = 0x00100000;
+        const uint MUTEX_MODIFY_STATE = 0x0001;
+        [StructLayout(LayoutKind.Sequential)]
+        struct MEMORY_BASIC_INFORMATION {
+            public IntPtr BaseAddress;
+            public IntPtr AllocationBase;
+            public uint AllocationProtect;
+            public UIntPtr RegionSize;
+            public uint State;
+            public uint Protect;
+            public uint Type;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenFileMappingW(uint dwDesiredAccess, bool bInheritHandle, string lpName);
+        [DllImport("kernel32.dll")] static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess, uint dwFileOffsetHigh, uint dwFileOffsetLow, UIntPtr dwNumberOfBytesToMap);
+        [DllImport("kernel32.dll")] static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr hObject);
+        [DllImport("kernel32.dll")] static extern UIntPtr VirtualQuery(IntPtr lpAddress, out MEMORY_BASIC_INFORMATION lpBuffer, UIntPtr dwLength);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenMutexW(uint dwDesiredAccess, bool bInheritHandle, string lpName);
+        [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+        [DllImport("kernel32.dll")] static extern bool ReleaseMutex(IntPtr hMutex);
+
         [StructLayout(LayoutKind.Explicit, Size = 16)]
         struct PDH_FMT_COUNTERVALUE {
             [FieldOffset(0)] public uint CStatus;
             [FieldOffset(8)] public double doubleValue;
         }
 
-        IntPtr pdhQuery, hTemp, hTempHi, hUtil, hFreq, hPerf, hPkg, hGpuMem, hGpuUtil;
+        IntPtr pdhQuery, hTemp, hTempHi, hMptf, hUtil, hFreq, hPerf, hPkg, hGpuMem, hGpuUtil;
         IntPtr pdhBuf;
         uint pdhBufSz;
         double cachedBaseFreq = double.NaN;
         ulong prevIdle, prevKernel, prevUser;
         bool hasPrevTimes;
+        double prevPdhC = double.NaN;
+        int pdhFlatTicks;
+        double prevWmiC = double.NaN;
+        int wmiSuspectTicks;
+        int wmiNsProbeTick;
+        bool hasLhmNs, hasOhmNs, hasHpBiosSensorNs;
+        ManagementObjectSearcher lhmSearcher, ohmSearcher, hpNumSearcher, mptfWmiSearcher;
+        byte[] smBuf;
+
+        public Func<double> BiosTempFallback;
 
         double fallbackVramTotalMb = double.NaN;
         bool hasNvidiaGpu;
@@ -92,7 +126,7 @@ namespace Ohman {
             get {
                 lock (sync) {
                     return new SensorSnapshot {
-                        CpuTemp = last.CpuTemp, CpuLoad = last.CpuLoad, CpuMhz = last.CpuMhz, CpuWatts = last.CpuWatts,
+                        CpuTemp = last.CpuTemp, CpuTempSource = last.CpuTempSource, CpuLoad = last.CpuLoad, CpuMhz = last.CpuMhz, CpuWatts = last.CpuWatts,
                         GpuRead = last.GpuRead, GpuTemp = last.GpuTemp, GpuLoad = last.GpuLoad, GpuWatts = last.GpuWatts, GpuMhz = last.GpuMhz,
                         RamUsedGb = last.RamUsedGb, RamTotalGb = last.RamTotalGb, RamPercent = last.RamPercent,
                         VramUsedMb = last.VramUsedMb, VramTotalMb = last.VramTotalMb,
@@ -114,6 +148,7 @@ namespace Ohman {
                 if (PdhOpenQuery(null, IntPtr.Zero, out pdhQuery) == 0 && pdhQuery != IntPtr.Zero) {
                     hTemp = AddCounter(pdhQuery, @"\Thermal Zone Information(*)\Temperature");
                     hTempHi = AddCounter(pdhQuery, @"\Thermal Zone Information(*)\High Precision Temperature");
+                    hMptf = AddCounter(pdhQuery, @"\MPTF Information(*)\Temperature");
                     hUtil = AddCounter(pdhQuery, @"\Processor Information(_Total)\% Processor Utility");
                     hFreq = AddCounter(pdhQuery, @"\Processor Information(_Total)\Processor Frequency");
                     hPerf = AddCounter(pdhQuery, @"\Processor Information(_Total)\% Processor Performance");
@@ -168,6 +203,264 @@ namespace Ohman {
                 try { PdhCollectQueryData(pdhQuery); } catch { }
             }
             hasPrevTimes = GetSystemTimes(out prevIdle, out prevKernel, out prevUser);
+            ProbeWmiMonitorNamespaces();
+        }
+
+        void ProbeWmiMonitorNamespaces() {
+            hasLhmNs = hasOhmNs = false;
+            try {
+                using (var s = new ManagementObjectSearcher("root", "SELECT Name FROM __Namespace"))
+                using (var col = s.Get()) {
+                    foreach (ManagementObject mo in col) using (mo) {
+                        string nm = mo["Name"] as string;
+                        if (string.Equals(nm, "LibreHardwareMonitor", StringComparison.OrdinalIgnoreCase)) hasLhmNs = true;
+                        else if (string.Equals(nm, "OpenHardwareMonitor", StringComparison.OrdinalIgnoreCase)) hasOhmNs = true;
+                        else if (string.Equals(nm, "HP", StringComparison.OrdinalIgnoreCase)) hasHpBiosSensorNs = true;
+                    }
+                }
+            } catch { }
+            if (hasHpBiosSensorNs) {
+                hasHpBiosSensorNs = false;
+                try {
+                    using (var s = new ManagementObjectSearcher("root\\HP", "SELECT Name FROM __Namespace"))
+                    using (var col = s.Get()) {
+                        foreach (ManagementObject mo in col) using (mo) {
+                            if (string.Equals(mo["Name"] as string, "InstrumentedBIOS", StringComparison.OrdinalIgnoreCase)) {
+                                hasHpBiosSensorNs = true;
+                                break;
+                            }
+                        }
+                    }
+                } catch { }
+            }
+        }
+
+        static int RankCpuTempLabel(string label) {
+            if (string.IsNullOrEmpty(label)) return 0;
+            string low = label.Trim().ToLowerInvariant();
+            if (low.IndexOf("gpu", StringComparison.Ordinal) >= 0 || low.IndexOf("nvidia", StringComparison.Ordinal) >= 0
+                || low.IndexOf("radeon", StringComparison.Ordinal) >= 0 || low.IndexOf("geforce", StringComparison.Ordinal) >= 0
+                || low.IndexOf("pch", StringComparison.Ordinal) >= 0 || low.IndexOf("dimm", StringComparison.Ordinal) >= 0
+                || low.IndexOf("memory", StringComparison.Ordinal) >= 0 || low.IndexOf("nvme", StringComparison.Ordinal) >= 0
+                || low.IndexOf("ssd", StringComparison.Ordinal) >= 0 || low.IndexOf("drive", StringComparison.Ordinal) >= 0
+                || low.IndexOf("hdd", StringComparison.Ordinal) >= 0 || low.IndexOf("disk", StringComparison.Ordinal) >= 0
+                || low.IndexOf("ambient", StringComparison.Ordinal) >= 0 || low.IndexOf("motherboard", StringComparison.Ordinal) >= 0
+                || low.IndexOf("chipset", StringComparison.Ordinal) >= 0 || low.IndexOf("vrm", StringComparison.Ordinal) >= 0
+                || low.IndexOf("mos", StringComparison.Ordinal) >= 0 || low.IndexOf("liquid", StringComparison.Ordinal) >= 0
+                || low.IndexOf("acpi", StringComparison.Ordinal) >= 0 || low.IndexOf("distance", StringComparison.Ordinal) >= 0
+                || low.IndexOf("limit", StringComparison.Ordinal) >= 0 || low.IndexOf("tjmax", StringComparison.Ordinal) >= 0)
+                return 0;
+            if (low.IndexOf("cpu package", StringComparison.Ordinal) >= 0 || low.IndexOf("core max", StringComparison.Ordinal) >= 0
+                || low.IndexOf("tctl/tdie", StringComparison.Ordinal) >= 0 || low.IndexOf("cpu die", StringComparison.Ordinal) >= 0
+                || low.IndexOf("cpu composite", StringComparison.Ordinal) >= 0 || low.IndexOf("cpu (tctl", StringComparison.Ordinal) >= 0
+                || low == "cpu")
+                return 3;
+            if (low.IndexOf("p-core", StringComparison.Ordinal) >= 0 || low.IndexOf("e-core", StringComparison.Ordinal) >= 0
+                || low.IndexOf("core ", StringComparison.Ordinal) >= 0 || low.IndexOf("package", StringComparison.Ordinal) >= 0
+                || low.IndexOf("cpu core", StringComparison.Ordinal) >= 0 || low.IndexOf("soc", StringComparison.Ordinal) >= 0)
+                return 2;
+            if (low.IndexOf("cpu", StringComparison.Ordinal) >= 0) return 1;
+            return 0;
+        }
+
+        static string ReadFixedCString(byte[] buf, int off, int maxLen) {
+            int len = 0;
+            int limit = Math.Min(maxLen, buf.Length - off);
+            while (len < limit && buf[off + len] != 0) len++;
+            if (len <= 0) return "";
+            return System.Text.Encoding.Default.GetString(buf, off, len).Trim();
+        }
+
+        byte[] EnsureSmBuf(int need) {
+            if (smBuf == null || smBuf.Length < need) smBuf = new byte[need];
+            return smBuf;
+        }
+
+        static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        double TryReadHwInfoCpuTemp() {
+            IntPtr hMap = OpenFileMappingW(FILE_MAP_READ, false, "Global\\HWiNFO_SENS_SM2");
+            if (hMap == IntPtr.Zero) hMap = OpenFileMappingW(FILE_MAP_READ, false, "HWiNFO_SENS_SM2");
+            if (hMap == IntPtr.Zero) return double.NaN;
+            IntPtr view = IntPtr.Zero;
+            IntPtr mut = IntPtr.Zero;
+            bool locked = false;
+            try {
+                mut = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, false, "Global\\HWiNFO_SM2_MUTEX");
+                if (mut == IntPtr.Zero) mut = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, false, "HWiNFO_SM2_MUTEX");
+                if (mut != IntPtr.Zero) {
+                    uint w = WaitForSingleObject(mut, 25);
+                    if (w == 0 || w == 0x80) locked = true;
+                }
+                view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, UIntPtr.Zero);
+                if (view == IntPtr.Zero) return double.NaN;
+                MEMORY_BASIC_INFORMATION mbi;
+                if (VirtualQuery(view, out mbi, (UIntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION))) == UIntPtr.Zero) return double.NaN;
+                long avail = unchecked((long)mbi.RegionSize.ToUInt64());
+                if (avail < 44) return double.NaN;
+
+                byte[] hdr = EnsureSmBuf(44);
+                Marshal.Copy(view, hdr, 0, 44);
+                uint sig = BitConverter.ToUInt32(hdr, 0);
+                if (sig != 0x53695748u) return double.NaN; // "HWiS"
+                long pollTime = BitConverter.ToInt64(hdr, 12);
+                double nowUnix = (DateTime.UtcNow - UnixEpoch).TotalSeconds;
+                double nowLocal = (DateTime.Now - UnixEpoch).TotalSeconds;
+                if (pollTime <= 0 || (Math.Abs(nowUnix - pollTime) > 120.0 && Math.Abs(nowLocal - pollTime) > 120.0)) return double.NaN;
+
+                uint rOff = BitConverter.ToUInt32(hdr, 32);
+                uint rSize = BitConverter.ToUInt32(hdr, 36);
+                uint rCount = BitConverter.ToUInt32(hdr, 40);
+                if (rSize < 292 || rSize > 2048 || rCount == 0 || rCount > 4096) return double.NaN;
+                long endNeed = (long)rOff + (long)rSize * (long)rCount;
+                if (endNeed > avail || endNeed > 4 * 1024 * 1024) return double.NaN;
+
+                int bytesLen = (int)((long)rSize * (long)rCount);
+                byte[] buf = EnsureSmBuf(bytesLen);
+                Marshal.Copy(new IntPtr(view.ToInt64() + rOff), buf, 0, bytesLen);
+
+                int bestRank = 0;
+                double bestC = double.NaN;
+                for (uint i = 0; i < rCount; i++) {
+                    int off = (int)(i * rSize);
+                    if (BitConverter.ToUInt32(buf, off) != 1u) continue; // SENSOR_TYPE_TEMP
+                    string unit = ReadFixedCString(buf, off + 268, 16);
+                    bool isF = unit.IndexOf('F') >= 0 || unit.IndexOf('f') >= 0;
+                    if (!isF && unit.IndexOf('C') < 0 && unit.IndexOf('c') < 0) continue;
+                    double val = BitConverter.ToDouble(buf, off + 284);
+                    if (isF) val = (val - 32.0) * 5.0 / 9.0;
+                    if (double.IsNaN(val) || val < 10.0 || val > 125.0) continue;
+
+                    string lblOrig = ReadFixedCString(buf, off + 12, 128);
+                    string lblUser = ReadFixedCString(buf, off + 140, 128);
+                    int r = Math.Max(RankCpuTempLabel(lblOrig), RankCpuTempLabel(lblUser));
+                    if (r > bestRank || (r > 0 && r == bestRank && (double.IsNaN(bestC) || val > bestC))) {
+                        bestRank = r;
+                        bestC = val;
+                    }
+                }
+                return bestC;
+            } catch { return double.NaN; }
+            finally {
+                if (view != IntPtr.Zero) try { UnmapViewOfFile(view); } catch { }
+                if (locked && mut != IntPtr.Zero) try { ReleaseMutex(mut); } catch { }
+                if (mut != IntPtr.Zero) try { CloseHandle(mut); } catch { }
+                try { CloseHandle(hMap); } catch { }
+            }
+        }
+
+        double TryReadCoreTempCpuTemp() {
+            IntPtr hMap = OpenFileMappingW(FILE_MAP_READ, false, "CoreTempMappingObjectEx");
+            if (hMap == IntPtr.Zero) hMap = OpenFileMappingW(FILE_MAP_READ, false, "CoreTempMappingObject");
+            if (hMap == IntPtr.Zero) return double.NaN;
+            IntPtr view = IntPtr.Zero;
+            try {
+                view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, UIntPtr.Zero);
+                if (view == IntPtr.Zero) return double.NaN;
+                MEMORY_BASIC_INFORMATION mbi;
+                if (VirtualQuery(view, out mbi, (UIntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION))) == UIntPtr.Zero) return double.NaN;
+                long avail = unchecked((long)mbi.RegionSize.ToUInt64());
+                if (avail < 2688) return double.NaN;
+
+                byte[] buf = EnsureSmBuf(2688);
+                Marshal.Copy(view, buf, 0, 2688);
+                uint coreCnt = BitConverter.ToUInt32(buf, 1536);
+                uint cpuCnt = BitConverter.ToUInt32(buf, 1540);
+                if (coreCnt == 0 || cpuCnt == 0 || coreCnt > 256 || cpuCnt > 16) return double.NaN;
+                bool isF = buf[2684] != 0;
+                bool isDelta = buf[2685] != 0;
+                int count = (int)Math.Min(256u, coreCnt * cpuCnt);
+                double hot = double.NaN;
+                for (int i = 0; i < count; i++) {
+                    double t = BitConverter.ToSingle(buf, 1544 + i * 4);
+                    if (isDelta && t >= 0) {
+                        uint tj = BitConverter.ToUInt32(buf, 1024 + Math.Min(127, i / Math.Max(1, (int)(count / Math.Max(1u, cpuCnt)))) * 4);
+                        if (tj >= 60 && tj <= 130) t = tj - t;
+                    }
+                    if (isF) t = (t - 32.0) * 5.0 / 9.0;
+                    if (t >= 10.0 && t <= 125.0 && (double.IsNaN(hot) || t > hot)) hot = t;
+                }
+                return hot;
+            } catch { return double.NaN; }
+            finally {
+                if (view != IntPtr.Zero) try { UnmapViewOfFile(view); } catch { }
+                try { CloseHandle(hMap); } catch { }
+            }
+        }
+
+        double TryReadMonitorWmi(ref ManagementObjectSearcher searcher, ref bool available, string scope, string query) {
+            if (!available) return double.NaN;
+            if (searcher == null) {
+                try { searcher = new ManagementObjectSearcher(scope, query); }
+                catch { available = false; return double.NaN; }
+            }
+            try {
+                int bestRank = 0;
+                double bestC = double.NaN;
+                using (var col = searcher.Get()) {
+                    foreach (ManagementObject mo in col) using (mo) {
+                        string nm = mo["Name"] as string ?? "";
+                        int r = RankCpuTempLabel(nm);
+                        if (r <= 0) continue;
+                        object vo = mo["Value"];
+                        if (vo == null) continue;
+                        double v = Convert.ToDouble(vo, CultureInfo.InvariantCulture);
+                        if (v >= 10.0 && v <= 125.0 && (r > bestRank || (r == bestRank && (double.IsNaN(bestC) || v > bestC)))) {
+                            bestRank = r;
+                            bestC = v;
+                        }
+                    }
+                }
+                return bestC;
+            } catch { available = false; return double.NaN; }
+        }
+
+        double TryReadHpNumericSensor() {
+            if (!hasHpBiosSensorNs) return double.NaN;
+            if (hpNumSearcher == null) {
+                try { hpNumSearcher = new ManagementObjectSearcher("root\\HP\\InstrumentedBIOS", "SELECT Name, Description, CurrentReading, UnitModifier FROM HP_BIOSNumericSensor"); }
+                catch { hasHpBiosSensorNs = false; return double.NaN; }
+            }
+            try {
+                int bestRank = 0;
+                double bestC = double.NaN;
+                using (var col = hpNumSearcher.Get()) {
+                    foreach (ManagementObject mo in col) using (mo) {
+                        string nm = (mo["Name"] as string ?? "") + " " + (mo["Description"] as string ?? "");
+                        int r = RankCpuTempLabel(nm);
+                        if (r <= 0) continue;
+                        object cr = mo["CurrentReading"];
+                        if (cr == null) continue;
+                        double v = Convert.ToDouble(cr, CultureInfo.InvariantCulture);
+                        object um = mo["UnitModifier"];
+                        if (um != null) {
+                            int mod = Convert.ToInt32(um, CultureInfo.InvariantCulture);
+                            if (mod >= -3 && mod <= 3 && mod != 0) v *= Math.Pow(10.0, mod);
+                        }
+                        if (v > 2000.0) v = (v / 10.0) - 273.15;
+                        else if (v > 200.0) v = v - 273.15;
+                        if (v >= 10.0 && v <= 125.0 && (r > bestRank || (r == bestRank && (double.IsNaN(bestC) || v > bestC)))) {
+                            bestRank = r;
+                            bestC = v;
+                        }
+                    }
+                }
+                return bestC;
+            } catch { hasHpBiosSensorNs = false; return double.NaN; }
+        }
+
+        double TryReadExternalMonitorTemp(out string source) {
+            source = "";
+            double v = TryReadHwInfoCpuTemp();
+            if (!double.IsNaN(v)) { source = "HWiNFO"; return v; }
+            v = TryReadCoreTempCpuTemp();
+            if (!double.IsNaN(v)) { source = "Core Temp"; return v; }
+            v = TryReadMonitorWmi(ref lhmSearcher, ref hasLhmNs, "root\\LibreHardwareMonitor", "SELECT Name, Value FROM Sensor WHERE SensorType='Temperature'");
+            if (!double.IsNaN(v)) { source = "LHM"; return v; }
+            v = TryReadMonitorWmi(ref ohmSearcher, ref hasOhmNs, "root\\OpenHardwareMonitor", "SELECT Name, Value FROM Sensor WHERE SensorType='Temperature'");
+            if (!double.IsNaN(v)) { source = "OHM"; return v; }
+            v = TryReadHpNumericSensor();
+            if (!double.IsNaN(v)) { source = "HP BIOS"; return v; }
+            return double.NaN;
         }
 
         double ReadThermalPdh(IntPtr hCounter, bool tenthKelvin) {
@@ -178,9 +471,9 @@ namespace Ohman {
                 for (int i = 0; i < count; i++) {
                     long off = basePtr + i * PDH_ITEM_SIZE;
                     uint st = (uint)Marshal.ReadInt32(new IntPtr(off + 8));
-                    if (st != 0) continue;
+                    if (st != 0 && st != 1) continue;
                     double raw = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(new IntPtr(off + 16)));
-                    double k = (tenthKelvin && raw > 1000.0) ? raw / 10.0 : raw;
+                    double k = raw > 1000.0 ? raw / 10.0 : raw;
                     if (k >= 283.0 && k <= 397.0 && (double.IsNaN(hot) || k > hot)) hot = k;
                 }
             }
@@ -226,6 +519,25 @@ namespace Ohman {
                                 if (tp != null) c = Convert.ToDouble(tp, CultureInfo.InvariantCulture) - 273.15;
                             }
                             if (!double.IsNaN(c) && c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+                        }
+                    }
+                } catch { }
+            }
+            if (!double.IsNaN(hotC)) return hotC;
+
+            if (mptfWmiSearcher == null) {
+                try { mptfWmiSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT Temperature FROM Win32_PerfFormattedData_MicrosoftWindowsMPTFCounters_MPTFInformation"); } catch { }
+            }
+            if (mptfWmiSearcher != null) {
+                try {
+                    using (var col = mptfWmiSearcher.Get()) {
+                        foreach (ManagementObject mo in col) using (mo) {
+                            object tp = mo["Temperature"];
+                            if (tp != null) {
+                                double rv = Convert.ToDouble(tp, CultureInfo.InvariantCulture);
+                                double c = rv > 1000.0 ? (rv / 10.0) - 273.15 : rv - 273.15;
+                                if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+                            }
                         }
                     }
                 } catch { }
@@ -314,33 +626,86 @@ namespace Ohman {
                     try { PdhCollectQueryData(pdhQuery); } catch { }
                 }
 
-                // 1. CPU / ACPI thermal zones (PDH High Precision -> PDH Temperature -> MSAcpi/CIM WMI fallback)
-                uint count;
-                double hot = ReadThermalPdh(hTempHi, true);
-                double hotStd = ReadThermalPdh(hTemp, false);
-                if (double.IsNaN(hot) || (!double.IsNaN(hotStd) && hotStd > hot)) hot = hotStd;
-                if (!double.IsNaN(hot)) {
-                    s.CpuTemp = Math.Round(hot - 273.15, 1);
-                    wmiTempFail = 0; wmiTempCooldown = 0;
-                } else {
-                    if (wmiTempCooldown > 0) {
-                        wmiTempCooldown--;
-                    } else {
-                        double wHotC = ReadThermalWmiFallback();
-                        if (!double.IsNaN(wHotC)) {
-                            s.CpuTemp = Math.Round(wHotC, 1);
-                            wmiTempFail = 0; wmiTempCooldown = 0;
-                        } else {
-                            wmiTempFail++;
-                            if (wmiTempFail >= 3) wmiTempCooldown = Math.Min(30, 5 * (wmiTempFail - 2));
-                        }
-                    }
-                }
-
-                // 2. CPU Load
+                // 1. CPU Load (needed first to spot frozen ACPI temperature under load)
                 double util = ReadScalar(hUtil);
                 if (!double.IsNaN(util)) s.CpuLoad = Math.Max(0, Math.Min(100, util));
                 else s.CpuLoad = ReadCpuUtilFallback();
+
+                // 2. CPU Temperature (On-die monitors -> PDH ACPI/MPTF -> WMI/HP BIOS fallback when ACPI is missing or stuck ~28C)
+                uint count;
+                string extSrc;
+                double extC = TryReadExternalMonitorTemp(out extSrc);
+                if (!double.IsNaN(extC)) {
+                    s.CpuTemp = Math.Round(extC, 1);
+                    s.CpuTempSource = extSrc;
+                    pdhFlatTicks = 0; wmiTempFail = 0; wmiTempCooldown = 0; wmiSuspectTicks = 0;
+                } else {
+                    double hotHi = ReadThermalPdh(hTempHi, true);
+                    double hotStd = ReadThermalPdh(hTemp, false);
+                    double hotMptf = ReadThermalPdh(hMptf, true);
+                    double hot = hotHi;
+                    string osSrc = "ACPI";
+                    if (double.IsNaN(hot) || (!double.IsNaN(hotStd) && hotStd > hot)) { hot = hotStd; osSrc = "ACPI"; }
+                    if (double.IsNaN(hot) || (!double.IsNaN(hotMptf) && hotMptf > hot)) { hot = hotMptf; osSrc = "MPTF"; }
+
+                    double osC = double.IsNaN(hot) ? double.NaN : (hot - 273.15);
+                    if (!double.IsNaN(osC)) {
+                        if (!double.IsNaN(prevPdhC) && Math.Abs(osC - prevPdhC) < 0.4) {
+                            if (pdhFlatTicks < 100) pdhFlatTicks++;
+                        } else {
+                            prevPdhC = osC;
+                            pdhFlatTicks = 0;
+                        }
+                    }
+                    bool osSuspect = double.IsNaN(osC) || osC <= 31.5 || (pdhFlatTicks >= 4 && !double.IsNaN(s.CpuLoad) && s.CpuLoad > 12.0);
+                    double bestC = osC;
+                    string src = double.IsNaN(osC) ? "" : osSrc;
+
+                    if (osSuspect) {
+                        wmiNsProbeTick++;
+                        if (wmiNsProbeTick >= 30) { wmiNsProbeTick = 0; ProbeWmiMonitorNamespaces(); }
+
+                        if (wmiTempCooldown > 0) {
+                            wmiTempCooldown--;
+                        } else {
+                            double wHotC = ReadThermalWmiFallback();
+                            if (!double.IsNaN(wHotC)) {
+                                bool sameFrozenWmi = !double.IsNaN(osC) && osC <= 31.5 && Math.Abs(wHotC - osC) < 0.4;
+                                if (sameFrozenWmi) {
+                                    wmiSuspectTicks++;
+                                    if (wmiSuspectTicks >= 3) wmiTempCooldown = 15;
+                                } else {
+                                    wmiTempFail = 0; wmiTempCooldown = 0; wmiSuspectTicks = 0;
+                                    if (double.IsNaN(bestC) || wHotC > bestC + 0.8) { bestC = wHotC; src = "WMI ACPI"; }
+                                }
+                                prevWmiC = wHotC;
+                            } else {
+                                wmiTempFail++;
+                                if (wmiTempFail >= 3) wmiTempCooldown = Math.Min(30, 5 * (wmiTempFail - 2));
+                            }
+                        }
+
+                        if (BiosTempFallback != null) {
+                            try {
+                                double biosC = BiosTempFallback();
+                                if (!double.IsNaN(biosC) && biosC >= 10.0 && biosC <= 124.0) {
+                                    if (double.IsNaN(bestC) || biosC > bestC + 0.5) {
+                                        bestC = biosC;
+                                        src = "BIOS 0x23";
+                                    }
+                                }
+                            } catch { }
+                        }
+                    } else {
+                        wmiTempFail = 0; wmiTempCooldown = 0; wmiSuspectTicks = 0; wmiNsProbeTick = 0;
+                    }
+
+                    if (!double.IsNaN(bestC)) {
+                        s.CpuTemp = Math.Round(bestC, 1);
+                        if (src == "ACPI" && osC <= 31.5 && pdhFlatTicks >= 3) src = "ACPI (static)";
+                        s.CpuTempSource = src;
+                    }
+                }
 
                 // 3. CPU Frequency
                 if (double.IsNaN(cachedBaseFreq)) cachedBaseFreq = ReadScalar(hFreq);
@@ -497,7 +862,11 @@ namespace Ohman {
             try { if (pdhBuf != IntPtr.Zero) { Marshal.FreeHGlobal(pdhBuf); pdhBuf = IntPtr.Zero; } } catch { }
             try { if (wmiTempSearcher != null) { wmiTempSearcher.Dispose(); wmiTempSearcher = null; } } catch { }
             try { if (cimTempSearcher != null) { cimTempSearcher.Dispose(); cimTempSearcher = null; } } catch { }
+            try { if (mptfWmiSearcher != null) { mptfWmiSearcher.Dispose(); mptfWmiSearcher = null; } } catch { }
             try { if (probeTempSearcher != null) { probeTempSearcher.Dispose(); probeTempSearcher = null; } } catch { }
+            try { if (lhmSearcher != null) { lhmSearcher.Dispose(); lhmSearcher = null; } } catch { }
+            try { if (ohmSearcher != null) { ohmSearcher.Dispose(); ohmSearcher = null; } } catch { }
+            try { if (hpNumSearcher != null) { hpNumSearcher.Dispose(); hpNumSearcher = null; } } catch { }
         }
     }
 }

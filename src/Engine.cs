@@ -392,13 +392,22 @@ namespace Ohman {
         DateTime engineStartAt = DateTime.Now;
         bool missingSensorWarned, sensorFailSafeActive;
         int fanReadFailCount;
+        public string CpuTempSource = "";
         public void BindSensors(Sensors s) {
             if (boundSensors != null) boundSensors.Updated -= OnSensorUpdate;
             boundSensors = s;
-            if (boundSensors != null) boundSensors.Updated += OnSensorUpdate;
+            if (boundSensors != null) {
+                boundSensors.BiosTempFallback = delegate {
+                    if (Hw == null || !BiosOk || Hw.IsDemo) return double.NaN;
+                    int t = Hw.GetMaxTemperature();
+                    return t > 0 ? (double)t : double.NaN;
+                };
+                boundSensors.Updated += OnSensorUpdate;
+            }
         }
         void OnSensorUpdate(SensorSnapshot snap) {
             CpuTemp = snap.CpuTemp;
+            CpuTempSource = snap.CpuTempSource ?? "";
             GpuTemp = snap.GpuTemp;
             OnBattery = snap.OnBattery;
         }
@@ -2040,7 +2049,7 @@ namespace Ohman {
             sb.AppendLine("bios ok: " + BiosOk + (LastError.Length > 0 ? "  last error: " + LastError : ""));
             sb.AppendLine("fans: " + FanCount + "   system data: " + Info.Hex + "   policy v" + Info.ThermalPolicy + "  swFan=" + Info.SwFanControl + "  PL4=" + Info.DefaultPl4 + "W  baseTdp=" + Info.DefaultConcurrentTdp + "W");
             try { var f = Hw.GetFanLevels(); sb.AppendLine("fan levels: " + f[0] + " / " + f[1] + "  (x100 RPM)"); } catch (Exception ex) { sb.AppendLine("fan levels: " + ex.Message); }
-            try { sb.AppendLine("bios temp sensor: " + Hw.GetTemperature() + " C"); } catch (Exception ex) { sb.AppendLine("temp: " + ex.Message); }
+            try { sb.AppendLine("bios temp sensor: " + Hw.GetTemperature() + " C (max 0x23: " + Hw.GetMaxTemperature() + " C, source: " + CpuTempSource + ")"); } catch (Exception ex) { sb.AppendLine("temp: " + ex.Message); }
             try { sb.AppendLine("max fan: " + Hw.GetMaxFan()); } catch (Exception ex) { sb.AppendLine("max fan: " + ex.Message); }
             try { sb.AppendLine("gpu power: " + Hw.GetGpuPower()); } catch (Exception ex) { sb.AppendLine("gpu power: " + ex.Message); }
             sb.AppendLine("settings: mode=" + ModeName + " (BIOS 0x" + ModeByte.ToString("X2") + (OnBattery ? ", DC" : ", AC") + ") fan=" + S.Fan + " " + S.Fan1 + "/" + S.Fan2 + " tdp=" + CurrentTdp + "W gpu=" + EffectiveGpu + (S.GpuAuto ? "(auto)" : "") + " key=" + KeyId + "/" + KeyData + "→" + S.Key + " ecoCool=" + S.EcoCool);

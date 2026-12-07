@@ -321,6 +321,7 @@ namespace Ohman {
         int GetFanTableMax();                       // highest level in the firmware's own fan table (0x2F); -1 when unavailable
         int[] GetFanLevels();                       // {fan1, fan2} in units of 100 RPM (0..57 on this machine)
         int GetTemperature();                       // BIOS thermal sensor (0x23), degrees C
+        int GetMaxTemperature();                    // hottest responsive BIOS thermal sensor across 0x23 probes, degrees C
         bool GetMaxFan();
         GpuPowerState GetGpuPower();
         SystemInfo GetSystemInfo();
@@ -488,9 +489,12 @@ namespace Ohman {
             new byte[] { 1, 0, 0, 0 }, // Ambient
             new byte[] { 0, 0, 0, 0 }, // IR / Chassis
             new byte[] { 2, 0, 0, 0 }, // PCH
-            new byte[] { 3, 0, 0, 0 }  // VR
+            new byte[] { 3, 0, 0, 0 }, // VR
+            new byte[] { 4, 0, 0, 0 },
+            new byte[] { 5, 0, 0, 0 }
         };
         int workingTempIdx = -1;
+        List<int> workingTempIndices;
         public int GetTemperature() {
             if (workingTempIdx >= 0) {
                 try {
@@ -508,6 +512,31 @@ namespace Ohman {
                 } catch { }
             }
             return -1;
+        }
+        public int GetMaxTemperature() {
+            int max = -1;
+            if (workingTempIndices == null) {
+                var found = new List<int>();
+                for (int i = 0; i < TempProbes.Length; i++) {
+                    try {
+                        var d = Call(OP_TEMP, TempProbes[i], 4);
+                        if (d.Length > 0 && d[0] > 10 && d[0] < 120) {
+                            found.Add(i);
+                            if (d[0] > max) max = d[0];
+                        }
+                    } catch { }
+                }
+                workingTempIndices = found;
+                return max;
+            }
+            for (int i = 0; i < workingTempIndices.Count; i++) {
+                int idx = workingTempIndices[i];
+                try {
+                    var d = Call(OP_TEMP, TempProbes[idx], 4);
+                    if (d.Length > 0 && d[0] > 10 && d[0] < 120 && d[0] > max) max = d[0];
+                } catch { }
+            }
+            return max;
         }
 
         public bool GetMaxFan() { var d = Call(OP_MAX_FAN_GET, Z4, 4); return d.Length > 0 && (d[0] & 1) != 0; }
@@ -618,6 +647,7 @@ namespace Ohman {
             return new int[] { f1, f2 };
         }
         public int GetTemperature() { temp += rnd.Next(-1, 2); temp = Math.Max(34, Math.Min(52, temp)); return temp; }
+        public int GetMaxTemperature() { return GetTemperature(); }
         public bool GetMaxFan() { return max; }
         public GpuPowerState GetGpuPower() { return new GpuPowerState { CustomTgp = true, Ppab = ppab, DState = 1, PeakTemp = 87 }; }
         public SystemInfo GetSystemInfo() {

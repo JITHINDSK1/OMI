@@ -212,6 +212,8 @@ namespace Ohman {
                 Probe(sb, "0x23 temp 1 (ambient)", Bios.CMD_DEFAULT, 0x23, new byte[] { 1, 0, 0, 0 }, 4);
                 Probe(sb, "0x23 temp 2 (PCH)", Bios.CMD_DEFAULT, 0x23, new byte[] { 2, 0, 0, 0 }, 4);
                 Probe(sb, "0x23 temp 3 (VR)", Bios.CMD_DEFAULT, 0x23, new byte[] { 3, 0, 0, 0 }, 4);
+                Probe(sb, "0x23 temp 4", Bios.CMD_DEFAULT, 0x23, new byte[] { 4, 0, 0, 0 }, 4);
+                Probe(sb, "0x23 temp 5", Bios.CMD_DEFAULT, 0x23, new byte[] { 5, 0, 0, 0 }, 4);
                 Probe(sb, "0x21 gpu power", Bios.CMD_DEFAULT, 0x21, z4, 4);
                 Probe(sb, "0x26 max fan", Bios.CMD_DEFAULT, 0x26, z4, 4);
                 Probe(sb, "0x2B keyboard type", Bios.CMD_DEFAULT, 0x2B, z4, 4);
@@ -249,26 +251,29 @@ namespace Ohman {
             sb.AppendLine();
 
             // ---- which sensor the temperature comes from
-            sb.AppendLine("ACPI thermal zones (Ohman uses the hottest valid one)");
+            sb.AppendLine("ACPI & MPTF thermal zones (active source: " + (string.IsNullOrEmpty(e.CpuTempSource) ? "none" : e.CpuTempSource) + ")");
             try {
-                var cat = new PerformanceCounterCategory("Thermal Zone Information");
-                string[] inst = cat.GetInstanceNames();
-                Array.Sort(inst);
-                if (inst.Length == 0) sb.AppendLine("  (none exposed by this machine)");
-                foreach (string n in inst) {
-                    PerformanceCounter pc = null;
-                    try {
-                        pc = new PerformanceCounter("Thermal Zone Information", "Temperature", n, true);
-                        pc.NextValue();
-                        System.Threading.Thread.Sleep(60);
-                        double k = pc.NextValue();
-                        bool usable = k >= 283 && k <= 398;
-                        sb.AppendLine("  " + Scrub(n).PadRight(30) + Math.Round(k - 273.15, 1).ToString(CultureInfo.InvariantCulture).PadLeft(7)
-                            + " C" + (usable ? "" : "   (outside 10-125 C, ignored)"));
-                    } catch { sb.AppendLine("  " + Scrub(n).PadRight(30) + " unreadable"); }
-                    finally { if (pc != null) try { pc.Dispose(); } catch { } }
+                foreach (string catName in new[] { "Thermal Zone Information", "MPTF Information" }) {
+                    var cat = new PerformanceCounterCategory(catName);
+                    string[] inst = cat.GetInstanceNames();
+                    Array.Sort(inst);
+                    if (inst.Length == 0) sb.AppendLine("  [" + catName + "] (none exposed by this machine)");
+                    foreach (string n in inst) {
+                        PerformanceCounter pc = null;
+                        try {
+                            pc = new PerformanceCounter(catName, "Temperature", n, true);
+                            pc.NextValue();
+                            System.Threading.Thread.Sleep(60);
+                            double k = pc.NextValue();
+                            if (k > 1000.0) k /= 10.0;
+                            bool usable = k >= 283 && k <= 398;
+                            sb.AppendLine("  [" + catName + "] " + Scrub(n).PadRight(26) + Math.Round(k - 273.15, 1).ToString(CultureInfo.InvariantCulture).PadLeft(7)
+                                + " C" + (usable ? "" : "   (outside 10-125 C, ignored)"));
+                        } catch { sb.AppendLine("  [" + catName + "] " + Scrub(n).PadRight(26) + " unreadable"); }
+                        finally { if (pc != null) try { pc.Dispose(); } catch { } }
+                    }
                 }
-                sb.AppendLine("  If this never moves while the machine is busy, it is not the CPU. Say so in the report.");
+                sb.AppendLine("  If this never moves while the machine is busy, ACPI is static on this board.");
             } catch (Exception ex) { sb.AppendLine("  unavailable (" + Scrub(ex.Message) + ")"); }
             sb.AppendLine();
 
