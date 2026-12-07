@@ -58,7 +58,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
   - <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd>: Emergency keyboard lock/unlock toggle.
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
-- **Per-Key RGB Lighting**: Unlocked individual key, row, and zone color customization with custom hex palettes and one-click reset.
+- **Per-Key & Chassis Light Bar RGB**: Customize individual keys, rows, or 4-zone keyboards plus OMEN MAX / chassis Light Bars (`Keyboard | Light Bar | Remap Keys`) with 9 built-in Light Bar presets, gradient editors, savable custom presets, Windows Dynamic Lighting handoff, and one-click reset.
 - **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` at `~1.2 MB` avg (`< 5 MB`) background, `~4.6 MB` avg (`< 10 MB`) with overlay on, and `~10.8 MB` avg (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive 2–3 s background / `PollMs` foreground telemetry.
 
 ---
@@ -109,10 +109,9 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
   - `Caps Lock → Backspace`
 - **Custom Mapping**: Click "Detect Key" and press any key on your keyboard, or click the desired key on the visual keyboard layout.
 
-### 5. Custom Lighting
-- Choose between **Key**, **Row**, **Zone**, or **All** granularities.
-- Supports Static, Breathe, Cycle, Wave, and Windows Dynamic Lighting.
-- Click any individual key on the interactive UI keyboard to assign custom hex colors.
+### 5. Custom Lighting (Keyboard & Light Bar)
+- **Keyboard Tab**: Choose between **Key**, **Row**, **Zone**, or **All** granularities, assign hex colors per key/zone, pick Static, Breathe, Cycle, Wave, or Windows Dynamic Lighting, and save/delete custom presets.
+- **Light Bar Tab (OMEN MAX / HID LampArray)**: Dedicated `Keyboard | Light Bar | Remap Keys` sub-tab for chassis light bars with 9 built-in presets, custom gradient stops, savable user presets, sync-with-keyboard, and Windows Dynamic Lighting handoff.
 - "Reset per-key colors" button to return to stock mode defaults in one click.
 
 ### 6. Keyboard Lock
@@ -135,7 +134,11 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Zero-Friction Process Picker**:
   - Select active apps and operations directly from a live running process picker dialog—**no browsing through File Explorer required**.
 
-### 8. Hotkeys & Shortcuts Summary
+### 8. Compatibility, Sensors & Self-Update
+- **Multi-Source OMEN & Victus Compatibility**: Auto-detects boards across `Families.Omen`, `Families.Victus`, and `Families.VictusS` using both `Model` and `SystemFamily`, probes passive `0x2D` fan counts and `0x23` thermal indices, and combines high-precision/standard PDH thermal zones, ACPI/WMI temperature fallbacks, `DriverStore` `nvidia-smi.exe` resolution, and generic PDH GPU load.
+- **Zero-Telemetry Self-Update**: Checks `JITHINDSK1/OMI` over HTTPS (`api.github.com` with `github.com/.../releases/latest` fallback), downloads and verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures in-app via **Update now** → **Restart OMI to update** (falling back to the Releases page only if download/signature verification fails).
+
+### 9. Hotkeys & Shortcuts Summary
 | Shortcut | Action |
 | :--- | :--- |
 | <kbd>Alt</kbd> + <kbd>W</kbd> | Cycle Custom Profiles + Show HUD Overlay |
@@ -188,7 +191,7 @@ OMI **uses the same undocumented WMI interface (`root\wmi:hpqBIntM`) as OMEN Gam
 
 ## 🔒 Privacy, Network & Warranty / Risk Disclaimers
 
-- **Network / Telemetry Statement:** OMI sends **zero** telemetry, usage analytics, or device identifiers. The only outbound network traffic is an optional HTTPS update check (`Update.cs`) against `JITHINDSK1/OMI` (`api.github.com` with `github.com/.../releases/latest` HTTPS redirect fallback when rate-limited), which opens the GitHub Releases page for manual download or verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures before staging any update.
+- **Network / Telemetry Statement:** OMI sends **zero** telemetry, usage analytics, or device identifiers. The only outbound network traffic is an optional HTTPS update check (`Update.cs`) against `JITHINDSK1/OMI` (`api.github.com` with `github.com/.../releases/latest` HTTPS redirect fallback when rate-limited), which downloads and verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures to stage updates in-app (or opens the GitHub Releases page if signature/network verification fails).
 - **Warranty & Risk Disclaimer:** OMI does **not** perform CPU/GPU overclocking, undervolting, MSR/SMU writes, or third-party kernel driver injection, and keeps HP's `+15 W` Smart Performance Gain cap. However, overriding fan curves, disabling OEM background software, or using extreme fan modes (`Turbo6200` / `>4800 RPM`) is done at your own risk. HP's official support expects OMEN Gaming Hub.
 - **Restore / Rollback Procedure:**
   1. Right-click the OMI tray icon → **Restore OEM defaults** (resets mode to Balanced, `0x29` TDP to `BaseTdp`, `0x22` GPU power to `GpuBase`, and hands fans back to BIOS).
@@ -207,11 +210,11 @@ src/
 ├── Profile.cs         # Multi-profile manager, process triggers, System.Threading.Timer auto-boost
 ├── OverlayWindow.cs   # Pure Win32 UpdateLayeredWindow telemetry HUD + NativeOsd toasts
 ├── Theme.cs           # Cached brushes, animations, font loading, UI choice tables
-├── Controls.cs        # Custom segmented bars, color strip pickers, legacy OSD
+├── Controls.cs        # Custom segmented bars, color strip pickers, LightBarView preview, legacy OSD
 ├── Keyboard.cs        # Visual interactive keyboard geometry renderer
 ├── Hardware.cs        # WMI / BIOS mailbox (hpqBIntM), NativePower, NativeMemory, NativeProc, DemoHardware
 ├── Platform.cs        # Verified HP OMEN & Victus hardware capability profiles & GuardLimits
-├── Lighting.cs        # 4-zone / per-key HID lighting controller & presets
+├── Lighting.cs        # 4-zone / per-key / Light Bar HID lighting controller & presets
 ├── Curve.cs           # Custom fan curve editor with cached rendering
 ├── Sensors.cs         # Zero-alloc PDH + ACPI thermals, RAPL power, GlobalMemoryStatusEx, nvidia-smi
 ├── Display.cs         # Built-in display refresh rate management

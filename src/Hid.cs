@@ -157,7 +157,7 @@ namespace Ohman {
         const byte RepAttributes = 1, RepLampRequest = 2, RepLampResponse = 3, RepMultiUpdate = 4, RepRangeUpdate = 5, RepControl = 6;
         const byte FlagUpdateComplete = 0x01;
         const int MultiUpdateLamps = 8;                       // the spec's fixed batch size for report 4
-        public const uint KindKeyboard = 1;
+        public const uint KindKeyboard = 1, KindChassis = 7;
 
         IntPtr handle = Hid.Invalid;
         readonly int featureLen;
@@ -219,11 +219,26 @@ namespace Ohman {
         /// it has more lamps than a zone strip does, and it admits to being programmable.</summary>
         public bool UsableAsPerKey { get { return Kind == KindKeyboard && LampCount >= 8 && AnyProgrammable; } }
 
+        /// <summary>True when this is a non-keyboard HID lighting bar (e.g. OMEN MAX front chassis bar).</summary>
+        public bool UsableAsLightBar { get { return Kind != KindKeyboard && LampCount >= 1 && AnyProgrammable; } }
+
         /// <summary>The best per-key keyboard on this machine, or null. Everything else found is closed again.</summary>
         public static LampArray FindKeyboard() {
             LampArray best = null;
             foreach (var la in All()) {
                 if (!la.UsableAsPerKey || (best != null && la.LampCount <= best.LampCount)) { la.Dispose(); continue; }
+                if (best != null) best.Dispose();
+                best = la;
+            }
+            return best;
+        }
+
+        /// <summary>The best chassis/front light bar HID LampArray device (e.g. OMEN MAX 16), or null.</summary>
+        public static LampArray FindLightBar() {
+            LampArray best = null;
+            foreach (var la in All()) {
+                bool prefer = la.UsableAsLightBar && (best == null || (la.Kind == KindChassis && best.Kind != KindChassis) || (la.Kind == best.Kind && la.LampCount > best.LampCount));
+                if (!prefer) { la.Dispose(); continue; }
                 if (best != null) best.Dispose();
                 best = la;
             }
@@ -374,6 +389,56 @@ namespace Ohman {
             if (on) Paint();
             else lamps.SetAll(new Rgb(0, 0, 0), 0);
         }
+
+        void Paint() {
+            if ((backlight & 0x80) == 0) { lamps.SetAll(new Rgb(0, 0, 0), 0); return; }
+            lamps.SetLamps(ids, shown, (backlight & 0x7F) * 255 / 100);
+        }
+    }
+
+    /// <summary>A chassis / front RGB light bar driven over HID LampArray (e.g. HP OMEN MAX 16).</summary>
+    public sealed class LightBarLighting : ILighting {
+        readonly LampArray lamps;
+        readonly int[] ids;
+        readonly Rgb[] shown;
+        int backlight = 0x80 | 100;
+
+        public LightBarLighting(LampArray la) {
+            lamps = la;
+            ids = new int[la.LampCount];
+            for (int i = 0; i < la.LampCount; i++) ids[i] = i;
+            Array.Sort(ids, delegate(int a, int b) {
+                int c = la.X[a].CompareTo(la.X[b]);
+                return c != 0 ? c : la.Y[a].CompareTo(la.Y[b]);
+            });
+            shown = new Rgb[la.LampCount];
+            for (int i = 0; i < la.LampCount; i++) shown[i] = new Rgb(0, 0, 0);
+            lamps.TakeOver(true);
+        }
+
+        public LightKind Kind { get { return LightKind.Zones; } }
+        public bool Inert { get { return false; } }
+        public int Zones { get { return lamps.LampCount; } }
+        public string Describe { get { return lamps.LampCount + " LED bar"; } }
+        public bool Numpad { get { return false; } }
+        public LampArray Device { get { return lamps; } }
+
+        public Rgb[] GetColors() { return (Rgb[])shown.Clone(); }
+
+        public void SetColors(Rgb[] c) {
+            if (c == null || shown.Length == 0) return;
+            for (int i = 0; i < shown.Length; i++) shown[i] = c[Math.Min(i, c.Length - 1)];
+            Paint();
+        }
+
+        public int GetBacklight() { return backlight; }
+        public void SetBacklight(bool on, int level) {
+            backlight = Math.Max(0, Math.Min(100, level)) | (on ? 0x80 : 0);
+            if (on) Paint();
+            else lamps.SetAll(new Rgb(0, 0, 0), 0);
+        }
+
+        public void ReleaseControl() { lamps.TakeOver(false); }
 
         void Paint() {
             if ((backlight & 0x80) == 0) { lamps.SetAll(new Rgb(0, 0, 0), 0); return; }

@@ -86,7 +86,7 @@ namespace Ohman {
         bool altWHeld;
         uint selectedSrcVk, selectedDstVk;
         Seg kbdSubTabsSeg;
-        FrameworkElement kbdLightingPanel, kbdRemapPanel;
+        FrameworkElement kbdLightingPanel, kbdBarPanel, kbdRemapPanel;
         ToggleButton tgRemapEnabled;
         Border btnPresetCapsCtrl, btnPresetCapsEsc, btnPresetSwapAltWin, btnPresetCapsBack;
         Border btnDetectSrcKey, btnDetectDstKey, btnAddRemap;
@@ -141,6 +141,22 @@ namespace Ohman {
         TextBox txtPresetName;
         WrapPanel pnlLightPresets;
         List<LightPreset> lightPresets = new List<LightPreset>();
+        // light bar (OMEN MAX / chassis HID LampArray)
+        LinkSeg barModes;
+        Seg barGranSeg;
+        Border barViewHost, barHexChip, btnSaveBarPreset, pnlSaveBarForm, btnConfirmSaveBar, btnCancelSaveBar;
+        TextBlock txtBarStatus, txtBarSel, txtBarSpeed, txtBarLevel, txtBarLevel2, txtBarInfo, btnBarWinLighting, btnSyncBarKbd, btnBarGrad;
+        FrameworkElement barSelectRow, barColorEditor, barEffectEditor, barInfo, barLevelInline;
+        Slider slBarSpeed, slBarLevel, slBarLevel2;
+        TextBox txtBarHex, txtBarPresetName;
+        StripPicker barHueBar, barShadeBar;
+        LightBarView lightBarView;
+        WrapPanel pnlBarPresets;
+        List<LightPreset> barPresets = new List<LightPreset>();
+        DispatcherTimer barColorDebounce, barLevelDebounce, barSpeedDebounce;
+        string barGran = "All";
+        Rgb barCurColor = new Rgb(0xFF, 0x1E, 0x27);
+        bool barHexTyping;
         // settings
         Seg keySeg, gfxSeg, hzSeg, gpuSeg, pollSeg;
         TextBlock txtMachine, txtKeyInfo, txtGfxSub, txtGpuSub, txtDiag, txtUpdate, txtUpdateTitle, btnLearn, btnUpdate, btnDiag, btnLog, btnExit;
@@ -281,6 +297,7 @@ namespace Ohman {
             BuildHome();
             BuildFans();
             BuildKeyboard();
+            BuildLightBar();
             BuildRemap();
             BuildProfiles();
             BuildProcessPickerModal();
@@ -825,7 +842,23 @@ namespace Ohman {
             // The right-hand link is whatever is left to say: the changelog once the title is doing the
             // installing, the release page while there is only news of a build, and the check itself otherwise.
             btnUpdate.MouseLeftButtonUp += delegate {
-                if (E.Staged != null || E.UpdateAvailable) { OpenReleases(); return; }
+                if (E.Staged != null) { OpenReleases(); return; }
+                if (E.UpdateAvailable) {
+                    txtUpdate.Text = "downloading…";
+                    Slow(delegate {
+                        string err;
+                        bool ok = E.DownloadAndStageUpdate(out err);
+                        Dispatcher.BeginInvoke((Action)delegate {
+                            if (!ok) {
+                                ShowToast((string.IsNullOrEmpty(err) ? "Auto-update unavailable" : err) + " — opening Releases page", true);
+                                OpenReleases();
+                            } else if (E.Staged != null) {
+                                ShowToast("Update " + E.Staged + " ready — click Restart " + Program.DisplayName + " to install", false);
+                            }
+                        });
+                    });
+                    return;
+                }
                 txtUpdate.Text = "checking…"; Slow(delegate { E.CheckForUpdate(true); });
             };
             updateText.MouseLeftButtonUp += delegate { if (E.Staged != null) DoUpdate(); };
@@ -1182,7 +1215,7 @@ namespace Ohman {
             kbdBig = new KeyboardView { Interactive = true, Gap = 5, RowPitch = 39 }; kbdBig.SetLayout(layout); kbdHost.Child = kbdBig;
             kbdBig.KeyClicked += delegate(KeyDef k) {
                 if (k == null) return;
-                if (kbdSubTabsSeg != null && kbdSubTabsSeg.Selected == 1) {
+                if (kbdSubTabsSeg != null && kbdSubTabsSeg.Selected == 2) {
                     uint vk = VkFromKeyDef(k);
                     if (vk != 0) {
                         if (selectedSrcVk == 0 || capturingSrc) {
@@ -1265,6 +1298,7 @@ namespace Ohman {
             if (!frameCallbackWired) {
                 frameCallbackWired = true;
                 E.FrameChanged += delegate(Rgb[] f) { if (uiBuilt && IsVisible) Dispatcher.BeginInvoke((Action)delegate { if (uiBuilt) OnFrame(f); }); };
+                E.BarFrameChanged += delegate(Rgb[] f) { if (uiBuilt && IsVisible) Dispatcher.BeginInvoke((Action)delegate { if (uiBuilt) OnBarFrame(f); }); };
             }
 
             // Keyboard lighting presets
@@ -1421,109 +1455,53 @@ namespace Ohman {
             PresetIdleBorder = Ui.Brush("#332E29"), PresetHoverBorder = Ui.Brush("#554F49"),
             PresetTextFg = Ui.Brush("#DDD"), PresetTagFg = Ui.Brush("#888"), PresetDelFg = Ui.Brush("#777");
 
+        Border MakePresetChip(LightPreset preset, bool isCurrent, Action onApply, Action onDelete) {
+            var chip = new Border {
+                Background = isCurrent ? PresetActiveBg : PresetIdleBg,
+                BorderBrush = isCurrent ? Ui.Accent : PresetIdleBorder,
+                BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 8),
+                Cursor = Cursors.Hand
+            };
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Color dotColor;
+            try { dotColor = (Color)ColorConverter.ConvertFromString(preset.PreviewHex); } catch { dotColor = Color.FromRgb(0, 229, 255); }
+            var dotBrush = new SolidColorBrush(dotColor);
+            dotBrush.Freeze();
+            stack.Children.Add(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(5.5), Background = dotBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
+            stack.Children.Add(new TextBlock { Text = preset.Name, FontSize = 11.5, FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal, Foreground = isCurrent ? Brushes.White : PresetTextFg, VerticalAlignment = VerticalAlignment.Center });
+            if (preset.Effect != 0 && preset.Mode == 1) {
+                string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : "Wave";
+                stack.Children.Add(new TextBlock { Text = " \u00b7 " + fx, FontSize = 10, Foreground = PresetTagFg, VerticalAlignment = VerticalAlignment.Center });
+            } else if (preset.Mode == 0) {
+                stack.Children.Add(new TextBlock { Text = " \u00b7 Off", FontSize = 10, Foreground = PresetTagFg, VerticalAlignment = VerticalAlignment.Center });
+            }
+            if (!preset.IsBuiltIn && onDelete != null) {
+                var btnDel = new TextBlock { Text = " \u00d7", FontSize = 13, Foreground = PresetDelFg, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, -1, 0, 0), Cursor = Cursors.Hand, ToolTip = "Delete preset" };
+                btnDel.MouseEnter += delegate { btnDel.Foreground = Brushes.Red; };
+                btnDel.MouseLeave += delegate { btnDel.Foreground = PresetDelFg; };
+                btnDel.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e) { e.Handled = true; onDelete(); };
+                stack.Children.Add(btnDel);
+            }
+            chip.Child = stack;
+            chip.MouseEnter += delegate { if (!isCurrent) chip.BorderBrush = PresetHoverBorder; };
+            chip.MouseLeave += delegate { if (!isCurrent) chip.BorderBrush = PresetIdleBorder; };
+            chip.MouseLeftButtonUp += delegate { onApply(); };
+            return chip;
+        }
+
         void RenderLightPresets() {
             if (pnlLightPresets == null) return;
             pnlLightPresets.Children.Clear();
-
             foreach (var p in lightPresets) {
                 var preset = p;
-
                 bool isCurrent = (E.S.Light == preset.Mode && E.S.LightEffect == preset.Effect);
                 if (preset.Mode == 1 && preset.Effect == 0 && !string.IsNullOrEmpty(preset.Colors) && !string.IsNullOrEmpty(E.S.LightColors)) {
                     isCurrent = isCurrent && string.Equals(preset.Colors, E.S.LightColors, StringComparison.OrdinalIgnoreCase);
                 }
-
-                var chip = new Border {
-                    Background = isCurrent ? PresetActiveBg : PresetIdleBg,
-                    BorderBrush = isCurrent ? Ui.Accent : PresetIdleBorder,
-                    BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(10, 6, 10, 6),
-                    Margin = new Thickness(0, 0, 8, 8),
-                    Cursor = Cursors.Hand
-                };
-
-                var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-                Color dotColor;
-                try {
-                    dotColor = (Color)ColorConverter.ConvertFromString(preset.PreviewHex);
-                } catch {
-                    dotColor = Color.FromRgb(0, 229, 255);
-                }
-                var dotBrush = new SolidColorBrush(dotColor);
-                dotBrush.Freeze();
-                var dot = new Border {
-                    Width = 11,
-                    Height = 11,
-                    CornerRadius = new CornerRadius(5.5),
-                    Background = dotBrush,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 7, 0)
-                };
-                stack.Children.Add(dot);
-
-                var txt = new TextBlock {
-                    Text = preset.Name,
-                    FontSize = 11.5,
-                    FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
-                    Foreground = isCurrent ? Brushes.White : PresetTextFg,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                stack.Children.Add(txt);
-
-                if (preset.Effect != 0 && preset.Mode == 1) {
-                    string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : "Wave";
-                    var fxTag = new TextBlock {
-                        Text = " \u00b7 " + fx,
-                        FontSize = 10,
-                        Foreground = PresetTagFg,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    stack.Children.Add(fxTag);
-                } else if (preset.Mode == 0) {
-                    var offTag = new TextBlock {
-                        Text = " \u00b7 Off",
-                        FontSize = 10,
-                        Foreground = PresetTagFg,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    stack.Children.Add(offTag);
-                }
-
-                if (!preset.IsBuiltIn) {
-                    var btnDel = new TextBlock {
-                        Text = " \u00d7",
-                        FontSize = 13,
-                        Foreground = PresetDelFg,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(6, -1, 0, 0),
-                        Cursor = Cursors.Hand,
-                        ToolTip = "Delete preset"
-                    };
-                    btnDel.MouseEnter += delegate { btnDel.Foreground = Brushes.Red; };
-                    btnDel.MouseLeave += delegate { btnDel.Foreground = PresetDelFg; };
-                    btnDel.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e) {
-                        e.Handled = true;
-                        DeleteLightPreset(preset);
-                    };
-                    stack.Children.Add(btnDel);
-                }
-
-                chip.Child = stack;
-
-                chip.MouseEnter += delegate {
-                    if (!isCurrent) chip.BorderBrush = PresetHoverBorder;
-                };
-                chip.MouseLeave += delegate {
-                    if (!isCurrent) chip.BorderBrush = PresetIdleBorder;
-                };
-
-                chip.MouseLeftButtonUp += delegate {
-                    ApplyLightPreset(preset);
-                };
-
-                pnlLightPresets.Children.Add(chip);
+                pnlLightPresets.Children.Add(MakePresetChip(preset, isCurrent, delegate { ApplyLightPreset(preset); }, delegate { DeleteLightPreset(preset); }));
             }
         }
         /// <summary>The keys one click takes: this key, its row, its zone, or the whole board.</summary>
@@ -1890,18 +1868,343 @@ namespace Ohman {
             ShowToast("Per-key custom colors reset to zone colors", false);
         }
 
+        // ---------- light bar (OMEN MAX / HID chassis bar) ----------
+        void BuildLightBar() {
+            kbdBarPanel = F<FrameworkElement>("KbdBarPanel");
+            barViewHost = F<Border>("BarViewHost");
+            barHexChip = F<Border>("BarHexChip");
+            txtBarStatus = F<TextBlock>("TxtBarStatus");
+            txtBarSel = F<TextBlock>("TxtBarSel");
+            txtBarSpeed = F<TextBlock>("TxtBarSpeed");
+            txtBarLevel = F<TextBlock>("TxtBarLevel");
+            txtBarLevel2 = F<TextBlock>("TxtBarLevel2");
+            txtBarInfo = F<TextBlock>("TxtBarInfo");
+            btnBarWinLighting = F<TextBlock>("BtnBarWinLighting");
+            btnSyncBarKbd = F<TextBlock>("BtnSyncBarKbd");
+            btnBarGrad = F<TextBlock>("BtnBarGrad");
+            barSelectRow = F<FrameworkElement>("BarSelectRow");
+            barColorEditor = F<FrameworkElement>("BarColorEditor");
+            barEffectEditor = F<FrameworkElement>("BarEffectEditor");
+            barInfo = F<FrameworkElement>("BarInfo");
+            barLevelInline = F<FrameworkElement>("BarLevelInline");
+            slBarSpeed = F<Slider>("SlBarSpeed");
+            slBarLevel = F<Slider>("SlBarLevel");
+            slBarLevel2 = F<Slider>("SlBarLevel2");
+            txtBarHex = F<TextBox>("TxtBarHex");
+            btnSaveBarPreset = F<Border>("BtnSaveBarPreset");
+            pnlSaveBarForm = F<Border>("PnlSaveBarForm");
+            btnConfirmSaveBar = F<Border>("BtnConfirmSaveBar");
+            btnCancelSaveBar = F<Border>("BtnCancelSaveBar");
+            txtBarPresetName = F<TextBox>("TxtBarPresetName");
+            pnlBarPresets = F<WrapPanel>("PnlBarPresets");
+
+            int segCount = E.LightBar != null ? Math.Max(1, E.LightBar.Zones) : 12;
+            lightBarView = new LightBarView { Count = segCount, Selectable = E.LightBar != null };
+            barViewHost.Child = lightBarView;
+            lightBarView.SegmentClicked += delegate(int idx) {
+                bool add = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                if (!add) lightBarView.Selected.Clear();
+                foreach (int sIdx in BarGroup(idx, segCount)) lightBarView.Selected.Add(sIdx);
+                lightBarView.Repaint();
+                UpdateBarSelectionText(segCount);
+                if (E.BarColors != null && idx < E.BarColors.Length) { barCurColor = E.BarColors[idx]; SyncBarSwatch(false); }
+            };
+
+            barModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Light bar pulses", "All LEDs cycle spectrum", "Spectrum wave across the bar", "Hand light bar to Windows Dynamic Lighting" });
+            F<Border>("BarModeHost").Child = barModes;
+            if (E.LightBar == null) {
+                for (int i = 0; i <= 4; i++) barModes.SetEnabled(i, false, "No programmable HID chassis light bar detected on this laptop");
+                if (!WinLighting.PresentBar && !E.Hw.IsDemo) barModes.SetEnabled(5, false, "No Dynamic Lighting light bar found");
+            }
+            barModes.Picked += delegate(int i) {
+                int m = Choice.LightMode(i), fx = Choice.LightEffect(i);
+                E.S.BarLight = m;
+                E.S.BarEffect = fx;
+                ApplyBarEditorState();
+                Bg(delegate { E.SetBarLight(m, fx, false); });
+            };
+
+            barGranSeg = new Seg(new[] { "All", "Left", "Center", "Right", "LED" }, null, null, Seg.Kind.Row);
+            F<Border>("BarGranHost").Child = barGranSeg;
+            for (int i = 0; i < 5; i++) barGranSeg.SetEnabled(i, true);
+            barGran = "All";
+            barGranSeg.Select(0, false);
+            barGranSeg.Picked += delegate(int i) {
+                barGran = new[] { "All", "Left", "Center", "Right", "LED" }[i];
+                lightBarView.Selected.Clear();
+                if (i >= 1 && i <= 3) foreach (int sIdx in BarGroup(0, segCount)) lightBarView.Selected.Add(sIdx);
+                lightBarView.Repaint();
+                UpdateBarSelectionText(segCount);
+            };
+
+            btnSyncBarKbd.MouseLeftButtonUp += delegate {
+                if (E.LightBar == null) { ShowToast("No programmable light bar detected", true); return; }
+                Bg(delegate { E.SyncBarWithKeyboard(); });
+                ShowToast("Light bar synced with keyboard colors", false);
+            };
+            btnBarGrad.MouseLeftButtonUp += delegate {
+                if (E.LightBar == null) { ShowToast("No programmable light bar detected", true); return; }
+                Rgb left = (E.BarColors != null && E.BarColors.Length > 0) ? E.BarColors[0] : barCurColor;
+                Rgb right = barCurColor;
+                if (left.R == right.R && left.G == right.G && left.B == right.B) right = Rgb.FromHue((left.Hue + 120) % 360);
+                Bg(delegate { E.SetBarGradient(left, right); });
+                ShowToast("Applied smooth left-to-right gradient", false);
+            };
+
+            barHueBar = new StripPicker { Cells = 36 }; F<Border>("BarHueHost").Child = barHueBar;
+            barShadeBar = new StripPicker { Cells = 30, Shade = true }; F<Border>("BarShadeHost").Child = barShadeBar;
+            barHueBar.Picked += delegate(Rgb c) { PaintBar(c, false); };
+            barShadeBar.Picked += delegate(Rgb c) { PaintBar(c, false); };
+
+            barColorDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            barColorDebounce.Tick += delegate {
+                barColorDebounce.Stop();
+                Rgb v = barCurColor;
+                int[] segs = SelectedBarSegments(segCount);
+                Bg(delegate { E.SetBarColor(segs, v); });
+            };
+            txtBarHex.TextChanged += delegate {
+                if (syncing) return;
+                string t = txtBarHex.Text.Trim().TrimStart('#');
+                Rgb c;
+                if (t.Length == 6 && Rgb.TryParse(t, out c)) { barHexTyping = true; PaintBar(c, true); barHexTyping = false; }
+            };
+
+            barLevelDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            barLevelDebounce.Tick += delegate { barLevelDebounce.Stop(); int lv = (int)slBarLevel.Value; Bg(delegate { E.SetBarLevel(lv); }); };
+            RoutedPropertyChangedEventHandler<double> barLv = delegate(object o, RoutedPropertyChangedEventArgs<double> ev) {
+                bool was = syncing;
+                if (!was) { syncing = true; try { if (ReferenceEquals(o, slBarLevel)) slBarLevel2.Value = slBarLevel.Value; else slBarLevel.Value = slBarLevel2.Value; } finally { syncing = false; } }
+                int v = (int)slBarLevel.Value;
+                txtBarLevel.Text = v + "%";
+                txtBarLevel2.Text = v + "%";
+                if (lightBarView != null) { lightBarView.Level = v / 100.0; lightBarView.Repaint(); }
+                if (!was) { barLevelDebounce.Stop(); barLevelDebounce.Start(); }
+            };
+            slBarLevel.ValueChanged += barLv;
+            slBarLevel2.ValueChanged += barLv;
+
+            barSpeedDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            barSpeedDebounce.Tick += delegate { barSpeedDebounce.Stop(); int sp = (int)slBarSpeed.Value; Bg(delegate { E.SetBarSpeed(sp); }); };
+            slBarSpeed.ValueChanged += delegate {
+                txtBarSpeed.Text = ((int)slBarSpeed.Value).ToString(CultureInfo.InvariantCulture);
+                if (!syncing) { barSpeedDebounce.Stop(); barSpeedDebounce.Start(); }
+            };
+
+            btnBarWinLighting.MouseLeftButtonUp += delegate {
+                try { Process.Start(new ProcessStartInfo("ms-settings:personalization-lighting") { UseShellExecute = true }); }
+                catch (Exception ex) { ShowToast("Cannot open Windows settings: " + ex.Message, true); }
+            };
+
+            barPresets = LightBarPresetManager.Load();
+            RenderBarPresets();
+            btnSaveBarPreset.MouseLeftButtonUp += delegate {
+                bool vis = pnlSaveBarForm.Visibility == Visibility.Visible;
+                pnlSaveBarForm.Visibility = vis ? Visibility.Collapsed : Visibility.Visible;
+                if (!vis && txtBarPresetName != null) {
+                    txtBarPresetName.Text = "Bar Preset " + (barPresets.Count + 1);
+                    txtBarPresetName.Focus();
+                    txtBarPresetName.SelectAll();
+                }
+            };
+            btnCancelSaveBar.MouseLeftButtonUp += delegate { pnlSaveBarForm.Visibility = Visibility.Collapsed; };
+            btnConfirmSaveBar.MouseLeftButtonUp += delegate { SaveCurrentBarPreset(); };
+            txtBarPresetName.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.Key == Key.Enter) { e.Handled = true; SaveCurrentBarPreset(); }
+                else if (e.Key == Key.Escape) { e.Handled = true; pnlSaveBarForm.Visibility = Visibility.Collapsed; }
+            };
+        }
+
+        List<int> BarGroup(int clicked, int n) {
+            var list = new List<int>();
+            int third = Math.Max(1, n / 3);
+            if (barGran == "All") { for (int i = 0; i < n; i++) list.Add(i); }
+            else if (barGran == "Left") { for (int i = 0; i < third; i++) list.Add(i); }
+            else if (barGran == "Center") { for (int i = third; i < Math.Min(n, n - third); i++) list.Add(i); if (list.Count == 0) list.Add(Math.Min(n - 1, third)); }
+            else if (barGran == "Right") { for (int i = Math.Max(0, n - third); i < n; i++) list.Add(i); }
+            else if (clicked >= 0 && clicked < n) list.Add(clicked);
+            return list;
+        }
+
+        int[] SelectedBarSegments(int n) {
+            if (barGran == "All" || lightBarView == null || lightBarView.Selected.Count == 0) return null;
+            var arr = new int[lightBarView.Selected.Count];
+            lightBarView.Selected.CopyTo(arr);
+            return arr;
+        }
+
+        void UpdateBarSelectionText(int n) {
+            if (txtBarSel == null || lightBarView == null) return;
+            if (lightBarView.Selected.Count == 0 || barGran == "All") { txtBarSel.Text = "Whole bar (" + n + " LEDs)"; return; }
+            txtBarSel.Text = lightBarView.Selected.Count + (lightBarView.Selected.Count == 1 ? " LED selected" : " LEDs selected");
+        }
+
+        void PaintBar(Rgb c, bool fromHex) {
+            if (E.LightBar == null || lightBarView == null) return;
+            barCurColor = c;
+            int n = E.BarColors.Length;
+            int[] segs = SelectedBarSegments(n);
+            for (int i = 0; i < n; i++) if (segs == null || Array.IndexOf(segs, i) >= 0) E.BarColors[i] = c;
+            lightBarView.SetColors(E.BarColors);
+            SyncBarSwatch(fromHex);
+            barColorDebounce.Stop();
+            barColorDebounce.Start();
+        }
+
+        void SyncBarSwatch(bool fromHex) {
+            if (barHexChip == null || barHueBar == null) return;
+            bool was = syncing;
+            syncing = true;
+            try {
+                barHexChip.Background = Ui.Brush(barCurColor);
+                if (!fromHex && !barHexTyping) txtBarHex.Text = barCurColor.Hex.ToLowerInvariant();
+                barHueBar.Current = barCurColor;
+                barHueBar.HasCurrent = true;
+                barHueBar.Repaint();
+                double h, s, v;
+                barCurColor.ToHsv(out h, out s, out v);
+                barShadeBar.Hue = h;
+                barShadeBar.Current = barCurColor;
+                barShadeBar.HasCurrent = true;
+                barShadeBar.Repaint();
+            } finally { syncing = was; }
+        }
+
+        void RenderBarPresets() {
+            if (pnlBarPresets == null) return;
+            pnlBarPresets.Children.Clear();
+            foreach (var p in barPresets) {
+                var preset = p;
+                bool isCurrent = (E.S.BarLight == preset.Mode && E.S.BarEffect == preset.Effect);
+                if (preset.Mode == 1 && preset.Effect == 0 && !string.IsNullOrEmpty(preset.Colors) && E.BarColors != null && E.BarColors.Length > 0) {
+                    var targetCols = E.BarColors;
+                    Rgb first;
+                    if (targetCols.Length > 0 && Rgb.TryParse(preset.Colors.Split(',')[0].Trim(), out first))
+                        isCurrent = isCurrent && targetCols[0].R == first.R && targetCols[0].G == first.G && targetCols[0].B == first.B;
+                }
+                pnlBarPresets.Children.Add(MakePresetChip(preset, isCurrent, delegate { ApplyBarPreset(preset); }, delegate { DeleteBarPreset(preset); }));
+            }
+        }
+
+        void SaveCurrentBarPreset() {
+            string name = (txtBarPresetName != null ? txtBarPresetName.Text : "").Trim();
+            if (string.IsNullOrEmpty(name)) name = "Bar Preset " + (barPresets.Count + 1);
+            string primary = (E.BarColors != null && E.BarColors.Length > 0) ? "#" + E.BarColors[0].Hex : "#FF1E27";
+            var preset = new LightPreset {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                Mode = Math.Max(0, E.S.BarLight),
+                Effect = E.S.BarEffect,
+                Speed = E.S.BarSpeed,
+                Level = E.S.BarLevel,
+                Colors = E.S.BarColors,
+                IsBuiltIn = false,
+                PreviewHex = primary
+            };
+            barPresets.Add(preset);
+            LightBarPresetManager.Save(barPresets);
+            RenderBarPresets();
+            pnlSaveBarForm.Visibility = Visibility.Collapsed;
+            txtBarPresetName.Text = "";
+            ShowToast("Saved light bar preset: " + name, false);
+        }
+
+        void DeleteBarPreset(LightPreset p) {
+            if (p == null || p.IsBuiltIn) return;
+            barPresets.Remove(p);
+            LightBarPresetManager.Save(barPresets);
+            RenderBarPresets();
+            ShowToast("Deleted light bar preset: " + p.Name, false);
+        }
+
+        void ApplyBarPreset(LightPreset p) {
+            if (p == null) return;
+            if (E.LightBar == null) { ShowToast("No programmable HID light bar detected on this laptop", true); return; }
+            E.S.BarLight = p.Mode;
+            E.S.BarEffect = p.Effect;
+            E.S.BarSpeed = p.Speed;
+            E.S.BarLevel = p.Level;
+            if (!string.IsNullOrEmpty(p.Colors)) {
+                Bg(delegate {
+                    E.SetBarColorsList(p.Colors);
+                    E.SetBarLevel(p.Level);
+                    E.SetBarSpeed(p.Speed);
+                    E.SetBarLight(p.Mode, p.Effect, false);
+                });
+            } else {
+                Bg(delegate { E.SetBarLevel(p.Level); E.SetBarSpeed(p.Speed); E.SetBarLight(p.Mode, p.Effect, false); });
+            }
+            if (slBarLevel != null) slBarLevel.Value = Math.Max(5, p.Level);
+            if (slBarLevel2 != null) slBarLevel2.Value = Math.Max(5, p.Level);
+            if (slBarSpeed != null) slBarSpeed.Value = p.Speed;
+            ApplyBarEditorState();
+            RenderBarPresets();
+            ShowToast("Applied light bar preset: " + p.Name, false);
+        }
+
+        void OnBarFrame(Rgb[] f) {
+            if (lightBarView != null && cur == Page.Keyboard && IsVisible) lightBarView.SetColors(f);
+        }
+
+        void ApplyBarEditorState() {
+            if (lightBarView == null) return;
+            var S = E.S;
+            bool hasHw = E.LightBar != null;
+            int m = hasHw ? (S.BarLight < 0 ? 1 : S.BarLight) : (WinLighting.PresentBar ? 2 : 0);
+            int fx = S.BarEffect;
+            bool lit = hasHw && m == 1, pick = lit && (fx == 0 || fx == 1), effect = lit && fx != 0;
+            barModes.Select(Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
+            barSelectRow.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
+            barColorEditor.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
+            barEffectEditor.Visibility = effect ? Visibility.Visible : Visibility.Collapsed;
+            barEffectEditor.Margin = new Thickness(0, pick ? 18 : 0, 0, 0);
+            barLevelInline.Visibility = pick && !effect ? Visibility.Visible : Visibility.Collapsed;
+            barInfo.Visibility = lit ? Visibility.Collapsed : Visibility.Visible;
+            btnBarWinLighting.Visibility = m == 2 ? Visibility.Visible : Visibility.Collapsed;
+            txtBarInfo.Text = !hasHw
+                ? "No HID chassis light bar detected on this laptop. On OMEN MAX or chassis LampArray laptops, your front light bar segments appear here automatically."
+                : m == 0 ? "Light bar is off. Select a mode or preset to light it up."
+                : "Windows Dynamic Lighting controls the light bar. Its colors and effects come from Windows Settings.";
+            lightBarView.Selectable = pick;
+            lightBarView.Off = m == 0 || !hasHw;
+            lightBarView.WindowsOwned = m == 2;
+            lightBarView.Level = S.BarLevel / 100.0;
+            if (hasHw && E.BarColors != null) lightBarView.SetColors(E.BarColors);
+            string fxName = new[] { "static", "breathe", "cycle", "wave" }[Math.Max(0, Math.Min(3, fx))];
+            txtBarStatus.Text = !hasHw ? "no hardware bar detected" : m == 2 ? "windows lighting" : m == 0 ? "bar off" : E.LightBar.Describe + " · " + fxName;
+            lightBarView.Repaint();
+            if (E.BarColors != null && E.BarColors.Length > 0 && cur != Page.Keyboard) { barCurColor = E.BarColors[0]; SyncBarSwatch(false); }
+            Remeasure(Page.Keyboard);
+        }
+
+        void RefreshLightBar() {
+            if (lightBarView == null) return;
+            ApplyBarEditorState();
+            bool was = syncing;
+            syncing = true;
+            try {
+                slBarLevel.Value = slBarLevel2.Value = Math.Max(5, E.S.BarLevel);
+                txtBarLevel.Text = txtBarLevel2.Text = E.S.BarLevel + "%";
+                slBarSpeed.Value = E.S.BarSpeed;
+                txtBarSpeed.Text = E.S.BarSpeed.ToString(CultureInfo.InvariantCulture);
+            } finally { syncing = was; }
+            RenderBarPresets();
+        }
+
         void BuildRemap() {
             kbdLightingPanel = F<FrameworkElement>("KbdLightingPanel");
+            kbdBarPanel = F<FrameworkElement>("KbdBarPanel");
             kbdRemapPanel = F<FrameworkElement>("KbdRemapPanel");
             btnResetKeyColors = F<TextBlock>("BtnResetKeyColors");
             btnResetKeyColors.MouseLeftButtonUp += delegate { ResetPerKeyColors(); };
 
-            kbdSubTabsSeg = new Seg(new[] { "Lighting", "Remap Keys" }, null, null, Seg.Kind.Compact);
+            kbdSubTabsSeg = new Seg(new[] { "Keyboard", "Light Bar", "Remap Keys" }, null, null, Seg.Kind.Compact);
             F<Border>("KbdSubTabsHost").Child = kbdSubTabsSeg;
             kbdSubTabsSeg.Select(0, false);
             kbdSubTabsSeg.Picked += delegate(int i) {
                 kbdLightingPanel.Visibility = i == 0 ? Visibility.Visible : Visibility.Collapsed;
-                kbdRemapPanel.Visibility = i == 1 ? Visibility.Visible : Visibility.Collapsed;
+                kbdBarPanel.Visibility = i == 1 ? Visibility.Visible : Visibility.Collapsed;
+                kbdRemapPanel.Visibility = i == 2 ? Visibility.Visible : Visibility.Collapsed;
                 Morph(false);
             };
 
@@ -2719,7 +3022,7 @@ namespace Ohman {
             // Only the thing that can be clicked is accent. The version line under it went blue too, which put
             // two competing blues in one row and made a plain caption look like a second link.
             txtUpdate.Foreground = (staged == null && newer) ? (Brush)accent : Ui.Desc;
-            btnUpdate.Text = staged != null ? "Changelog" : newer ? "Download" : "Check now";
+            btnUpdate.Text = staged != null ? "Changelog" : newer ? "Update now" : "Check now";
             if (navUpdate != null) {
                 var want = staged != null ? Visibility.Visible : Visibility.Collapsed;
                 if (navUpdate.Visibility != want) {
@@ -2831,6 +3134,7 @@ namespace Ohman {
                 if (pollSeg != null) pollSeg.Select(S.PollMs <= 500 ? 0 : S.PollMs <= 1000 ? 1 : 2, IsVisible && cur == Page.Settings);
                 if (gpuSeg != null) { gpuSeg.Select(S.GpuAuto ? 3 : (int)g, IsVisible && cur == Page.Settings); txtGpuSub.Text = S.GpuAuto ? "Follows the mode" : g == GpuLevel.Max ? "Custom TGP + PPAB" : g == GpuLevel.Boost ? "PPAB" : "Base TGP"; }
                 RefreshLighting();
+                RefreshLightBar();
                 if (cur == Page.Fans) RefreshFans(true);
                 keySeg.Select(Choice.Of(S.Key), IsVisible && cur == Page.Settings);
                 keyCmdRow.Visibility = Visibility.Collapsed;
@@ -2984,10 +3288,18 @@ namespace Ohman {
             if (Program.KeyboardTest) page = "keyboard";
             if (page == "fans") Navigate(Page.Fans, false);
             else if (page == "keyboard") Navigate(Page.Keyboard, false);
-            else if (page == "remap") {
+            else if (page == "lightbar") {
                 Navigate(Page.Keyboard, false);
                 if (kbdSubTabsSeg != null) kbdSubTabsSeg.Select(1, false);
                 if (kbdLightingPanel != null) kbdLightingPanel.Visibility = Visibility.Collapsed;
+                if (kbdBarPanel != null) kbdBarPanel.Visibility = Visibility.Visible;
+                if (kbdRemapPanel != null) kbdRemapPanel.Visibility = Visibility.Collapsed;
+            }
+            else if (page == "remap") {
+                Navigate(Page.Keyboard, false);
+                if (kbdSubTabsSeg != null) kbdSubTabsSeg.Select(2, false);
+                if (kbdLightingPanel != null) kbdLightingPanel.Visibility = Visibility.Collapsed;
+                if (kbdBarPanel != null) kbdBarPanel.Visibility = Visibility.Collapsed;
                 if (kbdRemapPanel != null) kbdRemapPanel.Visibility = Visibility.Visible;
             }
             else if (page == "profiles") Navigate(Page.Profiles, false);
@@ -3083,6 +3395,9 @@ namespace Ohman {
             try { if (speedDebounce != null) { speedDebounce.Stop(); speedDebounce = null; } } catch { }
             try { if (levelDebounce != null) { levelDebounce.Stop(); levelDebounce = null; } } catch { }
             try { if (colorDebounce != null) { colorDebounce.Stop(); colorDebounce = null; } } catch { }
+            try { if (barColorDebounce != null) { barColorDebounce.Stop(); barColorDebounce = null; } } catch { }
+            try { if (barLevelDebounce != null) { barLevelDebounce.Stop(); barLevelDebounce = null; } } catch { }
+            try { if (barSpeedDebounce != null) { barSpeedDebounce.Stop(); barSpeedDebounce = null; } } catch { }
             if (pages != null) Array.Clear(pages, 0, pages.Length);
             if (nav != null) Array.Clear(nav, 0, nav.Length);
             pageHost = null;
@@ -3091,6 +3406,10 @@ namespace Ohman {
             root = null;
             kbdBig = null;
             kbdMini = null;
+            lightBarView = null;
+            kbdLightingPanel = null;
+            kbdBarPanel = null;
+            kbdRemapPanel = null;
             curveView = null;
             pageShown = false;
             uiBuilt = false;

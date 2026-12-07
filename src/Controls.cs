@@ -308,4 +308,67 @@ namespace Ohman {
             hide.Start();
         }
     }
+
+    /// <summary>Interactive front/chassis RGB Light Bar preview & segment selector.</summary>
+    public sealed class LightBarView : FrameworkElement {
+        public int Count = 12;
+        public Rgb[] Colors = new Rgb[0];
+        public bool Off, WindowsOwned, Selectable = true;
+        public double Level = 1.0;
+        public readonly HashSet<int> Selected = new HashSet<int>();
+        public event Action<int> SegmentClicked;
+        int hover = -1;
+
+        public LightBarView() {
+            Cursor = Cursors.Hand;
+            MouseMove += delegate(object o, MouseEventArgs e) {
+                int idx = Hit(e.GetPosition(this).X);
+                if (idx != hover) { hover = idx; InvalidateVisual(); }
+            };
+            MouseLeave += delegate { hover = -1; InvalidateVisual(); };
+            MouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) {
+                if (!Selectable) return;
+                int idx = Hit(e.GetPosition(this).X);
+                if (idx >= 0 && SegmentClicked != null) SegmentClicked(idx);
+            };
+        }
+
+        int Hit(double x) {
+            int n = Math.Max(1, Count);
+            double w = ActualWidth - 16;
+            if (w <= 0) return -1;
+            int idx = (int)Math.Floor((x - 8) / (w / n));
+            return (idx >= 0 && idx < n) ? idx : -1;
+        }
+
+        public void SetColors(Rgb[] c) { Colors = c ?? new Rgb[0]; if (Colors.Length > 0) Count = Colors.Length; InvalidateVisual(); }
+        public void Repaint() { InvalidateVisual(); }
+
+        protected override Size MeasureOverride(Size a) { return new Size(double.IsInfinity(a.Width) ? 600 : a.Width, 64); }
+
+        protected override void OnRender(DrawingContext dc) {
+            double w = ActualWidth, h = ActualHeight;
+            if (w <= 16 || h <= 16) return;
+            dc.DrawRoundedRectangle(Ui.Brush("#101216"), new Pen(Ui.Line, 1), new Rect(0, 0, w, h), 10, 10);
+            int n = Math.Max(1, Count);
+            double innerW = w - 16, segW = (innerW - (n - 1) * 3) / n, y = 18, segH = 22;
+            for (int i = 0; i < n; i++) {
+                double x = 8 + i * (segW + 3);
+                Color col;
+                if (Off) col = Color.FromRgb(40, 38, 36);
+                else if (WindowsOwned) col = Color.FromArgb(140, 95, 168, 255);
+                else if (i < Colors.Length) {
+                    var c = Colors[i].Scale(Math.Max(0.15, Level));
+                    col = Color.FromRgb(c.R, c.G, c.B);
+                } else col = Color.FromRgb(80, 80, 84);
+                var rect = new Rect(x, y, Math.Max(4, segW), segH);
+                if (!Off) {
+                    var glow = new Rect(x - 1, y + segH - 2, Math.Max(6, segW + 2), 10);
+                    dc.DrawRoundedRectangle(Ui.Brush(Color.FromArgb(65, col.R, col.G, col.B)), null, glow, 4, 4);
+                }
+                Pen p = Selected.Contains(i) ? new Pen(Brushes.White, 1.8) : (hover == i && Selectable ? new Pen(Ui.TextB, 1.1) : null);
+                dc.DrawRoundedRectangle(Ui.Brush(col), p, rect, 4, 4);
+            }
+        }
+    }
 }

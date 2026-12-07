@@ -7,8 +7,28 @@ param(
 $ErrorActionPreference = "Stop"
 $Subject = "CN=JITHINDSK1"
 
-# 1. Locate or create the certificate
-$cert = Get-ChildItem -Path "Cert:\CurrentUser\My" | Where-Object { $_.Subject -like "*$Subject*" } | Select-Object -First 1
+# 1. Locate or import code signing certificate
+$cert = $null
+if (-not [string]::IsNullOrEmpty($env:SIGNING_PFX_BASE64)) {
+    try {
+        $pfxPath = Join-Path $PSScriptRoot "..\signing-ci.pfx"
+        [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+        $pwdSec = $null
+        if (-not [string]::IsNullOrEmpty($env:SIGNING_PFX_PASSWORD)) {
+            $pwdSec = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My" -Password $pwdSec -Exportable:$false
+        } else {
+            $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My" -Exportable:$false
+        }
+        Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+        Write-Host "[i] Imported persistent CI Code Signing certificate for $Subject" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] Failed importing SIGNING_PFX_BASE64: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+if (-not $cert) {
+    $cert = Get-ChildItem -Path "Cert:\CurrentUser\My" | Where-Object { $_.Subject -like "*$Subject*" } | Select-Object -First 1
+}
 
 if (-not $cert) {
     Write-Host "[+] Creating new Code Signing certificate for $Subject..." -ForegroundColor Cyan

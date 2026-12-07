@@ -193,6 +193,33 @@ namespace Ohman {
         public void SetBacklight(bool on, int level) { light = Math.Max(0, Math.Min(100, level)) | (on ? 0x80 : 0); }
     }
 
+    /// <summary>Simulated 12-segment OMEN MAX light bar for preview and non-hardware testing.</summary>
+    public sealed class DemoLightBar : ILighting {
+        readonly Rgb[] colors = new Rgb[12];
+        int light = 0xE4;
+        public DemoLightBar() {
+            var left = new Rgb(0xFF, 0x1E, 0x27);
+            var mid = new Rgb(0x8A, 0x2B, 0xE2);
+            var right = new Rgb(0x00, 0xE5, 0xFF);
+            for (int i = 0; i < 12; i++) {
+                double t = i / 11.0;
+                colors[i] = t < 0.5 ? Lerp(left, mid, t * 2.0) : Lerp(mid, right, (t - 0.5) * 2.0);
+            }
+        }
+        static Rgb Lerp(Rgb a, Rgb b, double t) {
+            return new Rgb((byte)Math.Round(a.R + (b.R - a.R) * t), (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
+        }
+        public LightKind Kind { get { return LightKind.Zones; } }
+        public bool Inert { get { return false; } }
+        public int Zones { get { return 12; } }
+        public string Describe { get { return "12 LED bar"; } }
+        public bool Numpad { get { return false; } }
+        public Rgb[] GetColors() { return (Rgb[])colors.Clone(); }
+        public void SetColors(Rgb[] c) { if (c != null) for (int i = 0; i < colors.Length && i < c.Length; i++) colors[i] = c[i]; }
+        public int GetBacklight() { return light; }
+        public void SetBacklight(bool on, int level) { light = Math.Max(0, Math.Min(100, level)) | (on ? 0x80 : 0); }
+    }
+
     /// <summary>Windows Dynamic Lighting owns the keyboard when its per-device "ambient" switch is on; OGH and Ohman
     /// take the keyboard by clearing that switch (the same registry value the Settings toggle writes) and give it back
     /// by setting it. Only HP's virtual lighting device (VHF) is touched, never external LampArray peripherals.</summary>
@@ -261,6 +288,34 @@ namespace Ohman {
             if (mine.Count != all.Count) Log.Write("dynamic lighting: taking " + mine.Count + " of " + all.Count + " devices (the keyboard, not the rest)");
             return mine.ToArray();
         }
+        static string[] BarDeviceKeys() {
+            var all = AllVhfKeys();
+            var kb = DeviceKeys();
+            var bar = new List<string>();
+            foreach (string n in all) {
+                bool isKb = false;
+                foreach (string k in kb) if (string.Equals(n, k, StringComparison.OrdinalIgnoreCase)) { isKb = true; break; }
+                if (!isKb) bar.Add(n);
+            }
+            return bar.ToArray();
+        }
+        public static bool PresentBar { get { return BarDeviceKeys().Length > 0; } }
+        public static bool HasBarControl {
+            get {
+                try {
+                    using (var g = Registry.CurrentUser.OpenSubKey(Root)) if (g != null && Convert.ToInt32(g.GetValue("AmbientLightingEnabled", 1)) == 0) return false;
+                    foreach (string n in BarDeviceKeys()) using (var k = Registry.CurrentUser.OpenSubKey(Root + @"\Devices\" + n)) if (k != null && Convert.ToInt32(k.GetValue("AmbientLightingEnabled", 1)) != 0) return true;
+                } catch { }
+                return false;
+            }
+        }
+        public static void SetBarControl(bool windows) {
+            foreach (string n in BarDeviceKeys()) {
+                try { using (var k = Registry.CurrentUser.CreateSubKey(Root + @"\Devices\" + n)) k.SetValue("AmbientLightingEnabled", windows ? 1 : 0, RegistryValueKind.DWord); }
+                catch (Exception ex) { Log.Write("dynamic bar lighting switch: " + ex.Message); }
+            }
+        }
+
         /// <summary>True when Windows has a Dynamic Lighting entry for a VHF device (HP's HyperX Lighting driver
         /// present). Deliberately unfiltered: which entry is the keyboard only matters when we go to take one.</summary>
         public static bool Present { get { return AllVhfKeys().Count > 0; } }
@@ -481,5 +536,91 @@ namespace Ohman {
             if (string.IsNullOrEmpty(s)) return "";
             return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
         }
+    }
+
+    /// <summary>Built-in and user presets for the chassis/front RGB Light Bar (e.g. OMEN MAX 16).</summary>
+    public static class LightBarPresetManager {
+        static readonly string FilePath = DataPaths.Resolve("lightbar_presets.json");
+
+        public static List<LightPreset> GetBuiltIns() {
+            return new List<LightPreset> {
+                new LightPreset { Id = "lb_plasma", Name = "OMEN Plasma", Mode = 1, Effect = 3, Speed = 3, Level = 100, Colors = "FF1E27,D4226A,8A2BE2,4587F0,00E5FF", PreviewHex = "#FF1E27", IsBuiltIn = true },
+                new LightPreset { Id = "lb_cyberpunk", Name = "Cyberpunk", Mode = 1, Effect = 0, Speed = 3, Level = 100, Colors = "FF007F,B016C4,7928CA,00F0FF", PreviewHex = "#FF007F", IsBuiltIn = true },
+                new LightPreset { Id = "lb_crimson", Name = "OMEN Crimson", Mode = 1, Effect = 0, Speed = 3, Level = 100, Colors = "FF1E27,E32636,B31217,FF3B4A", PreviewHex = "#E32636", IsBuiltIn = true },
+                new LightPreset { Id = "lb_aurora", Name = "Aurora Flow", Mode = 1, Effect = 3, Speed = 2, Level = 100, Colors = "00FF87,00E5FF,3B82F6,7B2FF7", PreviewHex = "#00FF87", IsBuiltIn = true },
+                new LightPreset { Id = "lb_fire", Name = "Fire Ember", Mode = 1, Effect = 1, Speed = 3, Level = 100, Colors = "FF0033,FF4500,FF8C00,FFA500", PreviewHex = "#FF4500", IsBuiltIn = true },
+                new LightPreset { Id = "lb_ice", Name = "Ice Glacier", Mode = 1, Effect = 0, Speed = 3, Level = 100, Colors = "00D2FF,38BDF8,80E5FF,E0F7FA", PreviewHex = "#00D2FF", IsBuiltIn = true },
+                new LightPreset { Id = "lb_white", Name = "Pure White", Mode = 1, Effect = 0, Speed = 3, Level = 100, Colors = "FFFFFF,FFFFFF,FFFFFF,FFFFFF", PreviewHex = "#FFFFFF", IsBuiltIn = true },
+                new LightPreset { Id = "lb_cycle", Name = "Spectrum Cycle", Mode = 1, Effect = 2, Speed = 3, Level = 100, Colors = "FF0000,00FF00,0000FF,FFFF00", PreviewHex = "#9B5DE5", IsBuiltIn = true },
+                new LightPreset { Id = "lb_stealth", Name = "Stealth Off", Mode = 0, Effect = 0, Speed = 1, Level = 0, Colors = "000000,000000,000000,000000", PreviewHex = "#333333", IsBuiltIn = true }
+            };
+        }
+
+        public static List<LightPreset> Load() {
+            var list = GetBuiltIns();
+            if (!File.Exists(FilePath)) return list;
+            try {
+                string json = File.ReadAllText(FilePath, Encoding.UTF8);
+                var lines = json.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                LightPreset cur = null;
+                foreach (var raw in lines) {
+                    string l = raw.Trim();
+                    if (l.StartsWith("{")) cur = new LightPreset();
+                    else if ((l.StartsWith("}") || l.StartsWith("},")) && cur != null) {
+                        if (!string.IsNullOrEmpty(cur.Name)) {
+                            cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
+                            cur.Effect = Math.Max(0, Math.Min(3, cur.Effect));
+                            cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
+                            cur.Level = Math.Max(0, Math.Min(100, cur.Level));
+                            cur.IsBuiltIn = false;
+                            list.Add(cur);
+                        }
+                        cur = null;
+                    } else if (cur != null) {
+                        int colon = l.IndexOf(':');
+                        if (colon < 0) continue;
+                        string key = l.Substring(0, colon).Trim().Trim('"');
+                        string val = l.Substring(colon + 1).Trim().TrimEnd(',');
+                        if (val.StartsWith("\"") && val.EndsWith("\"") && val.Length >= 2) val = val.Substring(1, val.Length - 2);
+                        int v;
+                        if (string.Equals(key, "Id", StringComparison.OrdinalIgnoreCase)) cur.Id = val;
+                        else if (string.Equals(key, "Name", StringComparison.OrdinalIgnoreCase)) cur.Name = val;
+                        else if (string.Equals(key, "Mode", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out v)) cur.Mode = v;
+                        else if (string.Equals(key, "Effect", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out v)) cur.Effect = v;
+                        else if (string.Equals(key, "Speed", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out v)) cur.Speed = v;
+                        else if (string.Equals(key, "Level", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out v)) cur.Level = v;
+                        else if (string.Equals(key, "Colors", StringComparison.OrdinalIgnoreCase)) cur.Colors = val;
+                        else if (string.Equals(key, "PreviewHex", StringComparison.OrdinalIgnoreCase)) cur.PreviewHex = val;
+                    }
+                }
+            } catch { }
+            return list;
+        }
+
+        public static void Save(List<LightPreset> all) {
+            try {
+                var userOnly = new List<LightPreset>();
+                foreach (var p in all) if (!p.IsBuiltIn) userOnly.Add(p);
+                var sb = new StringBuilder();
+                sb.AppendLine("[");
+                for (int i = 0; i < userOnly.Count; i++) {
+                    var p = userOnly[i];
+                    sb.AppendLine("  {");
+                    sb.AppendLine("    \"Id\": \"" + Esc(p.Id) + "\",");
+                    sb.AppendLine("    \"Name\": \"" + Esc(p.Name) + "\",");
+                    sb.AppendLine("    \"Mode\": " + p.Mode + ",");
+                    sb.AppendLine("    \"Effect\": " + p.Effect + ",");
+                    sb.AppendLine("    \"Speed\": " + p.Speed + ",");
+                    sb.AppendLine("    \"Level\": " + p.Level + ",");
+                    sb.AppendLine("    \"Colors\": \"" + Esc(p.Colors) + "\",");
+                    sb.AppendLine("    \"PreviewHex\": \"" + Esc(p.PreviewHex) + "\"");
+                    sb.Append("  }");
+                    if (i < userOnly.Count - 1) sb.AppendLine(","); else sb.AppendLine();
+                }
+                sb.AppendLine("]");
+                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
+            } catch { }
+        }
+        static string Esc(string s) { return string.IsNullOrEmpty(s) ? "" : s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r"); }
     }
 }

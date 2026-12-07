@@ -26,6 +26,7 @@ namespace Ohman {
         public const string Repo = "JITHINDSK1/OMI";
         public static string ReleasesUrl { get { return "https://github.com/" + Repo + "/releases/latest"; } }
         const string AssetName = "OMI.exe";
+        public static string LastError = "";
 
         // ---------- where the pieces live ----------
         static string Dir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
@@ -196,8 +197,13 @@ namespace Ohman {
         }
 
         public static bool Stage(Release r) {
-            if (r == null || string.IsNullOrEmpty(r.AssetUrl) || !IsGitHubHttpsUrl(r.AssetUrl) || !CanReplace) return false;
+            LastError = "";
+            if (r == null || string.IsNullOrEmpty(r.AssetUrl) || !IsGitHubHttpsUrl(r.AssetUrl) || !CanReplace) {
+                LastError = !CanReplace ? "Development tree build cannot self-replace" : "No compatible HTTPS release asset";
+                return false;
+            }
             if (string.IsNullOrEmpty(r.Sha256Url) || !IsGitHubHttpsUrl(r.Sha256Url)) {
+                LastError = "Release has no SHA256SUMS.txt";
                 Log.Write("update rejected: release has no SHA256SUMS.txt");
                 return false;
             }
@@ -221,12 +227,13 @@ namespace Ohman {
                         while ((n = src.Read(buf, 0, buf.Length)) > 0) dst.Write(buf, 0, n);
                     }
                 }
-                if (!Verify(part, r, expectedSha)) throw new Exception("cryptographic/version verification failed for " + AssetName + " " + r.Tag);
+                if (!Verify(part, r, expectedSha)) throw new Exception(string.IsNullOrEmpty(LastError) ? ("cryptographic/version verification failed for " + AssetName + " " + r.Tag) : LastError);
                 try { if (File.Exists(StagePath)) File.Delete(StagePath); } catch { }
                 File.Move(part, StagePath);
                 Log.Write("update " + r.Tag + " staged and verified (SHA-256 + Authenticode)");
                 return true;
             } catch (Exception ex) {
+                if (string.IsNullOrEmpty(LastError)) LastError = ex.Message;
                 Log.Write("update download failed: " + ex.Message);
                 try { if (File.Exists(part)) File.Delete(part); } catch { }
                 return false;
@@ -298,6 +305,7 @@ namespace Ohman {
                 return false;
             }
             if (!VerifyAuthenticode(path)) {
+                LastError = "Authenticode signature is not trusted on this PC";
                 Log.Write("update: Authenticode signature check failed");
                 return false;
             }

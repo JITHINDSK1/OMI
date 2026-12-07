@@ -241,7 +241,7 @@ namespace Ohman {
                                                    "8BCD", "8BAD", "8787", "8E10", "8BBE", "8A4C" };
         public static bool Reported(string board) { return Families.In(OwnerReported, board); }
 
-        static string cachedBoard, cachedModel;
+        static string cachedBoard, cachedModel, cachedFamily;
         public static string BoardOverride;         // --board: test aid
         /// <summary>DMI baseboard product id, e.g. "8C58". Empty when unavailable.</summary>
         public static string ReadBoard() {
@@ -259,9 +259,17 @@ namespace Ohman {
         public static string ReadModel() {
             if (cachedModel != null) return cachedModel;
             try {
-                using (var s = new ManagementObjectSearcher("SELECT Model FROM Win32_ComputerSystem"))
+                using (var s = new ManagementObjectSearcher("SELECT Model, SystemFamily FROM Win32_ComputerSystem"))
                 using (var col = s.Get())
-                    foreach (ManagementObject mo in col) using (mo) { cachedModel = (mo["Model"] as string ?? "").Trim(); return cachedModel; }
+                    foreach (ManagementObject mo in col) using (mo) {
+                        string m = (mo["Model"] as string ?? "").Trim();
+                        string f = (mo["SystemFamily"] as string ?? "").Trim();
+                        cachedFamily = f;
+                        if (string.IsNullOrEmpty(m)) cachedModel = f;
+                        else if (!Families.IsOmenOrVictusModel(m) && Families.IsOmenOrVictusModel(f)) cachedModel = m + " (" + f + ")";
+                        else cachedModel = m;
+                        return cachedModel;
+                    }
             } catch { }
             cachedModel = "";
             return cachedModel;

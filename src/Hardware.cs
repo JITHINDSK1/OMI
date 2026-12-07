@@ -455,12 +455,12 @@ namespace Ohman {
             bool asked = false;
             if (n == 0) { try { var d = Call(OP_FAN_TABLE_GET, Z4, 128); if (d.Length > 0) { n = d[0]; asked = true; } } catch { } }
             // A Victus 16-d1xxx (board 8A26) declares one fan in 0x2C and one in the fan table, then reports two
-            // live speeds. It has two fans, so the declaration is the part that is wrong. Believe the speeds, but
-            // only ever upwards: 0x2D reads 0 for a fan that is stopped, so a pair of zeroes proves nothing.
-            if (n == 1) {
+            // live speeds. Also, boards that refuse 0x2C and 0x2F (rc=3) may still answer 0x2D fan levels directly.
+            if (n == 0 || n == 1) {
                 try {
                     var lv = Call(OP_FAN_LEVEL_GET, Z4, 128);
-                    if (lv.Length > 1 && lv[0] > 0 && lv[1] > 0) n = 2;
+                    if (n == 0 && lv.Length > 0 && lv[0] >= 0) n = (lv.Length > 1 && lv[1] >= 0) ? 2 : 1;
+                    else if (n == 1 && lv.Length > 1 && lv[0] > 0 && lv[1] > 0) n = 2;
                 } catch { }
             }
             // asked distinguishes a firmware that answered zero from one that would not answer at all, which is
@@ -484,20 +484,29 @@ namespace Ohman {
             return new int[] { d.Length > 0 ? d[0] : -1, d.Length > 1 ? d[1] : -1 };
         }
 
-        static readonly byte[] Temp1 = new byte[] { 1, 0, 0, 0 };
-        static readonly byte[] Temp0 = new byte[] { 0, 0, 0, 0 };
-        bool temp1Failed;
+        static readonly byte[][] TempProbes = {
+            new byte[] { 1, 0, 0, 0 }, // Ambient
+            new byte[] { 0, 0, 0, 0 }, // IR / Chassis
+            new byte[] { 2, 0, 0, 0 }, // PCH
+            new byte[] { 3, 0, 0, 0 }  // VR
+        };
+        int workingTempIdx = -1;
         public int GetTemperature() {
-            if (!temp1Failed) {
+            if (workingTempIdx >= 0) {
                 try {
-                    var d = Call(OP_TEMP, Temp1, 4);
-                    if (d.Length > 0 && d[0] > 0 && d[0] < 120) return d[0];
-                } catch { temp1Failed = true; }
+                    var d = Call(OP_TEMP, TempProbes[workingTempIdx], 4);
+                    if (d.Length > 0 && d[0] > 10 && d[0] < 120) return d[0];
+                } catch { workingTempIdx = -1; }
             }
-            try {
-                var d0 = Call(OP_TEMP, Temp0, 4);
-                if (d0.Length > 0 && d0[0] > 0 && d0[0] < 120) return d0[0];
-            } catch { }
+            for (int i = 0; i < TempProbes.Length; i++) {
+                try {
+                    var d = Call(OP_TEMP, TempProbes[i], 4);
+                    if (d.Length > 0 && d[0] > 10 && d[0] < 120) {
+                        workingTempIdx = i;
+                        return d[0];
+                    }
+                } catch { }
+            }
             return -1;
         }
 

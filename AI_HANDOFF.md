@@ -1,6 +1,6 @@
 # OMI — AI & Developer Handoff Reference
 
-**Current Timeline:** Tag `v2.2.1.1` (2026-12-07) · Version `2.2.1.1` · Branch `main`  
+**Current Timeline:** Tag `v2.3.0` (2026-12-07) · Version `2.3.0` · Branch `main`  
 **Language / Compiler:** C# 5 syntax compatible with Windows in-box `.NET Framework 4.8` `csc.exe` (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).  
 **External NuGet Packages:** **None (0)** consumed by OMI. (Four reusable libraries are published from `packages/` to GitHub Packages: `Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, `Omi.Lighting`.)
 
@@ -53,7 +53,7 @@
 All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespace Ohman`.
 
 ### Core Entry & Hardware Layer
-* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.2.1.1"`, `Publisher="JITHINDSK1"`).
+* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.3.0"`, `Publisher="JITHINDSK1"`).
 * **`Program.cs`**: Entry point (`Main`, WPF-free until `--screenshot` or user opens the window), single-instance named mutex + IPC show/exit events, CLI switches (`--demo`, `--probe`, `--hidden`, `--set`, `--lamps`, `--make-ico`, `--updated`), elevation check (`Bios` vs `DemoHardware`), `AppDomain.UnhandledException` cleanup hook (`engine.Park(true)`). Calls `Engine.Init()`, `Sensors.Start()`, and `CoreHost.Run(...)` (or `WpfLauncher.RunScreenshot(...)`).
 * **`Hardware.cs`**:
   * `DataPaths`: Resolves storage directory (`%ProgramData%\OMI` with admin-only write ACLs when elevated under `%ProgramFiles%\OMI`, else `BaseDirectory` or `%LOCALAPPDATA%\OMI`) and migrates legacy `%LOCALAPPDATA%\Programs\OMI` / `Ohman` files.
@@ -62,10 +62,10 @@ All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespa
   * `NativeProc`: Zero-allocation Win32 process enumeration (`CreateToolhelp32Snapshot`).
   * `Bios : IHardware`: Lowest-layer WMI `root\wmi:hpqBIntM` wrapper with strict input validation (`SetMode`, `SetFanLevels` `0` or `18..100`, `SetConcurrentTdp` `[BaseTdp..BaseTdp+15]`, `SetGpuPower` `65..87`).
   * `DemoHardware : IHardware`: Simulated hardware for `preview\OMI.exe` and non-elevated runs.
-* **`Platform.cs`**: `PlatformProfile`, `GuardLimits` (named constants: `GuardIntervalMs=10000`, `CpuHardCeiling=95`, `GpuHardCeiling=88`, `QuietEmergencyCpu=85`, `MissingSensorTimeoutSec=30`), `FanCurve`, `Families` (OMEN/Victus board lists), and `Platforms.Generic` / `IsKnownFamily`.
+* **`Platform.cs`**: `PlatformProfile`, `GuardLimits` (named constants: `GuardIntervalMs=10000`, `CpuHardCeiling=95`, `GpuHardCeiling=88`, `QuietEmergencyCpu=85`, `MissingSensorTimeoutSec=30`), `FanCurve`, `Families` (OMEN/Victus board lists), `ReadBoard()`, `ReadModel()` (querying both `Model` and `SystemFamily`), and `Platforms.Generic` / `IsKnownFamily`.
 
 ### Telemetry & Control Engine
-* **`Sensors.cs`**: Background `"sensors"` thread using zero-alloc native PDH (`pdh.dll`: `\Thermal Zone Information(*)`, `\Processor Information(_Total)`, `\Energy Meter(*)\Power`, `\GPU Adapter Memory(*)`), `NativePower.ReadBattery`, `GetSystemTimes` fallback, `MSAcpi_ThermalZoneTemperature` retry/backoff, and on-demand `nvidia-smi.exe` (resolved via `SystemDirectory` / `NVSMI`, preserving idle dGPU sleep). Exposes `IsGpuActive`, `IsGpuStale`, `RequestGpuRefresh()`.
+* **`Sensors.cs`**: Background `"sensors"` thread using zero-alloc native PDH (`pdh.dll`: high-precision + standard `\Thermal Zone Information(*)`, `\Processor Information(_Total)`, `\Energy Meter(*)\Power`, `\GPU Adapter Memory(*)`, `\GPU Engine(*)\Utilization Percentage`), `NativePower.ReadBattery`, `GetSystemTimes` fallback, always-available `ReadThermalWmiFallback()` (`MSAcpi_ThermalZoneTemperature`, `Win32_PerfFormattedData_Counters_ThermalZoneInformation`, `Win32_TemperatureProbe` with retry/backoff), and on-demand `nvidia-smi.exe` (resolved via `SystemDirectory`, `DriverStore\FileRepository\nv*`, and `NVSMI`, preserving idle dGPU sleep). Exposes `Current`, `IsGpuActive`, `IsGpuStale`, and `RequestGpuRefresh()`.
 * **`Engine.cs`**: Central state machine owning `Settings` (`omi.state`), `Engine.Init()`, `ApplyAll()`, `SetMode()`, `SetFan()`, `SetTdpOffset()`, `SetGpu()`, `FanTick()`, `Heartbeat()`, `GuardTick()`, `RestoreOemDefaults()`, `FactoryReset()`, `OnResume()`, `OnPowerSource()`, and `KillOgh()` / `SetOghTasks()`.
   * Reads `Sensors` values directly via `Engine.BindSensors(sensors)` without depending on WPF.
 * **`Profile.cs`**: `ProfileManager` (`profiles.json` with clamped JSON load), `Alt+W` profile cycling, and `System.Threading.Timer` + `NativeProc` auto-boost triggers (WPF-free).
@@ -74,17 +74,17 @@ All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespa
 * **`CoreHost.cs`**: Pure Win32 daemon host keeping background RAM `< 5 MB` (`preview\OMI.exe --demo --hidden`: `Avg 0.78 MB`, `Max 3.49 MB` at `>= 1.5s`) and overlay RAM `< 10 MB` (`OverlayShow=True`: `Avg 1.85 MB`, `Max 4.98 MB` at `>= 1.5s`) by keeping WPF (`PresentationFramework`, `PresentationCore`, `WindowsBase`, `wpfgfx_v0400`) completely unloaded until `ShowPanel()`. Owns `IconMark`, `Shell_NotifyIconW` tray icon, `CreatePopupMenu` context menu, `RegisterHotKey`, `WH_KEYBOARD_LL` hook (`Ctrl+Alt+K` + 10-min auto-unlock lock, in-memory remaps, hotkeys), `WM_POWERBROADCAST` / `WM_QUERYENDSESSION`, `TIMER_WS_TRIM` (`250 ms` hidden / `350 ms` open OS working-set soft cap: `2 MB` background, `5 MB` overlay, `14 MB` UI open), and `IUiHost` lazy STA WPF launcher interface.
 * **`OverlayWindow.cs`**: Pure Win32 `UpdateLayeredWindow` + `System.Drawing` layered telemetry HUD (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) with compact + expanded interactive fan sliders, `WM_MOUSEACTIVATE -> MA_NOACTIVATE`, drag/pin support, and click-through `NativeOsd` toast banners (zero WPF).
 * **`Theme.cs`**: Color tokens (Silk Blend palette `#16130E` / `#0C1617` / `#63959C`), cached brushes, font loader (`IBM Plex Sans/Mono` from embedded resources), and `Choice` tables (`FanModes`, `KeyActions`, `Light`).
-* **`Controls.cs`**: Custom WPF controls (`Seg`, `LinkSeg`, legacy `Osd`).
+* **`Controls.cs`**: Custom WPF controls (`Seg`, `LinkSeg`, `LightBarView`, legacy `Osd`).
 * **`Curve.cs`**: Interactive 7-point `CurveView` control for CPU/GPU custom fan curves.
 * **`Keyboard.cs`**: Interactive `KeyboardView` geometry & HID usage-to-key binding.
 * **`Ui.xaml` / `Ui.cs`**: Main WPF window (`MainWindow`) + `[MethodImpl(NoInlining)]` `WpfLauncher` (`RunScreenshot`, `RunUiLoop`) and `WpfUiHostBridge : IUiHost`. On `HideToTray()`, `UnloadUi()` drops the XAML visual tree (`Content = null`, `root = null`, `pageShown = false`, `uiBuilt = false`) and triggers `NativeMemory.TrimFull()`, while open-window trimming uses `TrimOsOnly()` (zero blocking `GC.Collect`) so GPU animations stay smooth (`preview\OMI.exe --demo` open: `Avg 9.19 MB`, `Max 14.55 MB` at `>= 1.5s`).
 * **`Setup.cs`**: Standalone WinForms installer (`OMI-Setup.exe`) deploying to `%ProgramFiles%\OMI` + `%ProgramData%\OMI` with admin-only write ACLs and legacy migration.
 
 ### Peripherals, Display & Utilities
-* **`Hid.cs`**: Native Win32 HID (`hid.dll`, `setupapi.dll`) `LampArray` (usage page `0x59`) device enumeration and per-key/zone RGB packet output.
-* **`Lighting.cs`**: 4-zone BIOS (`0x20009`) + `LampArray` per-key lighting, `WinLighting` (Windows Dynamic Lighting handoff), and `LightPresetManager` (`lighting_presets.json` with clamped JSON load).
+* **`Hid.cs`**: Native Win32 HID (`hid.dll`, `setupapi.dll`) `LampArray` (usage page `0x59`) device enumeration, keyboard (`PerKeyLighting`) and chassis light bar (`LightBarLighting`) discovery and RGB packet output.
+* **`Lighting.cs`**: 4-zone BIOS (`0x20009`) + `LampArray` per-key lighting, `DemoLightBar` + `LightBarPresetManager` (`9` built-in + `lightbar_presets.json`), `WinLighting` (Windows Dynamic Lighting handoff for keyboard and light bar), and `LightPresetManager` (`lighting_presets.json` with clamped JSON load).
 * **`Display.cs`**: Built-in panel refresh rate enumeration/switching (`EnumDisplaySettings` / `ChangeDisplaySettingsEx`).
-* **`Update.cs`**: HTTPS-only GitHub release check (`Latest()`), `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode verification (`Stage()`), and safe binary swap (`Swap()`).
+* **`Update.cs`**: HTTPS-only GitHub release check (`Latest()` against `JITHINDSK1/OMI` with web redirect fallback), `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode verification (`Stage()` / `Engine.DownloadAndStageUpdate()`), and safe binary swap (`Swap()`).
 * **`Support.cs`**: Diagnostic report generator (`Support.Build`) and GitHub issue URL builder; resolves `nvidia-smi.exe` via explicit system paths.
 
 ---

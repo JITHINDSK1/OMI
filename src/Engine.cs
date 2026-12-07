@@ -114,6 +114,12 @@ namespace Ohman {
         public bool TrayTemp = true;                // CPU temperature drawn on the tray icon
         public int PollMs = 2000;                   // sensor refresh while the window is open
         public bool TookWinLighting = false;        // we switched Windows Dynamic Lighting off and owe it back
+        public bool TookWinBarLighting = false;     // we switched Windows Dynamic Lighting off on the light bar
+        public int BarLight = -1;                   // light bar: 0 off, 1 OMI, 2 Windows Dynamic Lighting; -1 = not chosen
+        public string BarColors = "";               // hex colors for light bar segments
+        public int BarLevel = 100;                  // 0..100
+        public int BarEffect = 0;                   // 0 static, 1 breathe, 2 cycle, 3 wave
+        public int BarSpeed = 3;                    // 1..5
         public bool PerKeyReset = false;            // the one-time clear of the all-white per-key array
         public int FanBeforeMax = 0;                // FanMode that Max interrupted; survives a restart
         public bool InfoDismissed = false;          // the first-on-this-board note, closed by the user
@@ -190,6 +196,12 @@ namespace Ohman {
                         case "CheckedFrom": s.CheckedFrom = v; break;
                         case "PollMs": { int pm; if (int.TryParse(v, out pm) && pm >= 500 && pm <= 5000) s.PollMs = pm; break; }
                         case "TookWinLighting": if (bool.TryParse(v, out b)) s.TookWinLighting = b; break;
+                        case "TookWinBarLighting": if (bool.TryParse(v, out b)) s.TookWinBarLighting = b; break;
+                        case "BarLight": if (TryInt(v, out n)) s.BarLight = Math.Max(-1, Math.Min(2, n)); break;
+                        case "BarColors": s.BarColors = v; break;
+                        case "BarLevel": if (TryInt(v, out n)) s.BarLevel = Math.Max(0, Math.Min(100, n)); break;
+                        case "BarEffect": if (TryInt(v, out n)) s.BarEffect = Math.Max(0, Math.Min(3, n)); break;
+                        case "BarSpeed": if (TryInt(v, out n)) s.BarSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "PerKeyReset": if (bool.TryParse(v, out b)) s.PerKeyReset = b; break;
                         case "FanBeforeMax": if (TryInt(v, out n)) s.FanBeforeMax = Math.Max(0, Math.Min(3, n)); break;
                         case "LatestVersion": s.LatestVersion = v.Length > 24 ? v.Substring(0, 24) : v; break;
@@ -285,6 +297,12 @@ namespace Ohman {
                 sb.AppendLine("CheckedFrom=" + CheckedFrom);
                 sb.AppendLine("PollMs=" + PollMs);
                 sb.AppendLine("TookWinLighting=" + TookWinLighting);
+                sb.AppendLine("TookWinBarLighting=" + TookWinBarLighting);
+                sb.AppendLine("BarLight=" + BarLight);
+                sb.AppendLine("BarColors=" + BarColors);
+                sb.AppendLine("BarLevel=" + BarLevel);
+                sb.AppendLine("BarEffect=" + BarEffect);
+                sb.AppendLine("BarSpeed=" + BarSpeed);
                 sb.AppendLine("PerKeyReset=" + PerKeyReset);
                 sb.AppendLine("FanBeforeMax=" + FanBeforeMax);
                 sb.AppendLine("WinX=" + WinX);
@@ -318,6 +336,7 @@ namespace Ohman {
         public event Action<KeyAction> KeyPressed;        // OMEN key matched
         public event Action<uint, uint> AnyKeyEvent;      // every hpqBEvnt
         public event Action<Rgb[]> FrameChanged;           // an effect frame was written to the keyboard (worker thread)
+        public event Action<Rgb[]> BarFrameChanged;        // an effect frame was written to the light bar (worker thread)
 
         public static readonly string[] ModeNames = { "Quiet", "Balanced", "Performance", "Unleashed" };
         public byte[] ModeBytes { get { return new byte[] { S.EcoCool ? P.ModeCool : P.ModeEco, P.ModeBalanced, P.ModePerformance, P.ModePerformance }; } }
@@ -341,6 +360,8 @@ namespace Ohman {
         }
         public ILighting Light;                             // null = this keyboard has no controllable lighting (or read-only board)
         public Rgb[] LightColors = new Rgb[0];              // what the app believes the zones show
+        public ILighting LightBar;                          // null = no chassis/front HID light bar detected
+        public Rgb[] BarColors = new Rgb[0];                // left-to-right colors on the light bar
         public bool ReadOnly { get { return !Supported && !Hw.IsDemo; } }
         public bool UnverifiedBoardCanOptIn { get; private set; }
         public void EnableUnverifiedWrites() {
@@ -441,6 +462,30 @@ namespace Ohman {
         /// <summary>Put the staged build in place and hand over to it. The window exits straight after.</summary>
         public bool StartUpdate(out string error) { return Update.Swap(out error); }
 
+        /// <summary>Explicit user-initiated download & staging of latest release for in-app update.</summary>
+        public bool DownloadAndStageUpdate(out string error) {
+            error = "";
+            Release rel = Update.Latest();
+            if (rel == null) { error = "Could not reach GitHub releases"; return false; }
+            S.UpdateChecked = DateTime.Now.Ticks;
+            S.LatestVersion = rel.Tag;
+            S.CheckedFrom = Program.Version;
+            S.Save();
+            if (!Update.Newer(rel.Tag, Staged ?? Program.Version)) {
+                Changed();
+                return true;
+            }
+            if (Update.Stage(rel)) {
+                RefreshStaged();
+                Say("Update " + rel.Tag + " ready — click Restart to install");
+                Changed();
+                return true;
+            }
+            error = string.IsNullOrEmpty(Update.LastError) ? "Could not stage update package" : Update.LastError;
+            Changed();
+            return false;
+        }
+
         public void Init() { Init(true); }
 
         /// <summary>apply=false detects the board and the keyboard and stops there. Used by the support report,
@@ -463,9 +508,11 @@ namespace Ohman {
                 catch (Exception ex) { FanCount = -1; Log.Write("no fan table (" + ex.Message + "): fan readout unavailable"); }
                 try { Info = Hw.GetSystemInfo(); if (Info.Valid) hwResponds = true; }
                 catch (Exception ex) { Info = new SystemInfo(); Log.Write("system data (0x28) unavailable: " + ex.Message); }
+                if (FanCount <= 0 && !Hw.IsDemo) {
+                    try { var lv = Hw.GetFanLevels(); if (lv != null && lv.Length > 0 && lv[0] >= 0) { FanCount = (lv.Length > 1 && lv[1] >= 0) ? 2 : 1; hwResponds = true; } } catch { }
+                }
                 if (!hwResponds && !Hw.IsDemo) {
                     try { Hw.GetMaxFan(); hwResponds = true; } catch { }
-                    if (!hwResponds) try { if (Hw.GetFanLevels()[0] >= 0) hwResponds = true; } catch { }
                     if (!hwResponds) try { if (Hw.GetTemperature() > 0) hwResponds = true; } catch { }
                 }
                 BiosOk = Hw.IsDemo || hwResponds || Info.Valid;
@@ -700,6 +747,11 @@ namespace Ohman {
                     S.TookWinLighting = false;
                     done.Add("gave the keyboard back to Windows Dynamic Lighting");
                 }
+                if (!Hw.IsDemo && S.TookWinBarLighting && WinLighting.PresentBar) {
+                    WinLighting.SetBarControl(true);
+                    S.TookWinBarLighting = false;
+                    done.Add("gave the light bar back to Windows Dynamic Lighting");
+                }
             } catch (Exception ex) { Log.Write("reset lighting: " + ex.Message); }
             try {
                 int top = Display.HighestHz();
@@ -780,6 +832,11 @@ namespace Ohman {
                     S.TookWinLighting = false;
                     Log.Write("handed the keyboard back to Windows Dynamic Lighting");
                 }
+                if (!Hw.IsDemo && S.TookWinBarLighting && WinLighting.PresentBar) {
+                    WinLighting.SetBarControl(true);
+                    S.TookWinBarLighting = false;
+                    Log.Write("handed the light bar back to Windows Dynamic Lighting");
+                }
             } catch (Exception ex) { Log.Write("release lighting: " + ex.Message); }
             RestoreOemDefaults(quiet);
             if (!S.NoPersist) { S.CleanExit = true; S.Save(); }
@@ -852,6 +909,14 @@ namespace Ohman {
                         ex = ex2 as BiosException ?? ex;
                     }
                 }
+                if (ex.Code == 3 && ModeIndex == 3 && P.ModeCool != P.ModeEco) {
+                    byte prevCool = P.ModeCool;
+                    P.ModeCool = P.ModePerformance;
+                    Log.Write("mode fallback: Unleashed 0x" + prevCool.ToString("X2") + " unsupported -> using 0x" + P.ModeCool.ToString("X2"));
+                    try { Hw.SetMode(ModeByte, fanControlByBios); LastError = ""; return true; }
+                    catch (BiosException ex3) { ex = ex3; }
+                    catch { }
+                }
                 if (ex.Code == 3 && !modeRefused) {
                     modeRefused = true;
                     Log.Write("mode switching (0x1A) unsupported on this firmware; continuing with fan/lighting controls");
@@ -877,6 +942,7 @@ namespace Ohman {
                 if (S.SyncWinPower) SetWinPowerOverlay(ModeIndex);
                 LastHeartbeat = DateTime.Now;
                 ApplyLightCore();
+                ApplyBarCore();
             }
             if (announce) Say("Applied " + ModeName + " · +" + S.TdpOffset + " W");
             Changed();
@@ -1726,6 +1792,57 @@ namespace Ohman {
                 if (S.Light < 0) S.Light = (WinLighting.Present && WinLighting.HasControl) ? 2 : ((Light.GetBacklight() & BiosLighting.ON_FLAG) != 0 ? 1 : 0);
                 Log.Write("lighting: " + Light.Describe + ", mode " + S.Light + ", effect " + S.LightEffect + ", level " + S.LightLevel + (WinLighting.Present ? ", Windows Dynamic Lighting present" + (WinLighting.HasControl ? " (in control)" : "") : ""));
             } catch (Exception ex) { Log.Write("lighting init: " + ex.Message); Light = null; }
+            InitBarLight();
+        }
+
+        void InitBarLight() {
+            try {
+                if (Hw.IsDemo) {
+                    LightBar = new DemoLightBar();
+                } else {
+                    var la = LampArray.FindLightBar();
+                    if (la != null) LightBar = new LightBarLighting(la);
+                }
+                if (LightBar == null) {
+                    if (WinLighting.PresentBar) Log.Write("light bar: Windows Dynamic Lighting device present (not programmable via HID LampArray)");
+                    return;
+                }
+                var def = LightBar.GetColors();
+                BarColors = ParseBarColors(S.BarColors, LightBar.Zones, def);
+                if (string.IsNullOrEmpty(S.BarColors)) S.BarColors = JoinColors(BarColors);
+                if (S.BarLight < 0) S.BarLight = (WinLighting.PresentBar && WinLighting.HasBarControl) ? 2 : 1;
+                Log.Write("light bar: " + LightBar.Describe + ", mode " + S.BarLight + ", effect " + S.BarEffect + ", level " + S.BarLevel);
+            } catch (Exception ex) { Log.Write("light bar init: " + ex.Message); LightBar = null; }
+        }
+
+        static Rgb[] ParseBarColors(string s, int n, Rgb[] fallback) {
+            if (n <= 0) return new Rgb[0];
+            if (string.IsNullOrEmpty(s)) return fallback != null && fallback.Length == n ? fallback : FillGradient(n, new Rgb(0xFF, 0x1E, 0x27), new Rgb(0x00, 0xE5, 0xFF));
+            var parts = s.Split(',');
+            var parsed = new List<Rgb>();
+            foreach (string raw in parts) { Rgb c; if (Rgb.TryParse(raw.Trim(), out c)) parsed.Add(c); }
+            if (parsed.Count == 0) return fallback != null ? fallback : new Rgb[n];
+            var outArr = new Rgb[n];
+            if (parsed.Count == n) { parsed.CopyTo(outArr); return outArr; }
+            for (int i = 0; i < n; i++) {
+                double t = n == 1 ? 0 : (i / (double)(n - 1)) * (parsed.Count - 1);
+                int lo = (int)Math.Floor(t), hi = Math.Min(parsed.Count - 1, lo + 1);
+                double f = t - lo;
+                outArr[i] = new Rgb(
+                    (byte)Math.Round(parsed[lo].R + (parsed[hi].R - parsed[lo].R) * f),
+                    (byte)Math.Round(parsed[lo].G + (parsed[hi].G - parsed[lo].G) * f),
+                    (byte)Math.Round(parsed[lo].B + (parsed[hi].B - parsed[lo].B) * f));
+            }
+            return outArr;
+        }
+
+        public static Rgb[] FillGradient(int n, Rgb left, Rgb right) {
+            var r = new Rgb[Math.Max(1, n)];
+            for (int i = 0; i < r.Length; i++) {
+                double t = r.Length == 1 ? 0 : i / (double)(r.Length - 1);
+                r[i] = new Rgb((byte)Math.Round(left.R + (right.R - left.R) * t), (byte)Math.Round(left.G + (right.G - left.G) * t), (byte)Math.Round(left.B + (right.B - left.B) * t));
+            }
+            return r;
         }
         public static Rgb[] ParseColors(string s, int n) {
             if (string.IsNullOrEmpty(s)) return null;
@@ -1735,23 +1852,55 @@ namespace Ohman {
             return r;
         }
         public static string JoinColors(Rgb[] c) { var s = new List<string>(); foreach (var x in c) s.Add(x.Hex); return string.Join(",", s.ToArray()); }
-        Rgb[] Scaled(Rgb[] c) { var r = new Rgb[c.Length]; double f = Math.Max(0.05, S.LightLevel / 100.0); for (int i = 0; i < c.Length; i++) r[i] = c[i].Scale(f); return r; }
+        static Rgb[] ScaledAt(Rgb[] c, int level) {
+            var r = new Rgb[c.Length];
+            double f = Math.Max(0.05, level / 100.0);
+            for (int i = 0; i < c.Length; i++) r[i] = c[i].Scale(f);
+            return r;
+        }
+        Rgb[] Scaled(Rgb[] c) { return ScaledAt(c, S.LightLevel); }
+
+        void SyncEffectTimer() {
+            bool need = (Light != null && S.Light == 1 && S.LightEffect != 0)
+                     || (LightBar != null && S.BarLight == 1 && S.BarEffect != 0);
+            if (need) StartEffect(); else StopEffect();
+        }
 
         /// <summary>Push the chosen lighting state to the keyboard. Caller holds applySync.</summary>
         void ApplyLightCore() {
-            if (Light == null) return;
-            StopEffect();
-            if (S.Light == 2) { if (WinLighting.Present) WinLighting.SetControl(true); return; }      // Windows paints; we stay out of it
-            // Record that we took it. Plenty of people switch Dynamic Lighting off themselves because it fights
-            // vendor software, and handing it back on exit to someone who never had it on would be us turning a
-            // Windows feature on behind their back.
-            if (WinLighting.Present && WinLighting.HasControl) { S.TookWinLighting = true; S.Save(); WinLighting.SetControl(false); }   // take the keyboard first or Windows overwrites us
+            if (Light == null) { SyncEffectTimer(); return; }
+            if (S.Light == 2) {
+                if (WinLighting.Present) WinLighting.SetControl(true);
+                SyncEffectTimer();
+                return;
+            }
+            if (WinLighting.Present && WinLighting.HasControl) { S.TookWinLighting = true; S.Save(); WinLighting.SetControl(false); }
             TryLight(delegate {
                 if (S.Light == 1) Light.SetColors(Scaled(LightColors));
-                Light.SetBacklight(S.Light == 1, 100);                                              // the level byte OGH writes; brightness is in the colours
+                Light.SetBacklight(S.Light == 1, 100);
             }, "Keyboard lighting");
-            if (S.Light == 1 && S.LightEffect != 0) StartEffect();
+            SyncEffectTimer();
         }
+
+        void ApplyBarCore() {
+            if (LightBar == null) { SyncEffectTimer(); return; }
+            if (S.BarLight == 2) {
+                var lb = LightBar as LightBarLighting;
+                if (lb != null) lb.ReleaseControl();
+                if (WinLighting.PresentBar) WinLighting.SetBarControl(true);
+                SyncEffectTimer();
+                return;
+            }
+            if (WinLighting.PresentBar && WinLighting.HasBarControl) { S.TookWinBarLighting = true; S.Save(); WinLighting.SetBarControl(false); }
+            var lbOurs = LightBar as LightBarLighting;
+            if (lbOurs != null && S.BarLight == 1) lbOurs.Device.TakeOver(true);
+            TryLight(delegate {
+                if (S.BarLight == 1) LightBar.SetColors(ScaledAt(BarColors, S.BarLevel));
+                LightBar.SetBacklight(S.BarLight == 1, 100);
+            }, "Light bar");
+            SyncEffectTimer();
+        }
+
         public void SetLight(int mode, int effect, bool announce) {
             S.Light = Math.Max(0, Math.Min(2, mode));
             S.LightEffect = Math.Max(0, Math.Min(3, effect));
@@ -1779,6 +1928,53 @@ namespace Ohman {
             Changed();
         }
 
+        public void SetBarLight(int mode, int effect, bool announce) {
+            S.BarLight = Math.Max(0, Math.Min(2, mode));
+            S.BarEffect = Math.Max(0, Math.Min(3, effect));
+            S.Save();
+            lock (applySync) ApplyBarCore();
+            if (announce) Say(S.BarLight == 2 ? "Light Bar: Windows Dynamic Lighting" : S.BarLight == 0 ? "Light Bar off" : new[] { "Light Bar static", "Light Bar breathe", "Light Bar cycle", "Light Bar wave" }[S.BarEffect]);
+            Changed();
+        }
+        public void SetBarColor(int[] segs, Rgb c) {
+            if (LightBar == null) return;
+            for (int i = 0; i < BarColors.Length; i++) if (segs == null || Array.IndexOf(segs, i) >= 0) BarColors[i] = c;
+            S.BarColors = JoinColors(BarColors);
+            if (S.BarLight != 1) S.BarLight = 1;
+            S.Save();
+            lock (applySync) ApplyBarCore();
+            Changed();
+        }
+        public void SetBarGradient(Rgb left, Rgb right) {
+            if (LightBar == null) return;
+            BarColors = FillGradient(LightBar.Zones, left, right);
+            S.BarColors = JoinColors(BarColors);
+            if (S.BarLight != 1) S.BarLight = 1;
+            S.Save();
+            lock (applySync) ApplyBarCore();
+            Changed();
+        }
+        public void SetBarColorsList(string colorCsv) {
+            if (LightBar == null) return;
+            BarColors = ParseBarColors(colorCsv, LightBar.Zones, BarColors);
+            S.BarColors = JoinColors(BarColors);
+            S.Save();
+            lock (applySync) ApplyBarCore();
+            Changed();
+        }
+        public void SyncBarWithKeyboard() {
+            if (LightBar == null || LightColors == null || LightColors.Length == 0) return;
+            SetBarColorsList(JoinColors(LightColors));
+            SetBarLight(S.Light >= 0 ? S.Light : 1, S.LightEffect, false);
+        }
+        public void SetBarSpeed(int speed) { S.BarSpeed = Math.Max(1, Math.Min(5, speed)); S.Save(); Changed(); }
+        public void SetBarLevel(int level) {
+            S.BarLevel = Math.Max(0, Math.Min(100, level));
+            S.Save();
+            lock (applySync) { if (S.BarLight == 1 && LightBar != null && S.BarEffect == 0) TryLight(delegate { LightBar.SetColors(ScaledAt(BarColors, S.BarLevel)); }, "Light bar brightness"); }
+            Changed();
+        }
+
         /// <summary>Colour of zone i at a given phase for an effect. Shared with the editor's preview.</summary>
         public static Rgb EffectFrame(int effect, double phase, Rgb[] baseColors, int i) {
             switch (effect) {
@@ -1788,29 +1984,37 @@ namespace Ohman {
                 default: return baseColors[i];
             }
         }
-        // software effects: a frame every 120 ms through the same colour-table write (OGH animates the same way, ~15 fps)
+        // software effects: a frame every 120 ms through one shared timer
         System.Threading.Timer fx;
-        double fxPhase;
-        int fxFailures;
+        double fxPhase, barPhase;
+        int fxFailures, barFailures;
         Rgb[] fxFrame = new Rgb[0], fxScaled = new Rgb[0];
-        void StartEffect() { fxFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 120, 120); else fx.Change(120, 120); }
+        Rgb[] barFrame = new Rgb[0], barScaled = new Rgb[0];
+        void StartEffect() { fxFailures = 0; barFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 120, 120); else fx.Change(120, 120); }
         void StopEffect() { if (fx != null) fx.Change(Timeout.Infinite, Timeout.Infinite); }
+        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
+            if (dev == null || baseCols == null || baseCols.Length == 0) return;
+            int len = baseCols.Length;
+            if (frameBuf.Length != len) { frameBuf = new Rgb[len]; scaledBuf = new Rgb[len]; }
+            phase += 0.12 * SpeedFactor(speed);
+            double f = Math.Max(0.05, level / 100.0);
+            for (int i = 0; i < len; i++) {
+                var col = EffectFrame(effect, phase, baseCols, i);
+                frameBuf[i] = col;
+                scaledBuf[i] = col.Scale(f);
+            }
+            try { dev.SetColors(scaledBuf); failures = 0; if (cb != null) cb(scaledBuf); }
+            catch (Exception ex) { if (++failures >= 5) { Log.Write(tag + " effect stopped: " + ex.Message); } }
+        }
         void EffectTick() {
-            if (Light == null || S.Light != 1 || S.LightEffect == 0) return;
+            bool kbdOn = Light != null && S.Light == 1 && S.LightEffect != 0;
+            bool barOn = LightBar != null && S.BarLight == 1 && S.BarEffect != 0;
+            if (!kbdOn && !barOn) return;
             if (!Monitor.TryEnter(applySync, 50)) return;
             try {
-                int len = LightColors.Length;
-                if (len == 0) return;
-                if (fxFrame.Length != len) { fxFrame = new Rgb[len]; fxScaled = new Rgb[len]; }
-                fxPhase += 0.12 * SpeedFactor(S.LightSpeed);
-                double f = Math.Max(0.05, S.LightLevel / 100.0);
-                for (int i = 0; i < len; i++) {
-                    var col = EffectFrame(S.LightEffect, fxPhase, LightColors, i);
-                    fxFrame[i] = col;
-                    fxScaled[i] = col.Scale(f);
-                }
-                try { Light.SetColors(fxScaled); fxFailures = 0; var fh = FrameChanged; if (fh != null) fh(fxScaled); }
-                catch (Exception ex) { if (++fxFailures >= 5) { Log.Write("effect stopped: " + ex.Message); StopEffect(); } }
+                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, ref fxPhase, ref fxFrame, ref fxScaled, ref fxFailures, FrameChanged, "lighting");
+                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, ref barPhase, ref barFrame, ref barScaled, ref barFailures, BarFrameChanged, "lightbar");
+                if ((!kbdOn || fxFailures >= 5) && (!barOn || barFailures >= 5)) StopEffect();
             } finally { Monitor.Exit(applySync); }
         }
 
