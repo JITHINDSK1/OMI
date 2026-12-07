@@ -129,8 +129,7 @@ namespace Ohman {
                 using (var s = new ManagementObjectSearcher("SELECT Model FROM Win32_ComputerSystem"))
                     foreach (ManagementObject o in s.Get()) model = "" + o["Model"];
             } catch { }
-            const string Base = "https://github.com/P4R1H/ohman/issues/new?template=new-laptop-support.yml";
-            string url = Base
+            string url = "https://github.com/" + Update.Repo + "/issues/new?template=new-laptop-support.yml"
                 + "&title=" + Uri.EscapeDataString("Support: " + (model.Length > 0 ? model : "board " + e.Board) + " (board " + e.Board + ")")
                 + "&model=" + Uri.EscapeDataString(model)
                 + "&board=" + Uri.EscapeDataString(e.Board)

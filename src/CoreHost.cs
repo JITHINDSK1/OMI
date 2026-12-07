@@ -450,8 +450,14 @@ namespace Ohman {
 
         public void SetUiVisible(bool vis) {
             uiVisible = vis;
-            if (!vis) ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(250); if (!uiVisible) NativeMemory.TrimFull(); });
-            PollRate();
+            if (vis) {
+                PollRate();
+                Sensors.RequestGpuRefresh();
+                ReadFansAsync();
+            } else {
+                ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(250); if (!uiVisible) NativeMemory.TrimFull(); });
+                PollRate();
+            }
         }
 
         // ---------- Overlay & OSD ----------
@@ -463,6 +469,10 @@ namespace Ohman {
                 overlay = new OverlayWindow(E, Sensors, hwnd);
                 if (lastFansRead1 >= 0) overlay.UpdateFans(new[] { lastFansRead1, lastFansRead2 });
                 overlay.Show();
+                PollRate();
+                Sensors.RequestGpuRefresh();
+                ReadFansAsync();
+                return;
             } else if (!want && overlay != null) {
                 overlay.Close();
                 overlay = null;
@@ -494,19 +504,18 @@ namespace Ohman {
             if (hwnd != IntPtr.Zero && E.S.TrayTemp) Win32Hud.PostMessageW(hwnd, WM_APP_TRAY_ICON, IntPtr.Zero, IntPtr.Zero);
         }
         public void PollRate() {
-            bool curveDrivesFans = !E.ReadOnly && (E.S.Fan == FanMode.Auto || E.S.Fan == FanMode.Custom);
             bool ovVis = overlay != null && overlay.IsVisible;
             bool uiActive = uiVisible || ovVis;
             Sensors.SkipGpu = E.GpuMode == 3 || (onBattery && !uiActive);
+            // Keep sensor polling accurate and timely even in background (2-5s max instead of 15-30s).
             int ms = uiActive ? E.S.PollMs
-                   : curveDrivesFans ? 5000
-                   : E.S.TrayTemp ? (onBattery ? 10000 : 5000)
-                   : (onBattery ? 30000 : 15000);
+                   : onBattery ? Math.Max(3000, E.S.PollMs)
+                   :             Math.Max(2000, E.S.PollMs);
             Sensors.SetInterval(ms);
             if (hwnd != IntPtr.Zero) {
                 if (uiActive) Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_FANS), 2000, IntPtr.Zero);
                 else Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS));
-                Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 350 : 250), IntPtr.Zero);
+                Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 450 : 400), IntPtr.Zero);
             }
         }
         void ReadFansAsync() {
@@ -530,9 +539,9 @@ namespace Ohman {
 
         void CheckWorkingSet() {
             bool ovVis = overlay != null && overlay.IsVisible;
-            long cap = uiVisible ? (14L * 1024L * 1024L)
-                     : ovVis     ? (5L * 1024L * 1024L)
-                     :             (2048L * 1024L);
+            long cap = uiVisible ? (15L * 1024L * 1024L)
+                     : ovVis     ? (6L * 1024L * 1024L)
+                     :             (3584L * 1024L);
             if (NativeMemory.WorkingSetBytes() > cap) {
                 // While MainWindow is open, trim cold OS pages ONLY (zero GC pauses -> smooth 60fps animations).
                 NativeMemory.TrimOsOnly();

@@ -102,6 +102,7 @@ namespace Ohman {
         IntPtr hwnd, fgHook;
         bool pinned, isClosing, visible, fanPanelOpen;
         int left = 24, top = 24, width = 186, height = 104;
+        readonly object dataSync = new object();
         string cpuPct = "--%", cpuTemp = "--°C", gpuPct = "--%", gpuTemp = "--°C", fanCompact = "-- RPM";
         string actual1 = "--", actual2 = "--", statusText = "Auto (firmware curve)";
         Color statusColor = Color.FromArgb(148, 163, 184);
@@ -139,6 +140,7 @@ namespace Ohman {
             pinned = E.S.OverlayPin;
             SeedSliders();
             UpdateStatusText();
+            OnSensors(this.sensors.Current);
             EnsureWindow();
             this.sensors.Updated += OnSensors;
             E.StateChanged += OnEngineState;
@@ -191,10 +193,12 @@ namespace Ohman {
             bool dual = (E.FanCount != 1) && f.Length > 1;
             string s1 = FmtActual(f[0]);
             string s2 = dual ? FmtActual(f[1]) : null;
-            fanCompact = s2 != null ? s1 + " / " + s2 + " RPM" : s1 + " RPM";
             string unit = E.P.RpmPerLevel > 0 ? " RPM" : "% top";
-            actual1 = s1 + unit;
-            actual2 = (s2 ?? "--") + unit;
+            lock (dataSync) {
+                fanCompact = s2 != null ? s1 + " / " + s2 + " RPM" : s1 + " RPM";
+                actual1 = s1 + unit;
+                actual2 = (s2 ?? "--") + unit;
+            }
             RequestRepaint();
         }
 
@@ -204,11 +208,13 @@ namespace Ohman {
         }
 
         void OnSensors(SensorSnapshot s) {
-            if (isClosing) return;
-            cpuPct = (!double.IsNaN(s.CpuLoad) && s.CpuLoad >= 0 ? ((int)Math.Round(s.CpuLoad)).ToString() : "--") + "%";
-            cpuTemp = (!double.IsNaN(s.CpuTemp) ? ((int)Math.Round(s.CpuTemp)).ToString() : "--") + "\u00b0C";
-            gpuPct = (!double.IsNaN(s.GpuLoad) && s.GpuLoad >= 0 ? ((int)Math.Round(s.GpuLoad)).ToString() : "--") + "%";
-            gpuTemp = (!double.IsNaN(s.GpuTemp) ? ((int)Math.Round(s.GpuTemp)).ToString() : "--") + "\u00b0C";
+            if (isClosing || s == null) return;
+            lock (dataSync) {
+                cpuPct = (!double.IsNaN(s.CpuLoad) && s.CpuLoad >= 0 ? ((int)Math.Round(s.CpuLoad)).ToString() : "--") + "%";
+                cpuTemp = (!double.IsNaN(s.CpuTemp) ? ((int)Math.Round(s.CpuTemp)).ToString() : "--") + "\u00b0C";
+                gpuPct = (!double.IsNaN(s.GpuLoad) && s.GpuLoad >= 0 ? ((int)Math.Round(s.GpuLoad)).ToString() : "--") + "%";
+                gpuTemp = (!double.IsNaN(s.GpuTemp) ? ((int)Math.Round(s.GpuTemp)).ToString() : "--") + "\u00b0C";
+            }
             RequestRepaint();
         }
 
@@ -236,15 +242,17 @@ namespace Ohman {
         static int Clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
         void UpdateStatusText() {
-            if (E.Emergency71Active || E.GuardActive) { statusText = "Thermal guard \u2014 max fan"; statusColor = ColWarn; }
-            else if (E.ReadOnly) { statusText = "Read-only board"; statusColor = ColWarn; }
-            else if (!E.CanSetFanLevels) { statusText = "Fan writes unsupported"; statusColor = ColWarn; }
-            else switch (E.S.Fan) {
-                case FanMode.Turbo6200: statusText = "Heat Wipe (6200 RPM)"; statusColor = ColAccent; break;
-                case FanMode.Manual: statusText = (E.S.Fan1 >= 57 || E.S.Fan2 >= 57) ? "5700 RPM Turbo" : "Manual \u2014 levels held"; statusColor = ColAccent; break;
-                case FanMode.Max: statusText = "Max fan"; statusColor = ColWarn; break;
-                case FanMode.Custom: statusText = "Custom curve"; statusColor = ColDim; break;
-                default: statusText = "Auto (firmware curve)"; statusColor = ColDim; break;
+            lock (dataSync) {
+                if (E.Emergency71Active || E.GuardActive) { statusText = "Thermal guard \u2014 max fan"; statusColor = ColWarn; }
+                else if (E.ReadOnly) { statusText = "Read-only board"; statusColor = ColWarn; }
+                else if (!E.CanSetFanLevels) { statusText = "Fan writes unsupported"; statusColor = ColWarn; }
+                else switch (E.S.Fan) {
+                    case FanMode.Turbo6200: statusText = "Heat Wipe (6200 RPM)"; statusColor = ColAccent; break;
+                    case FanMode.Manual: statusText = (E.S.Fan1 >= 57 || E.S.Fan2 >= 57) ? "5700 RPM Turbo" : "Manual \u2014 levels held"; statusColor = ColAccent; break;
+                    case FanMode.Max: statusText = "Max fan"; statusColor = ColWarn; break;
+                    case FanMode.Custom: statusText = "Custom curve"; statusColor = ColDim; break;
+                    default: statusText = "Auto (firmware curve)"; statusColor = ColDim; break;
+                }
             }
         }
 
@@ -291,24 +299,30 @@ namespace Ohman {
                     g.DrawPath(borderPen, bgPath);
                 }
 
+                string cPct, cTmp, gPct, gTmp, fCmp, stTxt, a1, a2;
+                Color stCol;
+                lock (dataSync) {
+                    cPct = cpuPct; cTmp = cpuTemp; gPct = gpuPct; gTmp = gpuTemp; fCmp = fanCompact;
+                    stTxt = statusText; stCol = statusColor; a1 = actual1; a2 = actual2;
+                }
                 using (var dimBrush = new SolidBrush(ColDim))
                 using (var whiteBrush = new SolidBrush(Color.White))
-                using (var statBrush = new SolidBrush(statusColor))
+                using (var statBrush = new SolidBrush(stCol))
                 using (var btnBrush = new SolidBrush(ColBtn))
                 using (var accBrush = new SolidBrush(ColAccent))
                 using (var trackBrush = new SolidBrush(Color.FromArgb(80, 255, 255, 255)))
                 using (var sfRight = new StringFormat { Alignment = StringAlignment.Far })
                 using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
                     g.DrawString("CPU", FontUi, dimBrush, 10, 8);
-                    g.DrawString(cpuPct, FontMono, whiteBrush, new RectangleF(44, 7, 46, 18), sfRight);
-                    g.DrawString(cpuTemp, FontMono, whiteBrush, new RectangleF(94, 7, 80, 18), sfRight);
+                    g.DrawString(cPct, FontMono, whiteBrush, new RectangleF(44, 7, 46, 18), sfRight);
+                    g.DrawString(cTmp, FontMono, whiteBrush, new RectangleF(94, 7, 80, 18), sfRight);
 
                     g.DrawString("GPU", FontUi, dimBrush, 10, 28);
-                    g.DrawString(gpuPct, FontMono, whiteBrush, new RectangleF(44, 27, 46, 18), sfRight);
-                    g.DrawString(gpuTemp, FontMono, whiteBrush, new RectangleF(94, 27, 80, 18), sfRight);
+                    g.DrawString(gPct, FontMono, whiteBrush, new RectangleF(44, 27, 46, 18), sfRight);
+                    g.DrawString(gTmp, FontMono, whiteBrush, new RectangleF(94, 27, 80, 18), sfRight);
 
                     g.DrawString("FAN", FontUi, dimBrush, 10, 48);
-                    g.DrawString(fanCompact, FontMono, whiteBrush, new RectangleF(44, 47, 130, 18), sfRight);
+                    g.DrawString(fCmp, FontMono, whiteBrush, new RectangleF(44, 47, 130, 18), sfRight);
 
                     rcToggle = new Rectangle(10, 68, w - 20, 18);
                     using (var tp = Win32Hud.RoundedRect(rcToggle.X, rcToggle.Y, rcToggle.Width, rcToggle.Height, 3f)) g.FillPath(btnBrush, tp);
@@ -318,13 +332,13 @@ namespace Ohman {
                         int y = 92;
                         using (var sp = new Pen(ColSep, 1f)) g.DrawLine(sp, 10, y, w - 10, y);
                         y += 5;
-                        g.DrawString(statusText, FontUi, statBrush, new RectangleF(10, y, w - 20, 16), sfCenter);
+                        g.DrawString(stTxt, FontUi, statBrush, new RectangleF(10, y, w - 20, 16), sfCenter);
                         y += 20;
 
-                        rcSl1 = DrawSliderSection(g, "CPU FAN", sl1Val, actual1, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
+                        rcSl1 = DrawSliderSection(g, "CPU FAN", sl1Val, a1, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
                         y += 52;
                         if (dualFan) {
-                            rcSl2 = DrawSliderSection(g, "GPU FAN", sl2Val, actual2, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
+                            rcSl2 = DrawSliderSection(g, "GPU FAN", sl2Val, a2, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
                             y += 52;
                         } else {
                             rcSl2 = Rectangle.Empty;

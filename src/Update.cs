@@ -23,7 +23,7 @@ namespace Ohman {
     }
 
     public static class Update {
-        public const string Repo = "P4R1H/Ohman";
+        public const string Repo = "JITHINDSK1/ohman-with-overlay-and-ui-overhaul";
         public static string ReleasesUrl { get { return "https://github.com/" + Repo + "/releases/latest"; } }
         const string AssetName = "OMI.exe";
 
@@ -70,24 +70,65 @@ namespace Ohman {
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var sr = new StreamReader(resp.GetResponseStream())) body = sr.ReadToEnd();
                 string tag = Field(body, "tag_name", 0);
-                if (tag == null) return null;
-                var r = new Release { Tag = tag.TrimStart('v', 'V') };
-                // The assets are a list of objects. Find ours by name and read the rest of that object forward:
-                // size and browser_download_url both follow name inside it, and nothing nested in between carries
-                // either key.
-                int at = body.IndexOf("\"name\":\"" + AssetName + "\"", StringComparison.OrdinalIgnoreCase);
-                if (at < 0) at = body.IndexOf("\"name\":\"Ohman.exe\"", StringComparison.OrdinalIgnoreCase);
-                if (at >= 0) {
-                    r.AssetUrl = Field(body, "browser_download_url", at);
-                    long n;
-                    if (long.TryParse(Number(body, "size", at) ?? "", NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) r.Size = n;
+                if (tag != null) {
+                    var r = new Release { Tag = tag.TrimStart('v', 'V') };
+                    int at = FindAsset(body, AssetName);
+                    if (at < 0) at = FindAsset(body, "Ohman.exe");
+                    if (at >= 0) {
+                        r.AssetUrl = Field(body, "browser_download_url", at);
+                        long n;
+                        if (long.TryParse(Number(body, "size", at) ?? "", NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) r.Size = n;
+                    }
+                    int sumAt = FindAsset(body, "SHA256SUMS.txt");
+                    if (sumAt >= 0) r.Sha256Url = Field(body, "browser_download_url", sumAt);
+                    Log.Write("update check: latest release " + r.Tag + ", running " + Program.Version
+                        + (r.AssetUrl == null ? " (no " + AssetName + " asset on it)" : ""));
+                    return r;
                 }
-                int sumAt = body.IndexOf("\"name\":\"SHA256SUMS.txt\"", StringComparison.OrdinalIgnoreCase);
-                if (sumAt >= 0) r.Sha256Url = Field(body, "browser_download_url", sumAt);
-                Log.Write("update check: latest release " + r.Tag + ", running " + Program.Version
-                    + (r.AssetUrl == null ? " (no " + AssetName + " asset on it)" : ""));
+            } catch (Exception ex) { Log.Write("update api check failed (" + ex.Message + "), trying web fallback"); }
+            return LatestWebFallback();
+        }
+
+        static Release LatestWebFallback() {
+            try {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                var req = (HttpWebRequest)WebRequest.Create(ReleasesUrl);
+                req.UserAgent = Program.AppName + "/" + Program.Version;
+                req.AllowAutoRedirect = true;
+                req.Timeout = req.ReadWriteTimeout = 8000;
+                string landed;
+                using (var resp = (HttpWebResponse)req.GetResponse()) {
+                    landed = resp.ResponseUri != null ? resp.ResponseUri.ToString() : null;
+                }
+                if (string.IsNullOrEmpty(landed) || !IsGitHubHttpsUrl(landed)) return null;
+                int idx = landed.IndexOf("/releases/tag/", StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) return null;
+                string rawTag = landed.Substring(idx + "/releases/tag/".Length);
+                int cut = rawTag.IndexOfAny(new[] { '?', '#', '/' });
+                if (cut >= 0) rawTag = rawTag.Substring(0, cut);
+                rawTag = Uri.UnescapeDataString(rawTag).Trim();
+                if (string.IsNullOrEmpty(rawTag)) return null;
+                string ver = rawTag.TrimStart('v', 'V');
+                var r = new Release {
+                    Tag = ver,
+                    AssetUrl = "https://github.com/" + Repo + "/releases/download/" + rawTag + "/" + AssetName,
+                    Sha256Url = "https://github.com/" + Repo + "/releases/download/" + rawTag + "/SHA256SUMS.txt"
+                };
+                Log.Write("update check (web fallback): latest release " + r.Tag + ", running " + Program.Version);
                 return r;
             } catch (Exception ex) { Log.Write("update check failed: " + ex.Message); return null; }
+        }
+
+        static int FindAsset(string json, string name) {
+            int pos = 0;
+            while (pos < json.Length) {
+                int k = json.IndexOf("\"name\"", pos, StringComparison.Ordinal);
+                if (k < 0) return -1;
+                string val = Field(json, "name", k);
+                if (string.Equals(val, name, StringComparison.OrdinalIgnoreCase)) return k;
+                pos = k + 6;
+            }
+            return -1;
         }
 
         /// <summary>The newest release tag ("1.0.6"), or null when the check failed.</summary>

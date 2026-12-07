@@ -297,6 +297,7 @@ namespace Ohman {
             if (pageHost.DesiredSize.Height > 100) Height = Math.Ceiling(38 + pageHost.DesiredSize.Height);
             pageHost.SizeChanged += delegate { Morph(true); };
             Refresh();
+            OnSensors(sensors.Current);
         }
 
         // ---------- construction ----------
@@ -3054,6 +3055,8 @@ namespace Ohman {
             windowVisible = true;
             if (CoreHost.Instance != null) CoreHost.Instance.SetUiVisible(true);
             PollRate();
+            OnSensors(sensors.Current);
+            ReadHardwareAsync();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate { Morph(false); PlaceRailPill(false); });
         }
         void TogglePanel() { if (IsVisible) HideToTray(); else ShowPanel(); }

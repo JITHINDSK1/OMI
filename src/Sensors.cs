@@ -88,6 +88,19 @@ namespace Ohman {
         volatile int intervalMs = 2000;
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         public event Action<SensorSnapshot> Updated;
+        public SensorSnapshot Current {
+            get {
+                lock (sync) {
+                    return new SensorSnapshot {
+                        CpuTemp = last.CpuTemp, CpuLoad = last.CpuLoad, CpuMhz = last.CpuMhz, CpuWatts = last.CpuWatts,
+                        GpuRead = last.GpuRead, GpuTemp = last.GpuTemp, GpuLoad = last.GpuLoad, GpuWatts = last.GpuWatts, GpuMhz = last.GpuMhz,
+                        RamUsedGb = last.RamUsedGb, RamTotalGb = last.RamTotalGb, RamPercent = last.RamPercent,
+                        VramUsedMb = last.VramUsedMb, VramTotalMb = last.VramTotalMb,
+                        OnBattery = last.OnBattery, BatteryPercent = last.BatteryPercent
+                    };
+                }
+            }
+        }
 
         public Sensors() { }
 
