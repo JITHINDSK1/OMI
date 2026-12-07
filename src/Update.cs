@@ -23,7 +23,7 @@ namespace Ohman {
     }
 
     public static class Update {
-        public const string Repo = "JITHINDSK1/ohman-with-overlay-and-ui-overhaul";
+        public const string Repo = "JITHINDSK1/OMI";
         public static string ReleasesUrl { get { return "https://github.com/" + Repo + "/releases/latest"; } }
         const string AssetName = "OMI.exe";
 

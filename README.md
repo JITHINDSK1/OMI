@@ -6,9 +6,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/JITHINDSK1/ohman-with-overlay-and-ui-overhaul?color=success&style=for-the-badge"></a>
+  <a href="https://github.com/JITHINDSK1/OMI/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/JITHINDSK1/OMI?color=success&style=for-the-badge"></a>
   &nbsp;
-  <a href="https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul"><img alt="GitHub Repo" src="https://img.shields.io/badge/GitHub-Repository-238636?style=for-the-badge&logo=github"></a>
+  <a href="https://github.com/JITHINDSK1/OMI"><img alt="GitHub Repo" src="https://img.shields.io/badge/GitHub-Repository-238636?style=for-the-badge&logo=github"></a>
   &nbsp;
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=for-the-badge&logo=windows">
   &nbsp;
@@ -22,7 +22,7 @@
 ## 📥 Download & Easy Installation
 
 ### Option 1: Standalone 1-Click Installer (Recommended)
-1. Download **[OMI-Setup.exe](https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest/download/OMI-Setup.exe)** from the [Latest Release](https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest).
+1. Download **[OMI-Setup.exe](https://github.com/JITHINDSK1/OMI/releases/latest/download/OMI-Setup.exe)** from the [Latest Release](https://github.com/JITHINDSK1/OMI/releases/latest).
 2. Run **`OMI-Setup.exe`**.
 3. **Done!**
    - Installs OMI cleanly into `%ProgramFiles%\OMI` with admin-protected ACLs, storing runtime configuration under `%ProgramData%\OMI` (migrating any legacy `%LOCALAPPDATA%\Programs\OMI` settings).
@@ -32,11 +32,11 @@
    - *Signing note:* Binaries are signed with a **self-signed** publisher certificate (`CN=JITHINDSK1`, `JITHINDSK1.cer`). Because it is not issued by a commercial CA, Windows SmartScreen may still show a warning on initial download until you choose **More info → Run anyway** (or trust `JITHINDSK1.cer` locally).
 
 > [!TIP]
-> The [Releases page](https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest) also includes the Windows x64 ZIP and SHA-256 checksums.
+> The [Releases page](https://github.com/JITHINDSK1/OMI/releases/latest) also includes the Windows x64 ZIP and SHA-256 checksums.
 
 ### Option 2: Standalone Portable Binary
 If you prefer not to install anything:
-1. Download **[OMI.exe](https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest/download/OMI.exe)** directly.
+1. Download **[OMI.exe](https://github.com/JITHINDSK1/OMI/releases/latest/download/OMI.exe)** directly.
 2. Place it in any folder and run it as Administrator.
 
 ---
@@ -188,7 +188,7 @@ OMI **uses the same undocumented WMI interface (`root\wmi:hpqBIntM`) as OMEN Gam
 
 ## 🔒 Privacy, Network & Warranty / Risk Disclaimers
 
-- **Network / Telemetry Statement:** OMI sends **zero** telemetry, usage analytics, or device identifiers. The only outbound network traffic is an optional HTTPS update check (`Update.cs`) against `JITHINDSK1/ohman-with-overlay-and-ui-overhaul` (`api.github.com` with `github.com/.../releases/latest` HTTPS redirect fallback when rate-limited), which opens the GitHub Releases page for manual download or verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures before staging any update.
+- **Network / Telemetry Statement:** OMI sends **zero** telemetry, usage analytics, or device identifiers. The only outbound network traffic is an optional HTTPS update check (`Update.cs`) against `JITHINDSK1/OMI` (`api.github.com` with `github.com/.../releases/latest` HTTPS redirect fallback when rate-limited), which opens the GitHub Releases page for manual download or verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures before staging any update.
 - **Warranty & Risk Disclaimer:** OMI does **not** perform CPU/GPU overclocking, undervolting, MSR/SMU writes, or third-party kernel driver injection, and keeps HP's `+15 W` Smart Performance Gain cap. However, overriding fan curves, disabling OEM background software, or using extreme fan modes (`Turbo6200` / `>4800 RPM`) is done at your own risk. HP's official support expects OMEN Gaming Hub.
 - **Restore / Rollback Procedure:**
   1. Right-click the OMI tray icon → **Restore OEM defaults** (resets mode to Balanced, `0x29` TDP to `BaseTdp`, `0x22` GPU power to `GpuBase`, and hands fans back to BIOS).

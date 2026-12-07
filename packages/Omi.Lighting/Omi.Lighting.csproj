@@ -7,7 +7,7 @@
     <Authors>JITHINDSK1</Authors>
     <Description>4-zone HP BIOS (0x20009), driverless Win32 HID LampArray (0x59) per-key RGB, and Windows Dynamic Lighting library extracted from OMI.</Description>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul</RepositoryUrl>
+    <RepositoryUrl>https://github.com/JITHINDSK1/OMI</RepositoryUrl>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
