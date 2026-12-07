@@ -45,7 +45,7 @@ If you prefer not to install anything:
 
 This overhaul transforms the laptop companion into **OMI** — an ultra-lightweight interface with a **Silk Blend** gradient background, translucent glass card styling, an always-on-top telemetry overlay, stepped fan cooling, multi-profile customization with instant <kbd>Alt</kbd> + <kbd>W</kbd> switching, keyboard remapping, and low idle overhead:
 
-- **Silk Blend Background**: Smooth static Silk Blend linear gradient (`#16130E` → `#0C1617` → `#63959C`) with hardware-accelerated WPF animations when open and automatic background memory trimming when minimized to the tray.
+- **Silk Blend Background**: Smooth static Silk Blend linear gradient (`#16130E` → `#0C1617` → `#63959C`) with hardware-accelerated WPF animations when open, plus lazy WPF unloading (`UnloadUi()`) so closing to the system tray tears down the visual tree cleanly.
 - **Customizable Profiles with <kbd>Alt</kbd> + <kbd>W</kbd> Hotkey**: Create unlimited tailored profiles (Gaming, Productivity, Silent Night, Heat Wipe) configuring starting fan speeds (Auto Curve, 0 RPM silent, Fixed, 5700 RPM Turbo, 6200 RPM Heat Wipe), power gain, and RGB lighting.
 - **Process Auto-Boost Triggers & In-App Process Picker**: Automatically ramp fan speeds and mode when specific games or background operations launch, with a convenient running application selector modal (no browsing File Explorer).
 - **Zero-RPM Fan Thresholds**: Fans completely shut off (0 RPM) when CPU & GPU temperatures are under 45°C (or under 70°C in Quiet mode).
@@ -59,7 +59,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
 - **Per-Key RGB Lighting**: Unlocked individual key, row, and zone color customization with custom hex palettes and one-click reset.
-- **Lag-Free Lightweight Architecture**: Single unified scroll container (full mouse wheel + 2-finger precision touchpad scrolling), cached graphics brushes/pens, lazy-cached WMI fan tables, background-throttled animations, and zero blocking UI-thread GC stalls.
+- **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` at `~1.2 MB` avg (`< 5 MB`) background, `~4.6 MB` avg (`< 10 MB`) with overlay on, and `~10.8 MB` avg (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive 2–3 s background / `PollMs` foreground telemetry.
 
 ---
 
@@ -188,7 +188,7 @@ OMI **uses the same undocumented WMI interface (`root\wmi:hpqBIntM`) as OMEN Gam
 
 ## 🔒 Privacy, Network & Warranty / Risk Disclaimers
 
-- **Network / Telemetry Statement:** OMI sends **zero** telemetry, usage analytics, or device identifiers. The only outbound network traffic is an optional HTTPS check to GitHub's Releases API (`Update.cs`), which verifies `SHA256SUMS.txt` and Authenticode signatures before staging any update.
+- **Network / Telemetry Statement:** OMI sends **zero** telemetry, usage analytics, or device identifiers. The only outbound network traffic is an optional HTTPS update check (`Update.cs`) against `JITHINDSK1/ohman-with-overlay-and-ui-overhaul` (`api.github.com` with `github.com/.../releases/latest` HTTPS redirect fallback when rate-limited), which opens the GitHub Releases page for manual download or verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures before staging any update.
 - **Warranty & Risk Disclaimer:** OMI does **not** perform CPU/GPU overclocking, undervolting, MSR/SMU writes, or third-party kernel driver injection, and keeps HP's `+15 W` Smart Performance Gain cap. However, overriding fan curves, disabling OEM background software, or using extreme fan modes (`Turbo6200` / `>4800 RPM`) is done at your own risk. HP's official support expects OMEN Gaming Hub.
 - **Restore / Rollback Procedure:**
   1. Right-click the OMI tray icon → **Restore OEM defaults** (resets mode to Balanced, `0x29` TDP to `BaseTdp`, `0x22` GPU power to `GpuBase`, and hands fans back to BIOS).
@@ -207,27 +207,30 @@ src/
 ├── Profile.cs         # Multi-profile manager, process triggers, System.Threading.Timer auto-boost
 ├── OverlayWindow.cs   # Pure Win32 UpdateLayeredWindow telemetry HUD + NativeOsd toasts
 ├── Theme.cs           # Cached brushes, animations, font loading, UI choice tables
-├── Controls.cs        # Custom segmented bars, color strip pickers, click-through OSD
+├── Controls.cs        # Custom segmented bars, color strip pickers, legacy OSD
 ├── Keyboard.cs        # Visual interactive keyboard geometry renderer
-├── Hardware.cs        # WMI / BIOS mailbox communication (hpqBIntM) + Demo hardware
-├── Platform.cs        # Verified HP OMEN & Victus hardware capability profiles
-├── Lighting.cs        # 4-zone / per-key HID lighting controller
+├── Hardware.cs        # WMI / BIOS mailbox (hpqBIntM), NativePower, NativeMemory, NativeProc, DemoHardware
+├── Platform.cs        # Verified HP OMEN & Victus hardware capability profiles & GuardLimits
+├── Lighting.cs        # 4-zone / per-key HID lighting controller & presets
 ├── Curve.cs           # Custom fan curve editor with cached rendering
-├── Sensors.cs         # RAPL CPU power counters, ACPI thermals, and GPU polling
+├── Sensors.cs         # Zero-alloc PDH + ACPI thermals, RAPL power, GlobalMemoryStatusEx, nvidia-smi
 ├── Display.cs         # Built-in display refresh rate management
 ├── Hid.cs             # Native HID / LampArray device interface
+├── Meta.cs            # Shared assembly product, company, and version metadata
+├── Setup.cs           # Standalone WinForms installer (OMI-Setup.exe) deploying with admin-only ACLs
 ├── Support.cs         # Diagnostics report & GitHub issue prefill builder
-├── Update.cs          # Self-update downloader & staging
+├── Update.cs          # HTTPS updater + web fallback, SHA-256 & WinVerifyTrust verification
 └── Program.cs         # Application entry point, single-instance mutex, CLI flags
 ```
 
 ---
 
-## 📄 License & Trademarks
+## 📄 Contributing, License & Trademarks
 
-- **Code**: Licensed under [GPL-3.0-or-later](LICENSE).
-- **NuGet Packages (GitHub Packages)**: Reusable libraries (`Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, `Omi.Lighting`) under `packages/` are published to GitHub Packages via `.github/workflows/packages.yml` (`https://nuget.pkg.github.com/JITHINDSK1/index.json`).
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a laptop support issue or pull request.
+- **Code License**: Licensed under [GPL-3.0-or-later](LICENSE).
+- **NuGet Packages (GitHub Packages)**: Reusable libraries ([Omi.HpBios](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.HpBios), [Omi.Sensors](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.Sensors), [Omi.Display](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.Display), [Omi.Lighting](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.Lighting)) under `packages/` are published via `.github/workflows/packages.yml`.
 - **Architecture & AI Handoff**: See [AI_HANDOFF.md](AI_HANDOFF.md) for the complete file map, dependency graph, build pipeline, and GitHub Packages evaluation.
-- **Audit**: See [AUDIT_FINDINGS.md](AUDIT_FINDINGS.md) and [docs/AUDIT_AND_CHANGES.md](docs/AUDIT_AND_CHANGES.md).
+- **Audit & Changelog**: See [AUDIT_FINDINGS.md](AUDIT_FINDINGS.md) and [docs/AUDIT_AND_CHANGES.md](docs/AUDIT_AND_CHANGES.md).
 - **Fonts**: IBM Plex Sans / Mono licensed under the [SIL Open Font License 1.1](fonts/OFL.txt).
 - **Trademarks**: *OMEN* and *Victus* are registered trademarks of HP Inc. This project is independent and not affiliated with HP.
