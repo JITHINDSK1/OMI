@@ -1282,7 +1282,10 @@ namespace Ohman {
                 int v = (int)slLevel.Value;
                 txtLevel.Text = v + "%";
                 txtLevel2.Text = v + "%";
-                if (kbdBig != null) { kbdBig.Level = kbdMini.Level = v / 100.0; kbdBig.Repaint(); kbdMini.Repaint(); }   // the drawing dims with the slider
+                var lvBrush = v > 100 ? (Brush)Ui.WarnBrush : (Brush)FindResource("Hex");
+                txtLevel.Foreground = lvBrush;
+                txtLevel2.Foreground = lvBrush;
+                if (kbdBig != null) { kbdBig.Level = kbdMini.Level = v / 100.0; kbdBig.Repaint(); kbdMini.Repaint(); }   // the drawing dims/boosts with the slider
                 if (!was) { levelDebounce.Stop(); levelDebounce.Start(); }
             };
             slLevel.ValueChanged += level;
@@ -1661,6 +1664,9 @@ namespace Ohman {
             try {
                 slLevel.Value = slLevel2.Value = Math.Max(5, S.LightLevel);
                 txtLevel.Text = txtLevel2.Text = S.LightLevel + "%";
+                var lvBrush = S.LightLevel > 100 ? (Brush)Ui.WarnBrush : (Brush)FindResource("Hex");
+                txtLevel.Foreground = lvBrush;
+                txtLevel2.Foreground = lvBrush;
                 slSpeed.Value = S.LightSpeed;
                 txtSpeed.Text = S.LightSpeed.ToString(CultureInfo.InvariantCulture);
             } finally { syncing = was; }
@@ -1978,6 +1984,9 @@ namespace Ohman {
                 int v = (int)slBarLevel.Value;
                 txtBarLevel.Text = v + "%";
                 txtBarLevel2.Text = v + "%";
+                var blvBrush = v > 100 ? (Brush)Ui.WarnBrush : (Brush)FindResource("Hex");
+                txtBarLevel.Foreground = blvBrush;
+                txtBarLevel2.Foreground = blvBrush;
                 if (lightBarView != null) { lightBarView.Level = v / 100.0; lightBarView.Repaint(); }
                 if (!was) { barLevelDebounce.Stop(); barLevelDebounce.Start(); }
             };
@@ -2185,6 +2194,9 @@ namespace Ohman {
             try {
                 slBarLevel.Value = slBarLevel2.Value = Math.Max(5, E.S.BarLevel);
                 txtBarLevel.Text = txtBarLevel2.Text = E.S.BarLevel + "%";
+                var blvBrush = E.S.BarLevel > 100 ? (Brush)Ui.WarnBrush : (Brush)FindResource("Hex");
+                txtBarLevel.Foreground = blvBrush;
+                txtBarLevel2.Foreground = blvBrush;
                 slBarSpeed.Value = E.S.BarSpeed;
                 txtBarSpeed.Text = E.S.BarSpeed.ToString(CultureInfo.InvariantCulture);
             } finally { syncing = was; }

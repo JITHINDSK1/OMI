@@ -110,7 +110,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Custom Mapping**: Click "Detect Key" and press any key on your keyboard, or click the desired key on the visual keyboard layout.
 
 ### 5. Custom Lighting (Keyboard & Light Bar)
-- **Keyboard Tab**: Choose between **Key**, **Row**, **Zone**, or **All** granularities, assign hex colors per key/zone, pick Static, Breathe, Cycle, Wave, or Windows Dynamic Lighting, and save/delete custom presets.
+- **Keyboard Tab**: Choose between **Key**, **Row**, **Zone**, or **All** granularities, assign hex colors per key/zone, pick Static, Breathe, Cycle, Wave, or Windows Dynamic Lighting, push brightness up to **200% LED Overdrive** (`Rgb.Boost` peak + gamma + sub-LED luminance push), and save/delete custom presets.
 - **Light Bar Tab (OMEN MAX / HID LampArray)**: Dedicated `Keyboard | Light Bar | Remap Keys` sub-tab for chassis light bars with 9 built-in presets, custom gradient stops, savable user presets, sync-with-keyboard, and Windows Dynamic Lighting handoff.
 - "Reset per-key colors" button to return to stock mode defaults in one click.
 

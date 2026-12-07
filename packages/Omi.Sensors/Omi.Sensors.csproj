@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <LangVersion>5</LangVersion>
     <PackageId>Omi.Sensors</PackageId>
-    <Version>2.3.1</Version>
+    <Version>2.3.2</Version>
     <Authors>JITHINDSK1</Authors>
     <Description>Zero-allocation native PDH + WMI + nvidia-smi hardware telemetry library extracted from OMI.</Description>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>

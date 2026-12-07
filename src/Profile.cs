@@ -269,7 +269,7 @@ namespace Ohman {
                     Rgb col;
                     if (!Rgb.TryParse(p.LightHex.TrimStart('#'), out col)) col = new Rgb(0, 229, 255);
                     engine.SetLight(1, Math.Max(0, Math.Min(3, p.LightEffect)), false);
-                    engine.SetLightLevel(Math.Max(0, Math.Min(100, p.LightLevel)));
+                    engine.SetLightLevel(Math.Max(0, Math.Min(200, p.LightLevel)));
                     engine.SetLightColor(null, col);
                 }
 
@@ -472,7 +472,7 @@ namespace Ohman {
                         curP.FanRpm = Math.Max(0, Math.Min(100, curP.FanRpm));
                         curP.PowerGain = Math.Max(0, Math.Min(15, curP.PowerGain));
                         curP.LightEffect = Math.Max(-1, Math.Min(3, curP.LightEffect));
-                        curP.LightLevel = Math.Max(0, Math.Min(100, curP.LightLevel));
+                        curP.LightLevel = Math.Max(0, Math.Min(200, curP.LightLevel));
                         Profiles.Add(curP);
                         curP = null;
                     }

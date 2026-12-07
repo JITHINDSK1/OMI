@@ -1,6 +1,6 @@
 # OMI — AI & Developer Handoff Reference
 
-**Current Timeline:** Tag `v2.3.1` (2026-12-07) · Version `2.3.1` · Branch `main`  
+**Current Timeline:** Tag `v2.3.2` (2026-12-07) · Version `2.3.2` · Branch `main`  
 **Language / Compiler:** C# 5 syntax compatible with Windows in-box `.NET Framework 4.8` `csc.exe` (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).  
 **External NuGet Packages:** **None (0)** consumed by OMI. (Four reusable libraries are published from `packages/` to GitHub Packages: `Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, `Omi.Lighting`.)
 
@@ -53,7 +53,7 @@
 All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespace Ohman`.
 
 ### Core Entry & Hardware Layer
-* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.3.1"`, `Publisher="JITHINDSK1"`).
+* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.3.2"`, `Publisher="JITHINDSK1"`).
 * **`Program.cs`**: Entry point (`Main`, WPF-free until `--screenshot` or user opens the window), single-instance named mutex + IPC show/exit events, CLI switches (`--demo`, `--probe`, `--hidden`, `--set`, `--lamps`, `--make-ico`, `--updated`), elevation check (`Bios` vs `DemoHardware`), `AppDomain.UnhandledException` cleanup hook (`engine.Park(true)`). Calls `Engine.Init()`, `Sensors.Start()`, and `CoreHost.Run(...)` (or `WpfLauncher.RunScreenshot(...)`).
 * **`Hardware.cs`**:
   * `DataPaths`: Resolves storage directory (`%ProgramData%\OMI` with admin-only write ACLs when elevated under `%ProgramFiles%\OMI`, else `BaseDirectory` or `%LOCALAPPDATA%\OMI`) and migrates legacy `%LOCALAPPDATA%\Programs\OMI` / `Ohman` files.

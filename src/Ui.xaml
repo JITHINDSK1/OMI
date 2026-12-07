@@ -841,7 +841,7 @@
           <Border x:Name="EditorRow" Margin="0,20,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,18,0,0">
             <StackPanel>
               <Grid x:Name="ColorEditor">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="176"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="186"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <!-- centred, so that with the brightness row gone (breathe puts it in the effect row below) the
                      colour chip still sits level with the middle of the hue box instead of hanging off its top -->
                 <StackPanel VerticalAlignment="Center">
@@ -861,9 +861,9 @@
                   </Grid>
                   <Grid x:Name="LevelInline" Height="26" Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Status}" VerticalAlignment="Center" Margin="0,0,9,0" ToolTip="Brightness"/>
-                    <Slider x:Name="SlLevel" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtLevel" Grid.Column="2" Style="{StaticResource Mono}" FontSize="11.5" Foreground="{StaticResource Hex}" Width="34" TextAlignment="Right"/>
+                    <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Status}" VerticalAlignment="Center" Margin="0,0,9,0" ToolTip="Brightness (up to 200% LED overdrive boost)"/>
+                    <Slider x:Name="SlLevel" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="200" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtLevel" Grid.Column="2" Style="{StaticResource Mono}" FontSize="11.5" Foreground="{StaticResource Hex}" Width="42" TextAlignment="Right"/>
                   </Grid>
                 </StackPanel>
                 <Border Grid.Column="2" ClipToBounds="True" VerticalAlignment="Top">
@@ -885,8 +885,8 @@
                 <Grid Grid.Column="2">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock Text="Brightness" Style="{StaticResource Row}" FontSize="13"/>
-                  <Slider x:Name="SlLevel2" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" Margin="12,0,12,0"/>
-                  <TextBlock x:Name="TxtLevel2" Grid.Column="2" Style="{StaticResource Mono}" FontSize="12.5" Foreground="{StaticResource Hex}" Width="32" TextAlignment="Right"/>
+                  <Slider x:Name="SlLevel2" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="200" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" Margin="12,0,12,0"/>
+                  <TextBlock x:Name="TxtLevel2" Grid.Column="2" Style="{StaticResource Mono}" FontSize="12.5" Foreground="{StaticResource Hex}" Width="42" TextAlignment="Right"/>
                 </Grid>
               </Grid>
 
@@ -960,7 +960,7 @@
           <Border x:Name="BarEditorRow" Margin="0,20,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,18,0,0">
             <StackPanel>
               <Grid x:Name="BarColorEditor">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="176"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="186"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                   <Grid Height="34">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -978,9 +978,9 @@
                   </Grid>
                   <Grid x:Name="BarLevelInline" Height="26" Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Status}" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                    <Slider x:Name="SlBarLevel" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtBarLevel" Grid.Column="2" Style="{StaticResource Mono}" FontSize="11.5" Foreground="{StaticResource Hex}" Width="34" TextAlignment="Right"/>
+                    <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Status}" VerticalAlignment="Center" Margin="0,0,9,0" ToolTip="Brightness (up to 200% LED overdrive boost)"/>
+                    <Slider x:Name="SlBarLevel" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="200" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtBarLevel" Grid.Column="2" Style="{StaticResource Mono}" FontSize="11.5" Foreground="{StaticResource Hex}" Width="42" TextAlignment="Right"/>
                   </Grid>
                 </StackPanel>
                 <Border Grid.Column="2" ClipToBounds="True" VerticalAlignment="Top">
@@ -1002,8 +1002,8 @@
                 <Grid Grid.Column="2">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock Text="Brightness" Style="{StaticResource Row}" FontSize="13"/>
-                  <Slider x:Name="SlBarLevel2" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" Margin="12,0,12,0"/>
-                  <TextBlock x:Name="TxtBarLevel2" Grid.Column="2" Style="{StaticResource Mono}" FontSize="12.5" Foreground="{StaticResource Hex}" Width="32" TextAlignment="Right"/>
+                  <Slider x:Name="SlBarLevel2" Grid.Column="1" Style="{StaticResource Sl}" Minimum="5" Maximum="200" IsSnapToTickEnabled="True" TickFrequency="5" VerticalAlignment="Center" Margin="12,0,12,0"/>
+                  <TextBlock x:Name="TxtBarLevel2" Grid.Column="2" Style="{StaticResource Mono}" FontSize="12.5" Foreground="{StaticResource Hex}" Width="42" TextAlignment="Right"/>
                 </Grid>
               </Grid>
 
@@ -1247,7 +1247,7 @@
                       <TextBlock Text="BRIGHTNESS" Foreground="{StaticResource Sub}" FontSize="10"/>
                       <TextBlock x:Name="TxtProfileLightLevel" Style="{StaticResource Mono}" HorizontalAlignment="Right" FontSize="10"/>
                     </Grid>
-                    <Slider x:Name="SlProfileLightLevel" Style="{StaticResource Sl}" Minimum="0" Maximum="100" Value="100" VerticalAlignment="Center"/>
+                    <Slider x:Name="SlProfileLightLevel" Style="{StaticResource Sl}" Minimum="0" Maximum="200" Value="100" VerticalAlignment="Center"/>
                   </StackPanel>
                 </Grid>
               </StackPanel>

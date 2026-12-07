@@ -106,7 +106,7 @@ namespace Ohman {
         public string Name = "";                    // display name shown in the window/tray (empty = "OMI")
         public int Light = -1;                      // keyboard: 0 off, 1 Ohman's colours, 2 Windows Dynamic Lighting; -1 = not chosen yet
         public string LightColors = "";             // zone colours RRGGBB,RRGGBB,... (seeded from the firmware on first run)
-        public int LightLevel = 100;                // brightness 0..100, applied by scaling the colours (firmware level byte is unverified)
+        public int LightLevel = 100;                // brightness 0..200 (101..200 = LED overdrive boost via RGB channel push)
         public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave (software effects, ~8 frames/s)
         public int LightSpeed = 3;                  // 1..5
         public int RefreshHz = 0;                   // chosen panel refresh rate (0 = leave Windows alone)
@@ -199,7 +199,7 @@ namespace Ohman {
                         case "TookWinBarLighting": if (bool.TryParse(v, out b)) s.TookWinBarLighting = b; break;
                         case "BarLight": if (TryInt(v, out n)) s.BarLight = Math.Max(-1, Math.Min(2, n)); break;
                         case "BarColors": s.BarColors = v; break;
-                        case "BarLevel": if (TryInt(v, out n)) s.BarLevel = Math.Max(0, Math.Min(100, n)); break;
+                        case "BarLevel": if (TryInt(v, out n)) s.BarLevel = Math.Max(0, Math.Min(200, n)); break;
                         case "BarEffect": if (TryInt(v, out n)) s.BarEffect = Math.Max(0, Math.Min(3, n)); break;
                         case "BarSpeed": if (TryInt(v, out n)) s.BarSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "PerKeyReset": if (bool.TryParse(v, out b)) s.PerKeyReset = b; break;
@@ -215,7 +215,7 @@ namespace Ohman {
                         case "Name": s.Name = v.Length > 24 ? v.Substring(0, 24) : v; break;
                         case "Light": if (TryInt(v, out n)) s.Light = Math.Max(-1, Math.Min(2, n)); break;
                         case "LightColors": s.LightColors = v; break;
-                        case "LightLevel": if (TryInt(v, out n)) s.LightLevel = Math.Max(0, Math.Min(100, n)); break;
+                        case "LightLevel": if (TryInt(v, out n)) s.LightLevel = Math.Max(0, Math.Min(200, n)); break;
                         case "LightEffect": if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(3, n)); break;
                         case "LightSpeed": if (TryInt(v, out n)) s.LightSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "RefreshHz": if (TryInt(v, out n)) s.RefreshHz = Math.Max(0, Math.Min(500, n)); break;
@@ -1864,7 +1864,7 @@ namespace Ohman {
         static Rgb[] ScaledAt(Rgb[] c, int level) {
             var r = new Rgb[c.Length];
             double f = Math.Max(0.05, level / 100.0);
-            for (int i = 0; i < c.Length; i++) r[i] = c[i].Scale(f);
+            for (int i = 0; i < c.Length; i++) r[i] = c[i].Boost(f);
             return r;
         }
         Rgb[] Scaled(Rgb[] c) { return ScaledAt(c, S.LightLevel); }
@@ -1931,9 +1931,14 @@ namespace Ohman {
         public static double SpeedFactor(int speed) { return new[] { 0.35, 0.6, 1.0, 1.6, 2.4 }[Math.Max(0, Math.Min(4, speed - 1))]; }
         public void SetLightSpeed(int speed) { S.LightSpeed = Math.Max(1, Math.Min(5, speed)); S.Save(); Changed(); }
         public void SetLightLevel(int level) {
-            S.LightLevel = Math.Max(0, Math.Min(100, level));
+            S.LightLevel = Math.Max(0, Math.Min(200, level));
             S.Save();
-            lock (applySync) { if (S.Light == 1 && Light != null && S.LightEffect == 0) TryLight(delegate { Light.SetColors(Scaled(LightColors)); }, "Keyboard brightness"); }
+            lock (applySync) {
+                if (S.Light == 1 && Light != null) {
+                    if (S.LightEffect == 0) TryLight(delegate { Light.SetColors(Scaled(LightColors)); }, "Keyboard brightness");
+                    if (S.LightLevel > 100 && Light is BiosLighting) TryLight(delegate { Light.SetBacklight(true, 100); }, "Keyboard backlight");
+                }
+            }
             Changed();
         }
 
@@ -1978,7 +1983,7 @@ namespace Ohman {
         }
         public void SetBarSpeed(int speed) { S.BarSpeed = Math.Max(1, Math.Min(5, speed)); S.Save(); Changed(); }
         public void SetBarLevel(int level) {
-            S.BarLevel = Math.Max(0, Math.Min(100, level));
+            S.BarLevel = Math.Max(0, Math.Min(200, level));
             S.Save();
             lock (applySync) { if (S.BarLight == 1 && LightBar != null && S.BarEffect == 0) TryLight(delegate { LightBar.SetColors(ScaledAt(BarColors, S.BarLevel)); }, "Light bar brightness"); }
             Changed();
@@ -2010,7 +2015,7 @@ namespace Ohman {
             for (int i = 0; i < len; i++) {
                 var col = EffectFrame(effect, phase, baseCols, i);
                 frameBuf[i] = col;
-                scaledBuf[i] = col.Scale(f);
+                scaledBuf[i] = col.Boost(f);
             }
             try { dev.SetColors(scaledBuf); failures = 0; if (cb != null) cb(scaledBuf); }
             catch (Exception ex) { if (++failures >= 5) { Log.Write(tag + " effect stopped: " + ex.Message); } }

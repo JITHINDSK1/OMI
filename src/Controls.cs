@@ -358,7 +358,7 @@ namespace Ohman {
                 if (Off) col = Color.FromRgb(40, 38, 36);
                 else if (WindowsOwned) col = Color.FromArgb(140, 95, 168, 255);
                 else if (i < Colors.Length) {
-                    var c = Colors[i].Scale(Math.Max(0.15, Level));
+                    var c = Colors[i].Boost(Math.Max(0.15, Level));
                     col = Color.FromRgb(c.R, c.G, c.B);
                 } else col = Color.FromRgb(80, 80, 84);
                 var rect = new Rect(x, y, Math.Max(4, segW), segH);

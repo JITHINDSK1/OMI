@@ -256,7 +256,8 @@ namespace Ohman {
             // altogether, MouseLeave fires, and the hover drops. Transparent is hit-testable; null is not.
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
             bool lit = !Off && !WindowsOwned && shown.Length > 0;
-            double lv = 0.35 + 0.65 * Math.Max(0, Math.Min(1, Level));
+            double lv = Level <= 1.0 ? (0.35 + 0.65 * Math.Max(0, Level)) : 1.0;
+            double over = Level > 1.0 ? Math.Min(0.55, (Level - 1.0) * 0.55) : 0.0;
             double radius = Interactive ? 4 : 2;
             bool anyHover = Interactive && Hover.Count > 0, anySel = Interactive && Selected.Count > 0;
             foreach (var k in Keys) {
@@ -264,7 +265,14 @@ namespace Ohman {
                 bool sel = anySel && Selected.Contains(k.Index), hov = anyHover && Hover.Contains(k.Index);
                 Color fill, legend;
                 if (lit) {
-                    fill = Scale(ZoneColor(k), lv);
+                    var zc = ZoneColor(k);
+                    fill = Scale(zc, lv);
+                    if (over > 0 && (zc.R > 0 || zc.G > 0 || zc.B > 0)) {
+                        int pk = Math.Max(zc.R, Math.Max(zc.G, zc.B));
+                        double g = 1.0 + ((255.0 / pk) - 1.0) * Math.Min(1.0, (Level - 1.0) * 2.0);
+                        Color peakCol = Color.FromRgb((byte)Math.Min(255, (int)Math.Round(zc.R * g)), (byte)Math.Min(255, (int)Math.Round(zc.G * g)), (byte)Math.Min(255, (int)Math.Round(zc.B * g)));
+                        fill = Mix(peakCol, System.Windows.Media.Colors.White, over);
+                    }
                     legend = Luma(fill) > 0.62 ? Color.FromArgb(0x80, 0, 0, 0) : Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF);
                 } else {
                     fill = Interactive ? OffCap : MiniOff;

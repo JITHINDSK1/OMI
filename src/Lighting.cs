@@ -51,6 +51,23 @@ namespace Ohman {
             h = Hue;
         }
         public Rgb Scale(double f) { f = Math.Max(0, Math.Min(1, f)); return new Rgb((byte)Math.Round(R * f), (byte)Math.Round(G * f), (byte)Math.Round(B * f)); }
+        /// <summary>Scales brightness from 0..1 linearly, and for f in (1..2] pushes peak drive, gamma, and sub-LED luminance toward 255 for brighter physical output.</summary>
+        public Rgb Boost(double f) {
+            if (f <= 1.0) return Scale(f);
+            if (R == 0 && G == 0 && B == 0) return this;
+            double t = Math.Max(0.0, Math.Min(1.0, f - 1.0));
+            int peak = Math.Max(R, Math.Max(G, B));
+            double gain = 1.0 + ((255.0 / peak) - 1.0) * Math.Min(1.0, t * 2.0);
+            double gamma = 1.0 - 0.35 * t;
+            double lum = t * 0.55;
+            return new Rgb(BoostChan(R, gain, gamma, lum), BoostChan(G, gain, gamma, lum), BoostChan(B, gain, gamma, lum));
+        }
+        static byte BoostChan(byte c, double gain, double gamma, double lum) {
+            double v = Math.Min(1.0, (c * gain) / 255.0);
+            v = Math.Pow(v, gamma);
+            v = v + (1.0 - v) * lum;
+            return (byte)Math.Max(0, Math.Min(255, (int)Math.Round(v * 255.0)));
+        }
         public double Hue {
             get {
                 double r = R / 255.0, g = G / 255.0, b = B / 255.0, max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
@@ -503,7 +520,7 @@ namespace Ohman {
                         cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
                         cur.Effect = Math.Max(0, Math.Min(3, cur.Effect));
                         cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
-                        cur.Level = Math.Max(0, Math.Min(100, cur.Level));
+                        cur.Level = Math.Max(0, Math.Min(200, cur.Level));
                         list.Add(cur);
                     }
                     cur = null;
@@ -571,7 +588,7 @@ namespace Ohman {
                             cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
                             cur.Effect = Math.Max(0, Math.Min(3, cur.Effect));
                             cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
-                            cur.Level = Math.Max(0, Math.Min(100, cur.Level));
+                            cur.Level = Math.Max(0, Math.Min(200, cur.Level));
                             cur.IsBuiltIn = false;
                             list.Add(cur);
                         }
