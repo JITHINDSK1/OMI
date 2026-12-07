@@ -902,6 +902,12 @@ namespace Ohman {
             };
             btnLog.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo(Log.Path) { UseShellExecute = true }); } catch (Exception ex) { ShowToast("Cannot open log: " + ex.Message, true); } };
             btnExit.MouseLeftButtonUp += delegate { ExitApp(); };
+            var txtAboutVer = F<TextBlock>("TxtAboutVersion");
+            if (txtAboutVer != null) txtAboutVer.Text = "Version " + Program.Version;
+            var btnAboutGitHub = F<TextBlock>("BtnAboutGitHub");
+            if (btnAboutGitHub != null) btnAboutGitHub.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo("https://github.com/" + Update.Repo) { UseShellExecute = true }); } catch { } };
+            var btnAboutIssue = F<TextBlock>("BtnAboutIssue");
+            if (btnAboutIssue != null) btnAboutIssue.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo("https://github.com/" + Update.Repo + "/issues") { UseShellExecute = true }); } catch { } };
             // Somebody has to be able to leave. A tool that writes to firmware and switches off the vendor's own
             // software owes the owner a way back that does not depend on waiting for the author to ship a fix.
             btnReset.MouseLeftButtonUp += delegate {

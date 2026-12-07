@@ -228,6 +228,28 @@ src/
 
 ---
 
+## 👨‍💻 About the Developer
+
+I'm **Jithin Reddy Gurrala**, an 18-year-old Computer Science student from India with a passion for technology, hardware, performance optimization, and software development.
+
+OMI started as a personal project to recreate the performance overlay of OMEN Gaming Hub without its excessive resource consumption. What began as a modification of OhMan gradually evolved into a comprehensive, lightweight hardware management suite.
+
+OMI is independently maintained by me, using AI-assisted development. Every feature, design decision, optimization, and iteration is personally directed and tested by me.
+
+My goal is simple: give users greater control over the hardware they own, without unnecessary bloat, advertisements, or telemetry.
+
+### Acknowledgements
+
+Special thanks to [P4R1H](https://github.com/P4R1H), the original developer of [OhMan](https://github.com/P4R1H/ohman), whose hardware research and open-source foundation made OMI possible.
+
+- **Developer**: [JITHINDSK1](https://github.com/JITHINDSK1)
+- **Project**: Independently developed and maintained
+- **License**: GPL-3.0-or-later
+
+If you find OMI useful, consider leaving a ⭐ on the repository. Feedback, bug reports, and contributions are always welcome!
+
+---
+
 ## 📄 Contributing, License & Trademarks
 
 - **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a laptop support issue or pull request.
