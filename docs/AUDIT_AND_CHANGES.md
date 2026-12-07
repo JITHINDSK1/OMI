@@ -1,6 +1,6 @@
 # OMI — Hardware, Sensor, Power & Overclocking Audit & Changelog
 
-This document audits every subsystem in OMI (`src/`) that reads sensors or modifies fan, power, GPU, thermal, or input settings, and records all major changes through commit `e86fb44`.
+This document audits every subsystem in OMI (`src/`) that reads sensors or modifies fan, power, GPU, thermal, or input settings, and records all major changes through the pure-Win32 daemon / lazy-WPF memory refactor.
 
 ---
 
@@ -38,7 +38,7 @@ All sensor values in OMI are **read-only telemetry**. OMI never spoofs, clamps-d
    * NVIDIA systems: Polls `nvidia-smi.exe` only when due (`DueForGpu` avoids waking an idle dGPU unnecessarily; clears stale readings after `GpuStaleMs`).
    * Non-NVIDIA / iGPU fallback: Native PDH `\GPU Adapter Memory(*)\Dedicated Usage` + `Win32_VideoController.AdapterRAM` (`fallbackVramTotalMb`).
 6. **System RAM & Battery (`RamUsedGb`, `RamTotalGb`, `RamPercent`, `OnBattery`, `BatteryPercent`)**
-   * `GlobalMemoryStatusEx` P/Invoke and `SystemInformation.PowerStatus`.
+   * `GlobalMemoryStatusEx` P/Invoke and `NativePower.ReadBattery` (`GetSystemPowerStatus` P/Invoke; `System.Windows.Forms` removed).
 7. **Chassis / IR Temperature & Fan RPM (`src/Hardware.cs`, `src/Engine.cs`)**
    * Chassis/IR temp via BIOS `OP_TEMP (0x23)` (with `FanCurve.UseChassis` safety gating on unmeasured boards).
    * Fan RPM/levels via `OP_FAN_LEVEL_GET (0x2D)` and `OP_FAN_TABLE_GET (0x2F)` (gracefully handling `rc=3` / unsupported `0x2F` on non-gaming HP laptops).
@@ -86,3 +86,5 @@ Observed directly on the test machine (`AMD Ryzen AI 7 350 w/ Radeon 860M`, AMD 
 | `afe2930` | **Group 5:** Added 20-minute timeout, cool-down auto-exit, and one-time disclosure for `Turbo6200` and `>4800 RPM` manual modes. |
 | `df98174` | **Group 6:** Resolved `nvidia-smi.exe`, `schtasks.exe`, `explorer.exe`, and `shutdown.exe` via explicit system paths and moved task XML out of `%TEMP%`. |
 | `78891b3` | **Group 7:** Added 10-minute auto-unlock timeout to keyboard lock alongside `Ctrl+Alt+K`. |
+| `1190131`..`5898c87` | Finalized audit docs, published `Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, and `Omi.Lighting` packages to GitHub Packages (`v2.1.2`), added `NativeProc`, and shipped GPU-accelerated UI with `TrimFull()` background trim. |
+| **Pure-Win32 CoreHost & Overlay (`HEAD`)** | Removed `System.Windows.Forms` from `OMI.exe` and `Omi.Sensors`, replaced `SystemInformation.PowerStatus` with `NativePower` (`GetSystemPowerStatus`), replaced `Process.WorkingSet64` with `GetProcessMemoryInfo` (`NativeMemory`), switched `Profile.cs` to `System.Threading.Timer`, rewrote `OverlayWindow.cs` to pure Win32 `UpdateLayeredWindow` + `System.Drawing`, and extracted `CoreHost.cs` + lazy `WpfLauncher` (`UnloadUi()` on close to tray). Measured in `preview\OMI.exe --demo` (`>= 1.5s` steady): Background `0.78 MB` avg (`3.49 MB` max), Overlay ON `1.85 MB` avg (`4.98 MB` max), App Open `9.19 MB` avg (`14.55 MB` max), with zero WPF/WinForms modules loaded in background or overlay mode. |

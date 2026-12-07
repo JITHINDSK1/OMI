@@ -285,9 +285,10 @@ namespace Ohman {
 
                 // 5. Battery & RAM
                 try {
-                    var ps = System.Windows.Forms.SystemInformation.PowerStatus;
-                    s.OnBattery = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline;
-                    s.BatteryPercent = (int)Math.Round(ps.BatteryLifePercent * 100);
+                    bool bat; int pct;
+                    NativePower.ReadBattery(out bat, out pct);
+                    s.OnBattery = bat;
+                    s.BatteryPercent = pct;
                 } catch { }
                 ReadRam(s);
 

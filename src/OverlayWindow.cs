@@ -1,366 +1,201 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Ohman — performance overlay window.
-// Compact view: CPU / GPU telemetry + actual fan RPM.
-// Expanded view: manual fan-speed sliders with explicit Apply and Auto buttons,
-//   actual vs. target RPM, thermal-guard status.
+// OMI — Pure Win32 GDI+ layered HUD windows (zero WPF, zero Direct3D).
+// OverlayWindow: always-on-top compact telemetry + expandable fan sliders.
+// NativeOsd: click-through bottom-center toast/mode flash.
 using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Markup;
-using System.Windows.Media;
-using System.Windows.Shapes;
-using System.Windows.Threading;
+using System.Threading;
 
 namespace Ohman {
 
-    public sealed class OverlayWindow : Window {
+    internal static class Win32Hud {
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr CreateWindowExW(int exStyle, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+        [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pprSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+        [DllImport("user32.dll")] public static extern IntPtr SetTimer(IntPtr hWnd, IntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+        [DllImport("user32.dll")] public static extern bool KillTimer(IntPtr hWnd, IntPtr uIDEvent);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+        [DllImport("user32.dll")] public static extern IntPtr SetCapture(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+        [DllImport("user32.dll")] public static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod, WinEventDelegate lpfn, uint idProcess, uint idThread, uint dwFlags);
+        [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hHook);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandleW(string mod);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObj);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObj);
+        [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
 
-        // -- engine / sensors -----------------------------------------------
-        readonly Engine  E;
+        public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct WNDCLASSEXW {
+            public uint cbSize, style;
+            public WndProcDelegate lpfnWndProc;
+            public int cbClsExtra, cbWndExtra;
+            public IntPtr hInstance, hIcon, hCursor, hbrBackground;
+            public string lpszMenuName, lpszClassName;
+            public IntPtr hIconSm;
+        }
+        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx, cy; }
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+        [StructLayout(LayoutKind.Sequential)] public struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy; public uint flags; }
+
+        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1), HWND_NOTOPMOST = new IntPtr(-2);
+        public const int WS_POPUP = unchecked((int)0x80000000);
+        public const int WS_EX_LAYERED = 0x00080000, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_TOPMOST = 0x00000008, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TRANSPARENT = 0x00000020;
+        public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+        public const int WM_MOUSEACTIVATE = 0x0021, MA_NOACTIVATE = 3, WM_WINDOWPOSCHANGING = 0x0046, WM_TIMER = 0x0113;
+        public const int WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_MOUSEMOVE = 0x0200, WM_APP = 0x8000;
+        public const uint GW_HWNDPREV = 3, EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_OUTOFCONTEXT = 0, SPI_GETWORKAREA = 48;
+
+        public static GraphicsPath RoundedRect(float x, float y, float w, float h, float r) {
+            var p = new GraphicsPath();
+            float d = r * 2;
+            p.AddArc(x, y, d, d, 180, 90);
+            p.AddArc(x + w - d, y, d, d, 270, 90);
+            p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+            p.AddArc(x, y + h - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void BlitLayered(IntPtr hwnd, Bitmap bmp, int x, int y, byte alpha) {
+            IntPtr hdc = CreateCompatibleDC(IntPtr.Zero);
+            IntPtr hbm = bmp.GetHbitmap(Color.FromArgb(0));
+            IntPtr old = SelectObject(hdc, hbm);
+            var ptDst = new POINT { X = x, Y = y };
+            var sz = new SIZE { cx = bmp.Width, cy = bmp.Height };
+            var ptSrc = new POINT { X = 0, Y = 0 };
+            var bf = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = alpha, AlphaFormat = 1 };
+            UpdateLayeredWindow(hwnd, IntPtr.Zero, ref ptDst, ref sz, hdc, ref ptSrc, 0, ref bf, 2);
+            SelectObject(hdc, old);
+            DeleteObject(hbm);
+            DeleteDC(hdc);
+        }
+    }
+
+    public sealed class OverlayWindow {
+        readonly Engine E;
         readonly Sensors sensors;
+        readonly IntPtr hostThreadHwnd;
 
-        // -- compact telemetry labels ----------------------------------------
-        TextBlock cpuPct, cpuTemp, gpuPct, gpuTemp, fanCompact;
+        IntPtr hwnd, fgHook;
+        bool pinned, isClosing, visible, fanPanelOpen;
+        int left = 24, top = 24, width = 186, height = 104;
+        string cpuPct = "--%", cpuTemp = "--°C", gpuPct = "--%", gpuTemp = "--°C", fanCompact = "-- RPM";
+        string actual1 = "--", actual2 = "--", statusText = "Auto (firmware curve)";
+        Color statusColor = Color.FromArgb(148, 163, 184);
+        int sl1Val = 18, sl2Val = 18, slMin = 18, slMax = 57;
 
-        // -- expanded-panel controls ------------------------------------------
-        StackPanel fanPanel;
-        bool       fanPanelOpen;
-        Border     fanToggleBtn;
+        Rectangle rcToggle, rcSl1, rcSl2, rcApply, rcAuto, rc5700;
+        int activeDragMode; // 0 none, 1 move window, 2 slider1, 3 slider2
+        int dragStartX, dragStartY, winStartX, winStartY;
 
-        // fan 1 (CPU)
-        Slider    sl1;
-        TextBlock targetTxt1, actualTxt1;
+        Win32Hud.WndProcDelegate wndProc;
+        Win32Hud.WinEventDelegate fgProc;
+        static ushort regClass;
 
-        // fan 2 (GPU) -- hidden when FanCount == 1
-        Slider    sl2;
-        TextBlock targetTxt2, actualTxt2;
-        StackPanel gpu2Row;
+        const uint WM_APP_REPAINT = Win32Hud.WM_APP + 1;
+        static readonly Font FontUi = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+        static readonly Font FontBold = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+        static readonly Font FontMono = new Font("Consolas", 9.0f, FontStyle.Regular);
+        static readonly Font FontMonoSmall = new Font("Consolas", 8.0f, FontStyle.Regular);
+        static readonly Color ColBg = Color.FromArgb(228, 13, 15, 20);
+        static readonly Color ColBorder = Color.FromArgb(90, 255, 255, 255);
+        static readonly Color ColDim = Color.FromArgb(148, 163, 184);
+        static readonly Color ColAccent = Color.FromArgb(59, 130, 246);
+        static readonly Color ColWarn = Color.FromArgb(245, 158, 11);
+        static readonly Color ColBtn = Color.FromArgb(35, 255, 255, 255);
+        static readonly Color ColSep = Color.FromArgb(50, 255, 255, 255);
 
-        // status / feedback line
-        TextBlock statusTxt;
+        public bool IsVisible { get { return visible && hwnd != IntPtr.Zero; } }
 
-        // -- Win32 topmost / dragging / non-activating HUD --------------------
-        bool     pinned, isClosing;
-        IntPtr   hwnd = IntPtr.Zero, fgHook = IntPtr.Zero;
-        HwndSource hwndSource;
-        WinEventDelegate fgProc;
-        DispatcherTimer zGuardTimer;
-
-        delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
-        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-        [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
-        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
-        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
-        [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hWinEventHook);
-
-        static readonly IntPtr HWND_TOPMOST   = new IntPtr(-1);
-        static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
-        const int  GWL_EXSTYLE      = -20;
-        const int  WS_EX_TOOLWINDOW = 0x00000080;
-        const int  WS_EX_TOPMOST    = 0x00000008;
-        const int  WS_EX_NOACTIVATE = 0x08000000;
-        const uint GW_HWNDPREV      = 3;
-        const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
-        const uint WINEVENT_OUTOFCONTEXT   = 0x0000;
-        const uint SWP_NOSIZE     = 0x0001;
-        const uint SWP_NOMOVE     = 0x0002;
-        const uint SWP_NOZORDER   = 0x0004;
-        const uint SWP_NOACTIVATE = 0x0010;
-        const int  WM_MOUSEACTIVATE     = 0x0021;
-        const int  MA_NOACTIVATE        = 3;
-        const int  WM_WINDOWPOSCHANGING = 0x0046;
-
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct WINDOWPOS {
-            public IntPtr hwnd, hwndInsertAfter;
-            public int x, y, cx, cy;
-            public uint flags;
-        }
-
-        // -- palette ---------------------------------------------------------
-        static readonly Brush BgBrush     = Freeze(new SolidColorBrush(Color.FromArgb(228, 13, 15, 20)));
-        static readonly Brush BorderBrush_ = Freeze(new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)));
-        static readonly Brush AccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
-        static readonly Brush DimBrush    = Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
-        static readonly Brush WarnBrush   = Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11)));
-        static readonly Brush SepBrush    = Freeze(new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)));
-        static readonly Brush BtnBgBrush  = Freeze(new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)));
-        static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
-
-        static readonly FontFamily UiFont   = new FontFamily("Segoe UI");
-        static readonly FontFamily MonoFont = new FontFamily("Consolas");
-
-        // ====================================================================
-        public OverlayWindow(Engine engine, Sensors sensors) {
-            E            = engine;
+        public OverlayWindow(Engine engine, Sensors sensors, IntPtr ownerLoopHwnd = default(IntPtr)) {
+            E = engine;
             this.sensors = sensors;
-
-            Title              = "OMI Overlay";
-            WindowStyle        = WindowStyle.None;
-            AllowsTransparency = true;
-            Background         = Brushes.Transparent;
-            ShowActivated      = false;
-            ShowInTaskbar      = false;
-            Focusable          = false;
-            ResizeMode         = ResizeMode.NoResize;
-            SizeToContent      = SizeToContent.WidthAndHeight;
-            MinWidth           = 160;
-
-            if (E.S.OverlayX >= 0) Left = E.S.OverlayX;
-            if (E.S.OverlayY >= 0) Top  = E.S.OverlayY;
-
-            SourceInitialized += delegate {
-                hwnd = new WindowInteropHelper(this).Handle;
-                // Hide completely from Alt+Tab / Task Switcher / Windows app detection, and never steal game focus
-                SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-                hwndSource = HwndSource.FromHwnd(hwnd);
-                if (hwndSource != null) hwndSource.AddHook(WndProc);
-                fgProc = OnForegroundChanged;
-                try { fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, fgProc, 0, 0, WINEVENT_OUTOFCONTEXT); } catch { }
-                zGuardTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
-                zGuardTimer.Tick += delegate { if (pinned && IsVisible) EnsureTopmostIfNeeded(); };
-                ApplyPin(E.S.OverlayPin);
-            };
-            new WindowInteropHelper(this).EnsureHandle();
-
-            var root = new StackPanel { Orientation = Orientation.Vertical };
-            root.MouseLeftButtonDown += OnDrag;
-
-            root.Children.Add(TelemetryRow(out cpuPct, out cpuTemp, "CPU"));
-            root.Children.Add(TelemetryRow(out gpuPct, out gpuTemp, "GPU"));
-            root.Children.Add(FanCompactRow());
-            root.Children.Add(ToggleButton());
-
-            fanPanel            = BuildFanPanel();
-            fanPanel.Visibility = Visibility.Collapsed;
-            root.Children.Add(fanPanel);
-
-            Content = new Border {
-                Background = BgBrush,
-                BorderBrush = BorderBrush_,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(2),
-                Child = root
-            };
-
-            sensors.Updated += OnSensors;
-            E.StateChanged  += OnEngineState;
-
-            Closing += delegate { isClosing = true; };
-            Closed  += delegate {
-                sensors.Updated -= OnSensors;
-                E.StateChanged  -= OnEngineState;
-                if (zGuardTimer != null) zGuardTimer.Stop();
-                if (fgHook != IntPtr.Zero) { try { UnhookWinEvent(fgHook); } catch { } fgHook = IntPtr.Zero; fgProc = null; }
-                if (hwndSource != null) {
-                    try { hwndSource.RemoveHook(WndProc); } catch { }
-                    hwndSource = null;
-                }
-            };
-            Deactivated += delegate { DoTopmost(); };
-
+            hostThreadHwnd = ownerLoopHwnd;
+            if (E.S.OverlayX >= 0) left = E.S.OverlayX;
+            if (E.S.OverlayY >= 0) top = E.S.OverlayY;
+            pinned = E.S.OverlayPin;
             SeedSliders();
-            UpdateStatus();
+            UpdateStatusText();
+            EnsureWindow();
+            this.sensors.Updated += OnSensors;
+            E.StateChanged += OnEngineState;
         }
 
-        // ====================================================================
-        // Compact rows
-        // ====================================================================
-
-        StackPanel TelemetryRow(out TextBlock pct, out TextBlock temp, string label) {
-            var row = HRow(8, 3, 8, 2);
-            row.Children.Add(Lbl(label, 28));
-            pct  = Mono("--%",   40, TextAlignment.Right);
-            temp = Mono("--\u00b0C", 46, TextAlignment.Right);
-            row.Children.Add(pct);
-            row.Children.Add(temp);
-            return row;
-        }
-
-        StackPanel FanCompactRow() {
-            var row = HRow(8, 2, 8, 3);
-            row.Children.Add(Lbl("FAN", 28));
-            fanCompact = Mono("-- RPM", 100, TextAlignment.Right);
-            row.Children.Add(fanCompact);
-            return row;
-        }
-
-        // ====================================================================
-        // Toggle button
-        // ====================================================================
-
-        UIElement ToggleButton() {
-            fanToggleBtn = new Border {
-                Background   = BtnBgBrush,
-                CornerRadius = new CornerRadius(3),
-                Padding      = new Thickness(0, 3, 0, 3),
-                Margin       = new Thickness(8, 3, 8, 4),
-                Cursor       = Cursors.Hand
-            };
-            fanToggleBtn.Child = Bold("FAN CONTROLS \u25be", 10, HorizontalAlignment.Center);
-            fanToggleBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; TogglePanel(); };
-            return fanToggleBtn;
-        }
-
-        void TogglePanel() {
-            fanPanelOpen        = !fanPanelOpen;
-            fanPanel.Visibility = fanPanelOpen ? Visibility.Visible : Visibility.Collapsed;
-            ((TextBlock)fanToggleBtn.Child).Text = fanPanelOpen ? "FAN CONTROLS \u25b4" : "FAN CONTROLS \u25be";
-        }
-
-        // ====================================================================
-        // Expanded fan panel
-        // ====================================================================
-
-        StackPanel BuildFanPanel() {
-            int sMin = E.P.Curve.Floor;
-            int sMax = Math.Max(57, E.P.Curve.Ceiling);
-
-            var panel = new StackPanel { Orientation = Orientation.Vertical };
-
-            panel.Children.Add(new Border { Height = 1, Background = SepBrush, Margin = new Thickness(8, 0, 8, 6) });
-
-            statusTxt = new TextBlock {
-                Foreground    = DimBrush, FontFamily = UiFont, FontSize = 10,
-                TextWrapping  = TextWrapping.Wrap,
-                Margin        = new Thickness(8, 0, 8, 4),
-                TextAlignment = TextAlignment.Center
-            };
-            panel.Children.Add(statusTxt);
-
-            sl1 = new Slider(); targetTxt1 = new TextBlock(); actualTxt1 = new TextBlock();
-            panel.Children.Add(FanSection("CPU FAN", sl1, targetTxt1, actualTxt1, sMin, sMax));
-
-            sl2 = new Slider(); targetTxt2 = new TextBlock(); actualTxt2 = new TextBlock();
-            gpu2Row = FanSection("GPU FAN", sl2, targetTxt2, actualTxt2, sMin, sMax);
-            panel.Children.Add(gpu2Row);
-
-            if (E.FanCount == 1) {
-                gpu2Row.Visibility = Visibility.Collapsed;
-                panel.Children.Add(new TextBlock {
-                    Text = "Single-fan model \u2014 one slider controls it",
-                    Foreground = DimBrush, FontFamily = UiFont, FontSize = 10,
-                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 4)
-                });
+        void EnsureWindow() {
+            if (hwnd != IntPtr.Zero) return;
+            wndProc = WndProc;
+            IntPtr hInst = Win32Hud.GetModuleHandleW(null);
+            if (regClass == 0) {
+                var wc = new Win32Hud.WNDCLASSEXW {
+                    cbSize = (uint)Marshal.SizeOf(typeof(Win32Hud.WNDCLASSEXW)),
+                    lpfnWndProc = wndProc,
+                    hInstance = hInst,
+                    lpszClassName = "OmiNativeOverlay"
+                };
+                regClass = Win32Hud.RegisterClassExW(ref wc);
             }
+            int ex = Win32Hud.WS_EX_LAYERED | Win32Hud.WS_EX_TOOLWINDOW | Win32Hud.WS_EX_NOACTIVATE | (pinned ? Win32Hud.WS_EX_TOPMOST : 0);
+            hwnd = Win32Hud.CreateWindowExW(ex, "OmiNativeOverlay", "OMI Overlay", Win32Hud.WS_POPUP, left, top, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+            fgProc = OnForegroundChanged;
+            try { fgHook = Win32Hud.SetWinEventHook(Win32Hud.EVENT_SYSTEM_FOREGROUND, Win32Hud.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, fgProc, 0, 0, Win32Hud.WINEVENT_OUTOFCONTEXT); } catch { }
+            Win32Hud.SetTimer(hwnd, new IntPtr(1), 1000, IntPtr.Zero);
+            ApplyPin(E.S.OverlayPin);
+        }
 
-            if (E.S.ModeIndex == 0) {
-                panel.Children.Add(new TextBlock {
-                    Text = "Eco: Auto fans stop below 50\u00b0C. Manual overrides this.",
-                    Foreground = WarnBrush, FontFamily = UiFont, FontSize = 10,
-                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 4)
-                });
+        public void Show() {
+            if (hwnd == IntPtr.Zero) EnsureWindow();
+            visible = true;
+            Paint();
+            Win32Hud.ShowWindow(hwnd, 8); // SW_SHOWNA
+            DoTopmost();
+        }
+
+        public void Close() {
+            isClosing = true;
+            visible = false;
+            try { sensors.Updated -= OnSensors; } catch { }
+            try { E.StateChanged -= OnEngineState; } catch { }
+            if (fgHook != IntPtr.Zero) { try { Win32Hud.UnhookWinEvent(fgHook); } catch { } fgHook = IntPtr.Zero; fgProc = null; }
+            if (hwnd != IntPtr.Zero) {
+                try { Win32Hud.KillTimer(hwnd, new IntPtr(1)); } catch { }
+                try { Win32Hud.DestroyWindow(hwnd); } catch { }
+                hwnd = IntPtr.Zero;
             }
-
-            var btnRow = new StackPanel {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 4, 0, 6)
-            };
-            btnRow.Children.Add(ActionBtn("Apply", OnApply));
-            btnRow.Children.Add(ActionBtn("Auto",  OnAuto));
-            btnRow.Children.Add(ActionBtn("5700 RPM", On5700Rpm));
-            panel.Children.Add(btnRow);
-
-            return panel;
         }
-
-        StackPanel FanSection(string label, Slider sl, TextBlock target, TextBlock actual, int sMin, int sMax) {
-            var section = new StackPanel { Margin = new Thickness(8, 0, 8, 6) };
-
-            var header = HRow(0, 0, 0, 2);
-            header.Children.Add(Bold(label, 10, HorizontalAlignment.Left));
-            target.Foreground = Brushes.White; target.FontFamily = MonoFont;
-            target.FontSize = 10; target.Margin = new Thickness(8, 0, 0, 0);
-            header.Children.Add(target);
-            section.Children.Add(header);
-
-            sl.Minimum = sMin; sl.Maximum = sMax;
-            sl.IsSnapToTickEnabled = true; sl.TickFrequency = 1;
-            sl.Focusable = false; sl.Margin = new Thickness(0, 0, 0, 2);
-            sl.Tag = AccentBrush;
-            sl.Template = SliderTemplate(AccentBrush);
-            sl.ValueChanged += OnSliderMoved;
-            section.Children.Add(sl);
-
-            var actualRow = HRow(0, 0, 0, 0);
-            actualRow.Children.Add(Lbl("Actual:", 40));
-            actual.Foreground = Brushes.White; actual.FontFamily = MonoFont;
-            actual.FontSize = 10; actual.Text = "--"; actual.Margin = new Thickness(4, 0, 0, 0);
-            actualRow.Children.Add(actual);
-            section.Children.Add(actualRow);
-
-            return section;
-        }
-
-        void OnSliderMoved(object sender, RoutedPropertyChangedEventArgs<double> e) {
-            if (sl1 != null && targetTxt1 != null) targetTxt1.Text = LevelStr((int)sl1.Value);
-            if (sl2 != null && targetTxt2 != null) targetTxt2.Text = LevelStr((int)sl2.Value);
-        }
-
-        // ====================================================================
-        // Apply / Auto (run on Task.Run from ActionBtn)
-        // ====================================================================
-
-        void OnApply() {
-            if (E.ReadOnly) { SetStatus("Read-only: board not recognised by OMI", WarnBrush); return; }
-            if (!E.CanSetFanLevels) { SetStatus("Fan level writes refused by this firmware", WarnBrush); return; }
-            int maxLvl = Math.Max(57, E.P.Curve.Ceiling);
-            int v1 = (int)sl1.Value, v2 = (int)sl2.Value;
-            int f1 = (v1 <= 0 ? 0 : Math.Max(E.P.Curve.Floor, Math.Min(maxLvl, v1)));
-            int f2 = (E.FanCount == 1) ? f1 : (v2 <= 0 ? 0 : Math.Max(E.P.Curve.Floor, Math.Min(maxLvl, v2)));
-            System.Threading.Tasks.Task.Run(delegate { E.SetFan(FanMode.Manual, f1, f2, false); });
-        }
-
-        void OnAuto() {
-            System.Threading.Tasks.Task.Run(delegate { E.SetFan(FanMode.Auto, E.S.Fan1, E.S.Fan2, false); });
-        }
-
-        void On5700Rpm() {
-            if (E.ReadOnly) { SetStatus("Read-only: board not recognised by OMI", WarnBrush); return; }
-            if (!E.CanSetFanLevels) { SetStatus("Fan level writes refused by this firmware", WarnBrush); return; }
-            if (!E.S.EmeConfirmed) {
-                var res = MessageBox.Show(
-                    "Unleashed Mode enables full manual fan control and maximum 5,700 RPM speeds, including on battery power.\n\n" +
-                    "• High fan speeds on battery will increase power consumption and reduce battery runtime.\n" +
-                    "• Fan noise will increase accordingly.\n" +
-                    "• Hardware thermal safeguards remain active.\n\n" +
-                    "Do you wish to enable 5700 RPM (Unleashed) mode?",
-                    "Enable 5700 RPM Fans (Unleashed)?",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-                if (res != MessageBoxResult.Yes) return;
-                E.S.EmeConfirmed = true;
-                E.S.Save();
-            }
-            System.Threading.Tasks.Task.Run(delegate {
-                if (!E.IsEme) E.SetMode(3, false);
-                E.SetFan(FanMode.Manual, 57, 57, false);
-            });
-        }
-
-        // ====================================================================
-        // Public: actual fan RPM update (called from main window hardware loop)
-        // ====================================================================
 
         public void UpdateFans(int[] f) {
-            Dispatcher.BeginInvoke((Action)delegate {
-                if (f == null || f.Length == 0) return;
-                bool dual = (E.FanCount != 1) && f.Length > 1;
-                string s1 = FmtActual(f[0]);
-                string s2 = dual ? FmtActual(f[1]) : null;
-                fanCompact.Text = s2 != null ? s1 + " / " + s2 + " RPM" : s1 + " RPM";
-                string unit = E.P.RpmPerLevel > 0 ? " RPM" : "% top";
-                if (actualTxt1 != null) actualTxt1.Text = s1 + unit;
-                if (actualTxt2 != null) actualTxt2.Text = (s2 ?? "--") + unit;
-            });
+            if (f == null || f.Length == 0 || isClosing) return;
+            bool dual = (E.FanCount != 1) && f.Length > 1;
+            string s1 = FmtActual(f[0]);
+            string s2 = dual ? FmtActual(f[1]) : null;
+            fanCompact = s2 != null ? s1 + " / " + s2 + " RPM" : s1 + " RPM";
+            string unit = E.P.RpmPerLevel > 0 ? " RPM" : "% top";
+            actual1 = s1 + unit;
+            actual2 = (s2 ?? "--") + unit;
+            RequestRepaint();
         }
 
         string FmtActual(int level) {
@@ -368,195 +203,334 @@ namespace Ohman {
             return E.P.RpmPerLevel > 0 ? (level * E.P.RpmPerLevel).ToString() : E.Percent(level).TrimEnd('%');
         }
 
-        // ====================================================================
-        // Engine state change
-        // ====================================================================
+        void OnSensors(SensorSnapshot s) {
+            if (isClosing) return;
+            cpuPct = (!double.IsNaN(s.CpuLoad) && s.CpuLoad >= 0 ? ((int)Math.Round(s.CpuLoad)).ToString() : "--") + "%";
+            cpuTemp = (!double.IsNaN(s.CpuTemp) ? ((int)Math.Round(s.CpuTemp)).ToString() : "--") + "\u00b0C";
+            gpuPct = (!double.IsNaN(s.GpuLoad) && s.GpuLoad >= 0 ? ((int)Math.Round(s.GpuLoad)).ToString() : "--") + "%";
+            gpuTemp = (!double.IsNaN(s.GpuTemp) ? ((int)Math.Round(s.GpuTemp)).ToString() : "--") + "\u00b0C";
+            RequestRepaint();
+        }
 
         void OnEngineState() {
-            Dispatcher.BeginInvoke((Action)delegate {
-                UpdateStatus();
-                if ((E.GuardActive || E.Emergency71Active) && !fanPanelOpen) {
-                    fanPanelOpen = true;
-                    fanPanel.Visibility = Visibility.Visible;
-                    ((TextBlock)fanToggleBtn.Child).Text = "FAN CONTROLS \u25b4";
-                }
-                SeedSliders();
-                EnsureTopmostIfNeeded();
-            });
+            if (isClosing) return;
+            UpdateStatusText();
+            if ((E.GuardActive || E.Emergency71Active) && !fanPanelOpen) fanPanelOpen = true;
+            SeedSliders();
+            RequestRepaint();
         }
 
-        // ====================================================================
-        // Sensor snapshot
-        // ====================================================================
-
-        void OnSensors(SensorSnapshot s) {
-            Dispatcher.BeginInvoke((Action)delegate {
-                cpuPct.Text  = (!double.IsNaN(s.CpuLoad) && s.CpuLoad >= 0 ? ((int)Math.Round(s.CpuLoad)).ToString() : "--") + "%";
-                cpuTemp.Text = (!double.IsNaN(s.CpuTemp) ? ((int)Math.Round(s.CpuTemp)).ToString() : "--") + "\u00b0C";
-                gpuPct.Text  = (!double.IsNaN(s.GpuLoad) && s.GpuLoad >= 0 ? ((int)Math.Round(s.GpuLoad)).ToString() : "--") + "%";
-                gpuTemp.Text = (!double.IsNaN(s.GpuTemp) ? ((int)Math.Round(s.GpuTemp)).ToString() : "--") + "\u00b0C";
-            });
+        void RequestRepaint() {
+            if (hwnd != IntPtr.Zero && visible && !isClosing) Win32Hud.PostMessageW(hwnd, WM_APP_REPAINT, IntPtr.Zero, IntPtr.Zero);
         }
-
-        // ====================================================================
-        // Status line
-        // ====================================================================
-
-        void UpdateStatus() {
-            if (statusTxt == null) return;
-            string txt; Brush col;
-            if      (E.Emergency71Active || E.GuardActive) { txt = "Thermal guard \u2014 max fan forced"; col = WarnBrush; }
-            else if (E.ReadOnly)           { txt = "Read-only \u2014 board not recognised";       col = WarnBrush; }
-            else if (!E.CanSetFanLevels)   { txt = "Firmware refuses fan-level writes";           col = WarnBrush; }
-            else switch (E.S.Fan) {
-                case FanMode.Turbo6200: txt = "Heat Wipe (6200 RPM)"; col = AccentBrush; break;
-                case FanMode.Manual: txt = (E.S.Fan1 >= 57 || E.S.Fan2 >= 57) ? "5700 RPM Turbo Fans" : "Manual \u2014 levels held by engine"; col = AccentBrush; break;
-                case FanMode.Max:    txt = "Max fan";                             col = WarnBrush;   break;
-                case FanMode.Custom: txt = "Custom curve";                        col = DimBrush;    break;
-                default:             txt = "Auto (firmware curve)";               col = DimBrush;    break;
-            }
-            statusTxt.Text = txt; statusTxt.Foreground = col;
-        }
-
-        void SetStatus(string txt, Brush col) {
-            Dispatcher.BeginInvoke((Action)delegate { if (statusTxt != null) { statusTxt.Text = txt; statusTxt.Foreground = col; } });
-        }
-
-        // ====================================================================
-        // Slider seeding (no hardware write)
-        // ====================================================================
 
         void SeedSliders() {
-            if (sl1 == null) return;
-            int floor = E.P.Curve.Floor, ceiling = E.IsEme ? Math.Max(57, E.P.Curve.Ceiling) : E.P.Curve.Ceiling;
-            sl1.Minimum = floor; sl1.Maximum = ceiling;
-            sl2.Minimum = floor; sl2.Maximum = ceiling;
-            int f1 = Clamp(E.S.Fan1 > 0 ? E.S.Fan1 : floor, floor, ceiling);
-            int f2 = Clamp(E.S.Fan2 > 0 ? E.S.Fan2 : floor, floor, ceiling);
-            sl1.Value = f1; sl2.Value = f2;   // ValueChanged fires OnSliderMoved which updates labels
+            slMin = E.P != null && E.P.Curve != null ? E.P.Curve.Floor : 18;
+            int ceil = E.P != null && E.P.Curve != null ? E.P.Curve.Ceiling : 57;
+            slMax = E.IsEme ? Math.Max(57, ceil) : ceil;
+            if (activeDragMode == 0) {
+                sl1Val = Clamp(E.S.Fan1 > 0 ? E.S.Fan1 : slMin, slMin, slMax);
+                sl2Val = Clamp(E.S.Fan2 > 0 ? E.S.Fan2 : slMin, slMin, slMax);
+            }
         }
-
         static int Clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-        string LevelStr(int level) { return level < 0 ? "--" : E.Rpm(level); }
-
-        // ====================================================================
-        // Drag
-        // ====================================================================
-
-        void OnDrag(object sender, MouseButtonEventArgs e) {
-            if (e.Handled) return;
-            try { DragMove(); } catch { }
-            E.S.OverlayX = (int)Left; E.S.OverlayY = (int)Top; E.S.Save();
-            DoTopmost();
+        void UpdateStatusText() {
+            if (E.Emergency71Active || E.GuardActive) { statusText = "Thermal guard \u2014 max fan"; statusColor = ColWarn; }
+            else if (E.ReadOnly) { statusText = "Read-only board"; statusColor = ColWarn; }
+            else if (!E.CanSetFanLevels) { statusText = "Fan writes unsupported"; statusColor = ColWarn; }
+            else switch (E.S.Fan) {
+                case FanMode.Turbo6200: statusText = "Heat Wipe (6200 RPM)"; statusColor = ColAccent; break;
+                case FanMode.Manual: statusText = (E.S.Fan1 >= 57 || E.S.Fan2 >= 57) ? "5700 RPM Turbo" : "Manual \u2014 levels held"; statusColor = ColAccent; break;
+                case FanMode.Max: statusText = "Max fan"; statusColor = ColWarn; break;
+                case FanMode.Custom: statusText = "Custom curve"; statusColor = ColDim; break;
+                default: statusText = "Auto (firmware curve)"; statusColor = ColDim; break;
+            }
         }
-
-        // ====================================================================
-        // Always-on-top
-        // ====================================================================
 
         public void ApplyPin(bool pin) {
-            pinned = pin; base.Topmost = pin;
-            if (zGuardTimer != null) { if (pin) zGuardTimer.Start(); else zGuardTimer.Stop(); }
+            pinned = pin;
             if (hwnd != IntPtr.Zero && !isClosing)
-                SetWindowPos(hwnd, pin ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                Win32Hud.SetWindowPos(hwnd, pin ? Win32Hud.HWND_TOPMOST : Win32Hud.HWND_NOTOPMOST, 0, 0, 0, 0, Win32Hud.SWP_NOMOVE | Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOACTIVATE);
         }
-
         void DoTopmost() {
             if (pinned && hwnd != IntPtr.Zero && !isClosing)
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                Win32Hud.SetWindowPos(hwnd, Win32Hud.HWND_TOPMOST, 0, 0, 0, 0, Win32Hud.SWP_NOMOVE | Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOACTIVATE);
         }
-
         void OnForegroundChanged(IntPtr hWinEventHook, uint eventType, IntPtr fgHwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime) {
-            if (pinned && !isClosing && fgHwnd != hwnd) DoTopmost();
+            if (pinned && visible && !isClosing && fgHwnd != hwnd) DoTopmost();
         }
-
         void EnsureTopmostIfNeeded() {
-            if (!pinned || hwnd == IntPtr.Zero || isClosing) return;
-            // Only call SetWindowPos when a visible topmost window (e.g. borderless/fullscreen game) jumped above us in Z-order
-            if ((GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) { DoTopmost(); return; }
-            IntPtr prev = GetWindow(hwnd, GW_HWNDPREV);
+            if (!pinned || hwnd == IntPtr.Zero || isClosing || !visible) return;
+            if ((Win32Hud.GetWindowLong(hwnd, -20) & Win32Hud.WS_EX_TOPMOST) == 0) { DoTopmost(); return; }
+            IntPtr prev = Win32Hud.GetWindow(hwnd, Win32Hud.GW_HWNDPREV);
             while (prev != IntPtr.Zero) {
-                if ((GetWindowLong(prev, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) break;
-                if (IsWindowVisible(prev)) { DoTopmost(); break; }
-                prev = GetWindow(prev, GW_HWNDPREV);
+                if ((Win32Hud.GetWindowLong(prev, -20) & Win32Hud.WS_EX_TOPMOST) == 0) break;
+                if (Win32Hud.IsWindowVisible(prev)) { DoTopmost(); break; }
+                prev = Win32Hud.GetWindow(prev, Win32Hud.GW_HWNDPREV);
             }
         }
 
-        IntPtr WndProc(IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) {
-            if (msg == WM_MOUSEACTIVATE) {
-                handled = true;
-                return (IntPtr)MA_NOACTIVATE;
+        void Paint() {
+            if (hwnd == IntPtr.Zero || !visible) return;
+            bool dualFan = E.FanCount != 1;
+            int w = 186;
+            int h = fanPanelOpen ? (dualFan ? 248 : 196) + (E.S.ModeIndex == 0 ? 22 : 0) : 92;
+            width = w; height = h;
+
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+            using (var g = Graphics.FromImage(bmp)) {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.Clear(Color.Transparent);
+
+                using (var bgPath = Win32Hud.RoundedRect(0.5f, 0.5f, w - 1.5f, h - 1.5f, 6f))
+                using (var bgBrush = new SolidBrush(ColBg))
+                using (var borderPen = new Pen(ColBorder, 1f)) {
+                    g.FillPath(bgBrush, bgPath);
+                    g.DrawPath(borderPen, bgPath);
+                }
+
+                using (var dimBrush = new SolidBrush(ColDim))
+                using (var whiteBrush = new SolidBrush(Color.White))
+                using (var statBrush = new SolidBrush(statusColor))
+                using (var btnBrush = new SolidBrush(ColBtn))
+                using (var accBrush = new SolidBrush(ColAccent))
+                using (var trackBrush = new SolidBrush(Color.FromArgb(80, 255, 255, 255)))
+                using (var sfRight = new StringFormat { Alignment = StringAlignment.Far })
+                using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
+                    g.DrawString("CPU", FontUi, dimBrush, 10, 8);
+                    g.DrawString(cpuPct, FontMono, whiteBrush, new RectangleF(44, 7, 46, 18), sfRight);
+                    g.DrawString(cpuTemp, FontMono, whiteBrush, new RectangleF(94, 7, 80, 18), sfRight);
+
+                    g.DrawString("GPU", FontUi, dimBrush, 10, 28);
+                    g.DrawString(gpuPct, FontMono, whiteBrush, new RectangleF(44, 27, 46, 18), sfRight);
+                    g.DrawString(gpuTemp, FontMono, whiteBrush, new RectangleF(94, 27, 80, 18), sfRight);
+
+                    g.DrawString("FAN", FontUi, dimBrush, 10, 48);
+                    g.DrawString(fanCompact, FontMono, whiteBrush, new RectangleF(44, 47, 130, 18), sfRight);
+
+                    rcToggle = new Rectangle(10, 68, w - 20, 18);
+                    using (var tp = Win32Hud.RoundedRect(rcToggle.X, rcToggle.Y, rcToggle.Width, rcToggle.Height, 3f)) g.FillPath(btnBrush, tp);
+                    g.DrawString(fanPanelOpen ? "FAN CONTROLS \u25b4" : "FAN CONTROLS \u25be", FontBold, whiteBrush, rcToggle, sfCenter);
+
+                    if (fanPanelOpen) {
+                        int y = 92;
+                        using (var sp = new Pen(ColSep, 1f)) g.DrawLine(sp, 10, y, w - 10, y);
+                        y += 5;
+                        g.DrawString(statusText, FontUi, statBrush, new RectangleF(10, y, w - 20, 16), sfCenter);
+                        y += 20;
+
+                        rcSl1 = DrawSliderSection(g, "CPU FAN", sl1Val, actual1, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
+                        y += 52;
+                        if (dualFan) {
+                            rcSl2 = DrawSliderSection(g, "GPU FAN", sl2Val, actual2, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
+                            y += 52;
+                        } else {
+                            rcSl2 = Rectangle.Empty;
+                        }
+                        if (E.S.ModeIndex == 0) {
+                            using (var wb = new SolidBrush(ColWarn)) g.DrawString("Eco: fans off <50\u00b0C unless Manual", FontUi, wb, new RectangleF(8, y, w - 16, 18), sfCenter);
+                            y += 20;
+                        }
+                        y += 4;
+                        rcApply = new Rectangle(10, y, 48, 22);
+                        rcAuto = new Rectangle(62, y, 46, 22);
+                        rc5700 = new Rectangle(112, y, 64, 22);
+                        foreach (var pair in new[] { Tuple.Create(rcApply, "Apply"), Tuple.Create(rcAuto, "Auto"), Tuple.Create(rc5700, "5700 RPM") }) {
+                            using (var bp = Win32Hud.RoundedRect(pair.Item1.X, pair.Item1.Y, pair.Item1.Width, pair.Item1.Height, 3f)) g.FillPath(btnBrush, bp);
+                            g.DrawString(pair.Item2, FontBold, whiteBrush, pair.Item1, sfCenter);
+                        }
+                    } else {
+                        rcSl1 = rcSl2 = rcApply = rcAuto = rc5700 = Rectangle.Empty;
+                    }
+                }
+                Win32Hud.BlitLayered(hwnd, bmp, left, top, 255);
             }
-            if (msg == WM_WINDOWPOSCHANGING && pinned && !isClosing) {
+        }
+
+        Rectangle DrawSliderSection(Graphics g, string label, int val, string actText, int y, int w, Brush whiteBrush, Brush dimBrush, Brush accBrush, Brush trackBrush, StringFormat sfRight) {
+            g.DrawString(label, FontBold, whiteBrush, 10, y);
+            g.DrawString(E.Rpm(val), FontMonoSmall, whiteBrush, new RectangleF(70, y, w - 80, 15), sfRight);
+            Rectangle track = new Rectangle(10, y + 17, w - 20, 14);
+            int ty = track.Y + 6;
+            g.FillRectangle(trackBrush, track.X + 5, ty, track.Width - 10, 2);
+            double frac = slMax > slMin ? (val - slMin) / (double)(slMax - slMin) : 0;
+            frac = Math.Max(0, Math.Min(1, frac));
+            int fillW = (int)Math.Round(frac * (track.Width - 10));
+            g.FillRectangle(accBrush, track.X + 5, ty, fillW, 2);
+            int cx = track.X + 5 + fillW;
+            g.FillEllipse(accBrush, cx - 5, ty - 4, 10, 10);
+            g.DrawString("Actual: " + actText, FontUi, dimBrush, 10, y + 32);
+            return track;
+        }
+
+        void SetSliderFromX(Rectangle rc, int mx, ref int val) {
+            double frac = (mx - (rc.X + 5)) / (double)Math.Max(1, rc.Width - 10);
+            frac = Math.Max(0, Math.Min(1, frac));
+            val = slMin + (int)Math.Round(frac * (slMax - slMin));
+            Paint();
+        }
+
+        void OnApply() {
+            if (E.ReadOnly || !E.CanSetFanLevels) return;
+            int maxLvl = Math.Max(57, E.P.Curve.Ceiling);
+            int f1 = sl1Val <= 0 ? 0 : Clamp(sl1Val, slMin, maxLvl);
+            int f2 = (E.FanCount == 1) ? f1 : (sl2Val <= 0 ? 0 : Clamp(sl2Val, slMin, maxLvl));
+            ThreadPool.QueueUserWorkItem(delegate { E.SetFan(FanMode.Manual, f1, f2, false); });
+        }
+        void OnAuto() { ThreadPool.QueueUserWorkItem(delegate { E.SetFan(FanMode.Auto, E.S.Fan1, E.S.Fan2, false); }); }
+        void On5700Rpm() {
+            if (E.ReadOnly || !E.CanSetFanLevels) return;
+            if (!E.S.EmeConfirmed) {
+                int r = Win32Hud.MessageBoxW(IntPtr.Zero,
+                    "Unleashed Mode enables full manual fan control and maximum 5,700 RPM speeds, including on battery power.\n\nDo you wish to enable 5700 RPM (Unleashed) mode?",
+                    "Enable 5700 RPM Fans (Unleashed)?", 0x00000034); // MB_YESNO | MB_ICONWARNING
+                if (r != 6) return; // IDYES
+                E.S.EmeConfirmed = true;
+                E.S.Save();
+            }
+            ThreadPool.QueueUserWorkItem(delegate { if (!E.IsEme) E.SetMode(3, false); E.SetFan(FanMode.Manual, 57, 57, false); });
+        }
+
+        IntPtr WndProc(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam) {
+            if (msg == Win32Hud.WM_MOUSEACTIVATE) return new IntPtr(Win32Hud.MA_NOACTIVATE);
+            if (msg == WM_APP_REPAINT) { Paint(); return IntPtr.Zero; }
+            if (msg == Win32Hud.WM_TIMER) { EnsureTopmostIfNeeded(); return IntPtr.Zero; }
+            if (msg == Win32Hud.WM_WINDOWPOSCHANGING && pinned && !isClosing) {
                 try {
-                    var wp = (WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(WINDOWPOS));
-                    if (wp.hwndInsertAfter != HWND_TOPMOST) {
-                        wp.hwndInsertAfter = HWND_TOPMOST;
-                        wp.flags &= ~SWP_NOZORDER;
+                    var wp = (Win32Hud.WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(Win32Hud.WINDOWPOS));
+                    if (wp.hwndInsertAfter != Win32Hud.HWND_TOPMOST) {
+                        wp.hwndInsertAfter = Win32Hud.HWND_TOPMOST;
+                        wp.flags &= ~Win32Hud.SWP_NOZORDER;
                         Marshal.StructureToPtr(wp, lParam, false);
                     }
                 } catch { }
             }
-            return IntPtr.Zero;
+            if (msg == Win32Hud.WM_LBUTTONDOWN) {
+                int mx = (short)(lParam.ToInt64() & 0xFFFF);
+                int my = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                if (rcToggle.Contains(mx, my)) { fanPanelOpen = !fanPanelOpen; Paint(); return IntPtr.Zero; }
+                if (rcApply.Contains(mx, my)) { OnApply(); return IntPtr.Zero; }
+                if (rcAuto.Contains(mx, my)) { OnAuto(); return IntPtr.Zero; }
+                if (rc5700.Contains(mx, my)) { On5700Rpm(); return IntPtr.Zero; }
+                if (rcSl1.Contains(mx, my)) { activeDragMode = 2; Win32Hud.SetCapture(h); SetSliderFromX(rcSl1, mx, ref sl1Val); return IntPtr.Zero; }
+                if (rcSl2.Contains(mx, my)) { activeDragMode = 3; Win32Hud.SetCapture(h); SetSliderFromX(rcSl2, mx, ref sl2Val); return IntPtr.Zero; }
+                Win32Hud.POINT pt;
+                if (Win32Hud.GetCursorPos(out pt)) {
+                    activeDragMode = 1;
+                    dragStartX = pt.X; dragStartY = pt.Y; winStartX = left; winStartY = top;
+                    Win32Hud.SetCapture(h);
+                }
+                return IntPtr.Zero;
+            }
+            if (msg == Win32Hud.WM_MOUSEMOVE && activeDragMode != 0) {
+                if (activeDragMode == 1) {
+                    Win32Hud.POINT pt;
+                    if (Win32Hud.GetCursorPos(out pt)) {
+                        left = winStartX + (pt.X - dragStartX);
+                        top = winStartY + (pt.Y - dragStartY);
+                        Win32Hud.SetWindowPos(h, IntPtr.Zero, left, top, 0, 0, Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOZORDER | Win32Hud.SWP_NOACTIVATE);
+                    }
+                } else if (activeDragMode == 2) SetSliderFromX(rcSl1, (short)(lParam.ToInt64() & 0xFFFF), ref sl1Val);
+                else if (activeDragMode == 3) SetSliderFromX(rcSl2, (short)(lParam.ToInt64() & 0xFFFF), ref sl2Val);
+                return IntPtr.Zero;
+            }
+            if (msg == Win32Hud.WM_LBUTTONUP && activeDragMode != 0) {
+                if (activeDragMode == 1) { E.S.OverlayX = left; E.S.OverlayY = top; E.S.Save(); DoTopmost(); }
+                activeDragMode = 0;
+                Win32Hud.ReleaseCapture();
+                return IntPtr.Zero;
+            }
+            return Win32Hud.DefWindowProcW(h, msg, wParam, lParam);
+        }
+    }
+
+    public sealed class NativeOsd {
+        IntPtr hwnd;
+        Win32Hud.WndProcDelegate wndProc;
+        static ushort regClass;
+        DateTime hideAt = DateTime.MinValue;
+        string title = "", detail = "";
+        Color accent = Color.FromArgb(227, 38, 54);
+        static readonly Font FontTitle = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        static readonly Font FontSub = new Font("Segoe UI", 9.0f, FontStyle.Regular);
+
+        public void Flash(string t, string d, Color c, int durationMs = 1400) {
+            EnsureWindow();
+            title = t ?? ""; detail = d ?? ""; accent = c;
+            hideAt = DateTime.Now.AddMilliseconds(durationMs > 0 ? durationMs : 1400);
+            Paint();
+            Win32Hud.ShowWindow(hwnd, 8); // SW_SHOWNA
+            Win32Hud.SetWindowPos(hwnd, Win32Hud.HWND_TOPMOST, 0, 0, 0, 0, Win32Hud.SWP_NOMOVE | Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOACTIVATE);
+            Win32Hud.SetTimer(hwnd, new IntPtr(1), 100, IntPtr.Zero);
         }
 
-        // ====================================================================
-        // Widget helpers
-        // ====================================================================
-
-        static StackPanel HRow(double l, double t, double r, double b) {
-            return new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(l, t, r, b) };
-        }
-        static TextBlock Lbl(string text, double width) {
-            return new TextBlock { Text = text, Foreground = DimBrush, Width = width, FontFamily = UiFont, FontSize = 12 };
-        }
-        static TextBlock Bold(string text, double size, HorizontalAlignment ha) {
-            return new TextBlock { Text = text, Foreground = Brushes.White, FontFamily = UiFont, FontSize = size, FontWeight = FontWeights.Bold, HorizontalAlignment = ha };
-        }
-        static TextBlock Mono(string text, double width, TextAlignment align) {
-            return new TextBlock { Text = text, Foreground = Brushes.White, FontFamily = MonoFont, FontSize = 13, Width = width, TextAlignment = align };
-        }
-        Border ActionBtn(string label, Action action) {
-            var bdr = new Border {
-                Background = BtnBgBrush, CornerRadius = new CornerRadius(3),
-                Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(4, 0, 4, 0), Cursor = Cursors.Hand
-            };
-            bdr.Child = new TextBlock { Text = label, Foreground = Brushes.White, FontFamily = UiFont, FontSize = 10, FontWeight = FontWeights.Bold };
-            bdr.MouseLeftButtonDown += (s, e) => { e.Handled = true; action(); };
-            return bdr;
+        void EnsureWindow() {
+            if (hwnd != IntPtr.Zero) return;
+            wndProc = WndProc;
+            IntPtr hInst = Win32Hud.GetModuleHandleW(null);
+            if (regClass == 0) {
+                var wc = new Win32Hud.WNDCLASSEXW {
+                    cbSize = (uint)Marshal.SizeOf(typeof(Win32Hud.WNDCLASSEXW)),
+                    lpfnWndProc = wndProc, hInstance = hInst, lpszClassName = "OmiNativeOsd"
+                };
+                regClass = Win32Hud.RegisterClassExW(ref wc);
+            }
+            int ex = Win32Hud.WS_EX_LAYERED | Win32Hud.WS_EX_TOOLWINDOW | Win32Hud.WS_EX_NOACTIVATE | Win32Hud.WS_EX_TRANSPARENT | Win32Hud.WS_EX_TOPMOST;
+            hwnd = Win32Hud.CreateWindowExW(ex, "OmiNativeOsd", "", Win32Hud.WS_POPUP, 0, 0, 260, 56, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
         }
 
-        // ====================================================================
-        // Slider template
-        // ====================================================================
+        void Paint() {
+            bool hasSub = !string.IsNullOrEmpty(detail);
+            int w, h;
+            using (var tmp = new Bitmap(1, 1))
+            using (var mg = Graphics.FromImage(tmp)) {
+                int tw = (int)Math.Ceiling(mg.MeasureString(title, FontTitle).Width);
+                int sw = hasSub ? (int)Math.Ceiling(mg.MeasureString(detail, FontSub).Width) : 0;
+                w = Math.Max(180, Math.Min(480, Math.Max(tw, sw) + 54));
+                h = hasSub ? 58 : 40;
+            }
+            var wa = new Win32Hud.RECT();
+            Win32Hud.SystemParametersInfoW(Win32Hud.SPI_GETWORKAREA, 0, ref wa, 0);
+            int x = wa.Left + ((wa.Right - wa.Left) - w) / 2;
+            int y = wa.Bottom - h - 72;
 
-        static ControlTemplate SliderTemplate(Brush accent) {
-            string xaml =
-                "<ControlTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
-                "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" TargetType=\"Slider\">" +
-                "  <Grid Height=\"16\" Background=\"Transparent\">" +
-                "    <Border Height=\"2\" Background=\"#50FFFFFF\" VerticalAlignment=\"Center\" Margin=\"6,0\"/>" +
-                "    <Track x:Name=\"PART_Track\" VerticalAlignment=\"Center\">" +
-                "      <Track.DecreaseRepeatButton>" +
-                "        <RepeatButton Focusable=\"False\" IsTabStop=\"False\">" +
-                "          <RepeatButton.Template><ControlTemplate TargetType=\"RepeatButton\"><Grid Background=\"Transparent\"><Border Height=\"2\" Background=\"{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}\" VerticalAlignment=\"Center\" Margin=\"6,0,0,0\"/></Grid></ControlTemplate></RepeatButton.Template>" +
-                "        </RepeatButton>" +
-                "      </Track.DecreaseRepeatButton>" +
-                "      <Track.IncreaseRepeatButton>" +
-                "        <RepeatButton Focusable=\"False\" IsTabStop=\"False\">" +
-                "          <RepeatButton.Template><ControlTemplate TargetType=\"RepeatButton\"><Grid Background=\"Transparent\"/></ControlTemplate></RepeatButton.Template>" +
-                "        </RepeatButton>" +
-                "      </Track.IncreaseRepeatButton>" +
-                "      <Track.Thumb>" +
-                "        <Thumb Width=\"12\" Height=\"12\" Focusable=\"False\" Cursor=\"Hand\">" +
-                "          <Thumb.Template><ControlTemplate TargetType=\"Thumb\"><Ellipse Fill=\"{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}\"/></ControlTemplate></Thumb.Template>" +
-                "        </Thumb>" +
-                "      </Track.Thumb>" +
-                "    </Track>" +
-                "  </Grid>" +
-                "</ControlTemplate>";
-            return (ControlTemplate)XamlReader.Parse(xaml);
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+            using (var g = Graphics.FromImage(bmp)) {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.Clear(Color.Transparent);
+                using (var p = Win32Hud.RoundedRect(0.5f, 0.5f, w - 1.5f, h - 1.5f, 12f))
+                using (var bg = new SolidBrush(Color.FromArgb(242, 22, 19, 17)))
+                using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255), 1f)) {
+                    g.FillPath(bg, p); g.DrawPath(pen, p);
+                }
+                using (var acc = new SolidBrush(accent)) g.FillEllipse(acc, 16, (h - 10) / 2f, 10, 10);
+                using (var tb = new SolidBrush(Color.FromArgb(245, 246, 248)))
+                using (var sb = new SolidBrush(Color.FromArgb(148, 163, 184))) {
+                    g.DrawString(title, FontTitle, tb, 36, hasSub ? 10 : 11);
+                    if (hasSub) g.DrawString(detail, FontSub, sb, 36, 30);
+                }
+                Win32Hud.BlitLayered(hwnd, bmp, x, y, 255);
+            }
+        }
+
+        public void Dispose() {
+            if (hwnd != IntPtr.Zero) {
+                try { Win32Hud.KillTimer(hwnd, new IntPtr(1)); } catch { }
+                try { Win32Hud.DestroyWindow(hwnd); } catch { }
+                hwnd = IntPtr.Zero;
+            }
+        }
+
+        IntPtr WndProc(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam) {
+            if (msg == Win32Hud.WM_MOUSEACTIVATE) return new IntPtr(Win32Hud.MA_NOACTIVATE);
+            if (msg == Win32Hud.WM_TIMER && DateTime.Now >= hideAt) {
+                Win32Hud.KillTimer(h, new IntPtr(1));
+                Win32Hud.ShowWindow(h, 0);
+            }
+            return Win32Hud.DefWindowProcW(h, msg, wParam, lParam);
         }
     }
 }

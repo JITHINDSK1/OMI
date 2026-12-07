@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -23,7 +24,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using WPath = System.Windows.Shapes.Path;
-using WF = System.Windows.Forms;
 using SD = System.Drawing;
 
 namespace Ohman {
@@ -33,13 +33,8 @@ namespace Ohman {
         enum Page { Home = 0, Fans = 1, Keyboard = 2, Profiles = 3, Input = 4, Settings = 5 }
         const double RailW = 62, PageW = 980, KbdPageW = 980, SettingsH = 720;
 
-        Osd osd;
         public void Flash(string title, string detail, int modeIndex, int durationMs = 1400) {
-            if (osd == null) osd = new Osd();
-            string[] paths = { LEAF, SCALE, BOLT, BOLT };
-            string iconPath = (modeIndex >= 0 && modeIndex < paths.Length) ? paths[modeIndex] : FAN;
-            Color col = modeIndex == 4 ? Ui.ModeColor(3) : modeIndex >= 0 ? Ui.ModeColor(modeIndex) : Ui.Accent.Color;
-            osd.Flash(title, detail, col, iconPath, durationMs);
+            if (CoreHost.Instance != null) CoreHost.Instance.Flash(title, detail, modeIndex, durationMs);
         }
         const string FAN = "M12 12 C9.6 8.4 8.4 5 10.3 2 C14.6 2.4 15.9 6.6 12 9 M12 12 C15.3 13.2 17.6 16.2 16.6 19.6 C12.5 20.6 9.4 17.6 12 15 M12 12 C11.1 15.4 8 17.8 4.6 16.4 C4 12.2 7.2 9.8 12 9";
         const string LEAF = "M4 20 C4 11 10 4 20 4 C20 13 14 20 4 20 Z M4 20 L13 11";
@@ -162,10 +157,6 @@ namespace Ohman {
         Button btnMinimize, btnMaximize, btnCloseWin;
         Border toast;
         TextBlock txtToast;
-        readonly List<WF.ToolStripMenuItem> trayHz = new List<WF.ToolStripMenuItem>();
-        WF.NotifyIcon tray;
-        readonly WF.ToolStripMenuItem[] trayModes = new WF.ToolStripMenuItem[4];
-        readonly SD.Icon[] icons = new SD.Icon[4];
         readonly BitmapSource[] appIcons = new BitmapSource[4];
         Border emeBadge, emeFanBadge, batteryFanBanner;
         TextBlock txtBatteryFanBanner, txtTableMaxNote;
@@ -176,11 +167,7 @@ namespace Ohman {
         DispatcherTimer uiTimer, fanDebounce, powerDebounce, curveDebounce, learnTimer, toastTimer;
         HwndSource src;
         IntPtr hwnd;
-        bool hotkeysRegistered;
-        bool onBattery;                                    // last known power source; PollRate uses it
-        IntPtr llHook;
-        LowLevelKeyboardProc llProc;
-        bool winOHeld, fnQHeld;
+        bool onBattery;
         bool is5700Active;
         int modeBefore5700 = 1;
         FanMode fanBefore5700 = FanMode.Auto;
@@ -193,41 +180,16 @@ namespace Ohman {
             "Unleashed Mode · Unrestricted battery fan control & max cooling"
         };
 
-        const int WM_HOTKEY = 0x0312, WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
-        const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, MOD_WIN = 8, VK_F11 = 0x7A;   // not F12: Windows reserves it for the debugger
-        const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
-        delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
-        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
-        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
-        [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
-        [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hhk);
-        [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
-        [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);
-        [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string lpModuleName);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr wp, IntPtr lp);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
-        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
-        [DllImport("psapi.dll")] static extern int EmptyWorkingSet(IntPtr hwProc);
-        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-        System.Threading.Timer bgTrimTimer;
         volatile bool windowVisible;
-        bool uiBuilt;
-        bool profileCallbacksWired;
-        readonly ManualResetEvent stopListenEvent = new ManualResetEvent(false);
+        bool uiBuilt, frameCallbackWired, profileCallbacksWired;
 
         public static void TrimMemory() {
-            try {
-                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(2, GCCollectionMode.Forced, true, true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Forced, true, true);
-                IntPtr h = GetCurrentProcess();
-                SetProcessWorkingSetSize(h, (IntPtr)(-1), (IntPtr)(-1));
-                EmptyWorkingSet(h);
-            } catch { }
+            NativeMemory.TrimOsOnly();
         }
 
         public MainWindow(Engine engine, Sensors s, string screenshot, bool settingsOpen)
@@ -251,27 +213,20 @@ namespace Ohman {
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
-            // Always initialize lightweight background services (tray, hotkeys, remapping, profiles) even when started hidden
-            BuildIcons();
-            BuildTray();
-            LoadRemaps();
-            ProfileManager.Instance.Initialize(E, Flash);
-
             if (!startHidden) {
                 EnsureUiBuilt();
             }
 
             E.StateChanged += QueueRefresh;
             E.Toast += delegate(string m, bool err) { Dispatcher.BeginInvoke((Action)delegate { ShowToast(m, err); }); };
-            E.KeyPressed += delegate(KeyAction a) { Dispatcher.BeginInvoke((Action)delegate { OnKey(a); }); };
-            E.AnyKeyEvent += delegate(uint id, uint data) { Dispatcher.BeginInvoke((Action)delegate { if (!E.Learning) UpdateKeyStatus(); }); };
+            E.AnyKeyEvent += delegate(uint id, uint data) { Dispatcher.BeginInvoke((Action)delegate { if (!E.Learning && uiBuilt) UpdateKeyStatus(); }); };
             sensors.Updated += delegate(SensorSnapshot snap) { Dispatcher.BeginInvoke((Action)delegate { OnSensors(snap); }); };
-            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerMode;
 
             SourceInitialized += OnSourceInit;
             Loaded += OnLoaded;
-            Closing += delegate(object o, System.ComponentModel.CancelEventArgs ce) { if (!exiting) { ce.Cancel = true; HideToTray(); } };
-            Application.Current.SessionEnding += delegate { quietExit = true; ExitApp(); };   // logoff/shutdown: leave cleanly, and quietly
+            Closing += delegate(object o, System.ComponentModel.CancelEventArgs ce) {
+                if (!exiting && screenshotPath == null) { ce.Cancel = true; HideToTray(); }
+            };
             StateChanged += delegate {
                 if (WindowState == WindowState.Minimized) {
                     WindowState = WindowState.Normal;
@@ -280,18 +235,17 @@ namespace Ohman {
             };
             IsVisibleChanged += delegate {
                 windowVisible = IsVisible;
+                if (CoreHost.Instance != null) CoreHost.Instance.SetUiVisible(IsVisible);
                 PollRate();
                 if (IsVisible) ReadHardwareAsync();
-                else TrimMemory();
             };
             LocationChanged += delegate { if (IsVisible && WindowState == WindowState.Normal && Left > -30000 && !morphing) { E.S.WinX = (int)Left; E.S.WinY = (int)Top; } };
             KeyDown += delegate(object o, KeyEventArgs ke) { if (ke.Key == Key.Escape && !(Keyboard.FocusedElement is TextBox)) HideToTray(); };
 
-            // Only drives things you can see, so it runs only while you can see them (PollRate starts and stops it).
             uiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             uiTimer.Tick += delegate {
                 ReadHardwareAsync();
-                if (IsVisible) {
+                if (IsVisible && uiBuilt) {
                     UpdateFooter();
                     if (cur == Page.Fans) {
                         if (E.S.Fan == FanMode.Max) UpdateMaxBlock();
@@ -300,26 +254,11 @@ namespace Ohman {
                 }
             };
             PollRate();
-            UpdateOverlay();
             Refresh();
             if (!E.BiosOk && !E.Hw.IsDemo) ShowToast("BIOS interface unavailable: " + E.LastError, true);
-            else if (E.LastError.Length > 0) ShowToast(E.LastError, true);      // a write already failed during Init, before this handler existed
+            else if (E.LastError.Length > 0) ShowToast(E.LastError, true);
             QueryAutostartAsync();
             if (!E.Hw.IsDemo && E.S.UpdateOnLaunch) Slow(delegate { E.CheckForUpdate(false); });
-            StartShowListener();
-            // Build the window handle now rather than on first Show. Started from the logon task this window
-            // may never be shown at all, and without a handle there is nowhere to register a hotkey or to hook
-            // WM_HOTKEY: every hotkey was silently dead after a reboot.
-            new WindowInteropHelper(this).EnsureHandle();
-            bgTrimTimer = new System.Threading.Timer(delegate {
-                if (exiting || windowVisible) return;
-                try {
-                    using (var cp = Process.GetCurrentProcess()) {
-                        long limit = uiBuilt ? 20L * 1024L * 1024L : 12L * 1024L * 1024L;
-                        if (cp.WorkingSet64 > limit) TrimMemory();
-                    }
-                } catch { }
-            }, null, 3500, 30000);
         }
 
         void EnsureUiBuilt() {
@@ -373,41 +312,8 @@ namespace Ohman {
             if (o == null) throw new InvalidOperationException("XAML element missing: " + name);
             return o;
         }
-        static ImageBrush CreateGrainBrush() {
-            try {
-                int w = 120, h = 120;
-                var rand = new Random(425513060); // 21st.dev exact seed
-                byte[] pixels = new byte[w * h * 4];
-                for (int i = 0; i < w * h; i++) {
-                    byte v = (byte)rand.Next(0, 256);
-                    pixels[i * 4 + 0] = v;
-                    pixels[i * 4 + 1] = v;
-                    pixels[i * 4 + 2] = v;
-                    pixels[i * 4 + 3] = (byte)rand.Next(15, 65);
-                }
-                var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, w * 4);
-                bmp.Freeze();
-                var b = new ImageBrush(bmp) {
-                    TileMode = TileMode.Tile,
-                    Viewport = new Rect(0, 0, 120, 120),
-                    ViewportUnits = BrushMappingMode.Absolute,
-                    Opacity = 0.22
-                };
-                b.Freeze();
-                return b;
-            } catch {
-                return null;
-            }
-        }
         void InitSilkBackground() {
-            try {
-                grainOverlay = root.FindName("GrainOverlay") as Rectangle;
-                if (grainOverlay != null) {
-                    grainOverlay.Fill = CreateGrainBrush();
-                }
-            } catch (Exception ex) {
-                Log.Write("silk bg init: " + ex.Message);
-            }
+            // Silk Blend LinearGradientBrush runs cleanly in Ui.xaml without allocating/tiling a per-frame noise bitmap.
         }
         void FindAll() {
             InitSilkBackground();
@@ -637,7 +543,8 @@ namespace Ohman {
         bool dragging;
         void Drag() {
             if (WindowState == WindowState.Maximized) {
-                var p = System.Windows.Forms.Cursor.Position;
+                Win32Hud.POINT p;
+                Win32Hud.GetCursorPos(out p);
                 WindowState = WindowState.Normal;
                 Left = Math.Max(0, p.X - Width / 2);
                 Top = Math.Max(0, p.Y - 18);
@@ -893,13 +800,15 @@ namespace Ohman {
             learnTimer.Tick += delegate { learnTimer.Stop(); E.Learning = false; UpdateKeyStatus(); };
             btnLearn.MouseLeftButtonUp += delegate { E.Learning = true; keyDot.Fill = Ui.Brush(Ui.Warn); txtKeyInfo.Text = "press the OMEN key now… (10 s)"; learnTimer.Stop(); learnTimer.Start(); };
 
-            OnSwitch(tgHotkeys, delegate(bool on) { Bg(delegate { E.SetHotkeys(on); }); if (on) RegisterHotkeys(); else UnregisterHotkeys(); });
+            OnSwitch(tgHotkeys, delegate(bool on) {
+                Bg(delegate { E.SetHotkeys(on); });
+                if (CoreHost.Instance != null) { if (on) CoreHost.Instance.RegisterHotkeys(); else CoreHost.Instance.UnregisterHotkeys(); }
+            });
             OnSwitch(tgEcoBattery, delegate(bool on) { Bg(delegate { E.SetEcoOnBattery(on); }); });
             OnSwitch(tgSyncPower, delegate(bool on) { Bg(delegate { E.SetSyncWinPower(on); }); });
             OnSwitch(tgLowHzBattery, delegate(bool on) { Bg(delegate { E.SetLowHzOnBattery(on); }); });
             OnSwitch(tgTrayTemp, delegate(bool on) {
                 Bg(delegate { E.SetTrayTemp(on); });
-                if (!on) { try { tray.Icon = icons[E.ModeIndex]; } catch { } }
                 PollRate();
             });
             OnSwitch(tgSuppress, delegate(bool on) { Bg(delegate { E.SetOghSuppression(on); }); });
@@ -1028,225 +937,22 @@ namespace Ohman {
                 "Turn the thermal guard off?\n\nThe guard forces both fans to maximum when the CPU passes " + E.P.Guard.CpuHot + "°, the chassis sensor passes " + E.P.Guard.ChassisHot + "°, or the fans read stalled while the machine is warm. With it off, nothing in " + Program.DisplayName + " will step in.\n\nTurn it off?",
                 Program.DisplayName, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
         }
-        void BuildIcons() {
-            for (int i = 0; i < 4; i++) icons[i] = MakeIcon(Ui.ModeColor(i), 32);     // tray: 32 px, the mark fills the box
-        }
-        static readonly SD.FontFamily MarkFontFamily = new SD.FontFamily("Segoe UI");
         void SetAppIcon(int mode) {
             try {
-                if (appIcons[mode] == null)
-                    using (var big = MakeIcon(Ui.ModeColor(mode), 64))
-                        appIcons[mode] = Imaging.CreateBitmapSourceFromHIcon(big.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                if (appIcons[mode] == null) {
+                    IntPtr h = IconMark.MakeHicon(IconMark.ModeColors[mode], 64);
+                    try { appIcons[mode] = Imaging.CreateBitmapSourceFromHIcon(h, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); }
+                    finally { DestroyIcon(h); }
+                }
                 Icon = appIcons[mode];
             } catch { }
         }
-
-        /// <summary>The mark as an icon: a rounded square rotated 45°, filled, exactly like the one on the rail.</summary>
-        public static SD.Icon MakeIcon(Color c, int size) {
-            using (var bmp = DrawMark(SD.Color.FromArgb(c.R, c.G, c.B), size)) return SD.Icon.FromHandle(bmp.GetHicon());
-        }
-        public static SD.Bitmap DrawMark(SD.Color c, int size) { return DrawMark(c, size, null); }
-        /// <summary>label != null: the number sits inside the diamond (the tray temperature). A diamond's corners reach
-        /// the edge of the box at side = 0.707, so that is as large as the mark can be drawn.</summary>
-        public static SD.Bitmap DrawMark(SD.Color c, int size, string label) {
-            var bmp = new SD.Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using (var g = SD.Graphics.FromImage(bmp)) {
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                g.Clear(SD.Color.Transparent);
-                float mid = size / 2f;
-                float side = size * 0.74f;
-                float radius = side * (label == null ? 0.15f : 0.11f);
-                // Same light-to-dark ramp as the mark on the rail and on the website. The path is already rotated,
-                // so the gradient is simply vertical in device space: top point light, bottom point dark. The end
-                // points are pushed a little past the shape so GDI+ does not band at the extremes.
-                float half = side * 0.71f;
-                using (var path = RoundSquare(mid, side, radius, mid))
-                using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(
-                        new SD.PointF(0, mid - half - 1), new SD.PointF(0, mid + half + 1),
-                        Shade(c, 0.24f), Shade(c, -0.28f)))
-                    g.FillPath(b, path);
-                if (label == null) return bmp;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                float em = size * (label.Length >= 3 ? 0.46f : 0.68f);
-                using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
-                    path.AddString(label, MarkFontFamily, (int)SD.FontStyle.Bold, em, new SD.PointF(0, 0), SD.StringFormat.GenericTypographic);
-                    var bounds = path.GetBounds();
-                    using (var m = new System.Drawing.Drawing2D.Matrix()) { m.Translate(mid - bounds.X - bounds.Width / 2, mid - bounds.Y - bounds.Height / 2); path.Transform(m); }
-                    // White, not the card colour. On paper a dark glyph has the better contrast ratio against all
-                    // three mode colours, but the tray is sixteen pixels on a dark taskbar: the diamond reads as a
-                    // dark object and a dark number inside it disappears. White is what is actually legible there.
-                    using (var fill = new SD.SolidBrush(SD.Color.White)) g.FillPath(fill, path);
-                }
-            }
-            return bmp;
-        }
-        /// <summary>Writes a multi-size .ico (PNG-compressed entries) of the mark; used by build.cmd via "--make-ico app.ico".</summary>
-        public static void WriteIco(string path, Color c) {
-            int[] sizes = { 16, 20, 24, 32, 40, 48, 64, 128, 256 };
-            var blobs = new List<byte[]>();
-            foreach (int s in sizes) {
-                using (var bmp = DrawMark(SD.Color.FromArgb(c.R, c.G, c.B), s)) {
-                    if (s >= 256) { using (var ms = new System.IO.MemoryStream()) { bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png); blobs.Add(ms.ToArray()); } }
-                    else blobs.Add(Dib32(bmp));     // classic DIB frames for the small sizes: what Explorer and GDI expect
-                }
-            }
-            using (var fs = System.IO.File.Create(path))
-            using (var w = new System.IO.BinaryWriter(fs)) {
-                w.Write((short)0);
-                w.Write((short)1);
-                w.Write((short)sizes.Length);
-                int offset = 6 + 16 * sizes.Length;
-                for (int i = 0; i < sizes.Length; i++) {
-                    int s = sizes[i];
-                    w.Write((byte)(s >= 256 ? 0 : s));
-                    w.Write((byte)(s >= 256 ? 0 : s));
-                    w.Write((byte)0);
-                    w.Write((byte)0);
-                    w.Write((short)1);
-                    w.Write((short)32);
-                    w.Write(blobs[i].Length);
-                    w.Write(offset);
-                    offset += blobs[i].Length;
-                }
-                foreach (var b in blobs) w.Write(b);
-            }
-        }
-        /// <summary>32-bpp bottom-up DIB with an empty AND mask, the classic .ico frame format.</summary>
-        static byte[] Dib32(SD.Bitmap bmp) {
-            int w = bmp.Width, h = bmp.Height, maskRow = ((w + 31) / 32) * 4;
-            using (var ms = new System.IO.MemoryStream())
-            using (var bw = new System.IO.BinaryWriter(ms)) {
-                bw.Write(40);
-                bw.Write(w);
-                bw.Write(h * 2);
-                bw.Write((short)1);
-                bw.Write((short)32);
-                bw.Write(0);
-                bw.Write(w * h * 4 + maskRow * h);
-                bw.Write(0);
-                bw.Write(0);
-                bw.Write(0);
-                bw.Write(0);
-                for (int y = h - 1; y >= 0; y--)
-                    for (int x = 0; x < w; x++) { var p = bmp.GetPixel(x, y); bw.Write(p.B); bw.Write(p.G); bw.Write(p.R); bw.Write(p.A); }
-                bw.Write(new byte[maskRow * h]);
-                bw.Flush();
-                return ms.ToArray();
-            }
-        }
-        /// <summary>Toward white for a positive amount, toward black for a negative one.</summary>
-        static SD.Color Shade(SD.Color c, float t) {
-            int to = t > 0 ? 255 : 0;
-            float k = Math.Abs(t);
-            return SD.Color.FromArgb(c.A,
-                (int)Math.Round(c.R + (to - c.R) * k),
-                (int)Math.Round(c.G + (to - c.G) * k),
-                (int)Math.Round(c.B + (to - c.B) * k));
-        }
-        static System.Drawing.Drawing2D.GraphicsPath RoundSquare(float center, float side, float radius, float rotateAbout) {
-            var p = new System.Drawing.Drawing2D.GraphicsPath();
-            float x = center - side / 2, y = center - side / 2, d = radius * 2;
-            p.AddArc(x, y, d, d, 180, 90);
-            p.AddArc(x + side - d, y, d, d, 270, 90);
-            p.AddArc(x + side - d, y + side - d, d, d, 0, 90);
-            p.AddArc(x, y + side - d, d, d, 90, 90);
-            p.CloseFigure();
-            using (var m = new System.Drawing.Drawing2D.Matrix()) { m.RotateAt(45f, new SD.PointF(rotateAbout, rotateAbout)); p.Transform(m); }
-            return p;
-        }
-
-        // ---------- the tray menu: everything the panel can do, without opening it ----------
-        readonly List<WF.ToolStripMenuItem> trayFan = new List<WF.ToolStripMenuItem>(), trayGfx = new List<WF.ToolStripMenuItem>();
-        WF.ToolStripMenuItem trayLight;
-        WF.ToolStripMenuItem Item(string text, Action click) {
-            var it = new WF.ToolStripMenuItem(text);
-            if (click != null) it.Click += delegate { click(); };
-            return it;
-        }
-        void BuildTray() {
-            var menu = new WF.ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
-            var head = new WF.ToolStripMenuItem(Program.DisplayName + "   " + Program.Version) { Enabled = false };
-            menu.Items.Add(head);
-            menu.Items.Add(new WF.ToolStripSeparator());
-            for (int i = 0; i < 4; i++) {
-                int idx = i;
-                var it = Item(Engine.ModeNames[i], delegate { ApplyModeAsync(idx); });
-                trayModes[i] = it;
-                menu.Items.Add(it);
-            }
-            menu.Items.Add(new WF.ToolStripSeparator());
-
-            // Fan
-            var fanMenu = new WF.ToolStripMenuItem("Fan");
-            for (int i = 0; i < Choice.Fan.Length; i++) {
-                if (Choice.FanModes[i] == FanMode.Turbo6200) continue; // Keep 6200 RPM mode strictly in-app
-                FanMode m = Choice.FanModes[i];
-                var it = Item(Choice.Fan[i], delegate { Bg(delegate { E.SetFan(m, E.S.Fan1, E.S.Fan2, false); }); });
-                trayFan.Add(it);
-                fanMenu.DropDownItems.Add(it);
-            }
-            menu.Items.Add(fanMenu);
-
-            // Screen: the refresh rate, and the graphics mode for anyone who switches between hybrid and the MUX
-            var gfxMenu = new WF.ToolStripMenuItem("Screen");
-            foreach (int hz in Display.Choices()) {
-                int h = hz; var it = Item(hz + " Hz refresh rate", delegate { Bg(delegate { E.SetRefreshRate(h); }); }); it.Tag = hz;
-                trayHz.Add(it);
-                gfxMenu.DropDownItems.Add(it);
-            }
-            var gfxModes = new List<int>();
-            foreach (int mode in new[] { 0, 1, 3 }) if (E.GpuModeOffered(mode)) gfxModes.Add(mode);
-            if (gfxModes.Count >= 2) {
-                gfxMenu.DropDownItems.Add(new WF.ToolStripSeparator());
-                foreach (int mode in gfxModes) {
-                    int m = mode;
-                    var it = Item(Engine.GpuModeNames[m] + " graphics", delegate { SwitchGraphics(m); }); it.Tag = m;
-                    trayGfx.Add(it);
-                    gfxMenu.DropDownItems.Add(it);
-                }
-            }
-            if (gfxMenu.DropDownItems.Count > 0) menu.Items.Add(gfxMenu);
-
-            // Keyboard: on or off. Which effect and what colour is a decision you make once, looking at it.
-            if (E.Light != null) {
-                trayLight = Item("Keyboard lighting", delegate {
-                    int fx = E.S.LightEffect;
-                    int m = E.S.Light == 0 ? 1 : 0;          // back on in whatever mode it was last in
-                    Bg(delegate { E.SetLight(m, fx, false); });
-                });
-                menu.Items.Add(trayLight);
-            }
-
-            menu.Items.Add(new WF.ToolStripSeparator());
-            menu.Items.Add(Item("Restore OEM defaults", delegate { Bg(delegate { E.RestoreOemNow(); }); }));
-            menu.Items.Add(Item("Show " + Program.DisplayName, delegate { ShowPanel(); }));
-            menu.Items.Add(Item("Exit", delegate { ExitApp(); }));
-            menu.Opening += delegate { RefreshTray(); };
-            tray = new WF.NotifyIcon { Icon = icons[1], Text = Program.DisplayName, Visible = true, ContextMenuStrip = menu };
-            tray.MouseClick += delegate(object o, WF.MouseEventArgs me) { if (me.Button == WF.MouseButtons.Left) TogglePanel(); };
-        }
-        /// <summary>Tick what is currently true. Called when the menu opens and after every state change.</summary>
-        void RefreshTray() {
-            if (tray == null) return;
-            var S = E.S;
-            for (int i = 0; i < 4; i++) trayModes[i].Checked = i == E.ModeIndex;
-            for (int i = 0; i < trayFan.Count; i++) trayFan[i].Checked = S.Fan == Choice.FanModes[i];
-            int hzNow = Display.CurrentHz();
-            foreach (var it in trayHz) it.Checked = (int)it.Tag == hzNow;
-            int gfx = E.GpuModePending >= 0 ? E.GpuModePending : E.GpuMode;
-            foreach (var it in trayGfx) it.Checked = (int)it.Tag == gfx;
-            if (trayLight != null) trayLight.Checked = S.Light != 0;
-        }
+        public static SD.Bitmap DrawMark(SD.Color c, int size) { return IconMark.DrawMark(c, size, null); }
+        public static SD.Bitmap DrawMark(SD.Color c, int size, string label) { return IconMark.DrawMark(c, size, label); }
+        public static void WriteIco(string path, Color c) { IconMark.WriteIco(path, SD.Color.FromArgb(c.R, c.G, c.B)); }
         /// <summary>Write a graphics mode and offer the restart it needs; shared by the Settings page and the tray.</summary>
         void SwitchGraphics(int m) {
-            int current = E.GpuModePending >= 0 ? E.GpuModePending : E.GpuMode;
-            if (m == current) return;
-            var answer = MessageBox.Show("Switch graphics to " + Engine.GpuModeNames[m] + "?\n\nThe change is written now and takes effect after a restart.\n\nRestart now?",
-                Program.DisplayName, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Cancel) { Refresh(); return; }
-            if (!E.SetGpuMode(m)) { Refresh(); return; }
-            if (answer == MessageBoxResult.Yes) { try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 5 /c \"" + Program.DisplayName + ": graphics mode change\"") { CreateNoWindow = true, UseShellExecute = false }); } catch (Exception ex) { ShowToast("Restart failed: " + ex.Message, true); } }
-            else ShowToast(Engine.GpuModeNames[m] + " after the next restart", false);
+            if (CoreHost.Instance != null) CoreHost.Instance.SwitchGraphicsNative(m);
             Refresh();
         }
 
@@ -1360,7 +1066,7 @@ namespace Ohman {
         readonly int[] mpx = new int[4];                                                // last device rect sent, so an unchanged frame costs nothing
 
         void Morph(bool animate) {
-            if (pageHost == null || dragging) return;
+            if (pageHost == null || dragging || double.IsNaN(pageHost.Width) || pageHost.Width <= 0) return;
             double w = RailW + pageHost.Width, natural = NaturalHeight();
             if (natural < 100) return;
             var wa = SystemParameters.WorkArea;
@@ -1406,8 +1112,8 @@ namespace Ohman {
         /// current page counts: the outgoing one is still in the host while it fades.</summary>
         double NaturalHeight() {
             if (cur == Page.Settings) return SettingsH;
-            var page = pages[(int)cur];
-            if (page == null || pageHost.Width <= 0) return 0;
+            var page = pages != null ? pages[(int)cur] : null;
+            if (page == null || pageHost == null || double.IsNaN(pageHost.Width) || pageHost.Width <= 0) return 0;
             page.Measure(new Size(pageHost.Width, double.PositiveInfinity));
             return 38 + page.DesiredSize.Height;
         }
@@ -1555,7 +1261,10 @@ namespace Ohman {
             };
             btnWinLighting.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo("ms-settings:personalization-lighting") { UseShellExecute = true }); } catch (Exception ex) { ShowToast("Cannot open Windows settings: " + ex.Message, true); } };
             // the drawings show the frames the keyboard actually received; the Home glyph only while the pointer is over the row
-            E.FrameChanged += delegate(Rgb[] f) { Dispatcher.BeginInvoke((Action)delegate { OnFrame(f); }); };
+            if (!frameCallbackWired) {
+                frameCallbackWired = true;
+                E.FrameChanged += delegate(Rgb[] f) { if (uiBuilt && IsVisible) Dispatcher.BeginInvoke((Action)delegate { if (uiBuilt) OnFrame(f); }); };
+            }
 
             // Keyboard lighting presets
             lightPresets = LightPresetManager.Load();
@@ -2223,17 +1932,25 @@ namespace Ohman {
             remapListHost = F<StackPanel>("RemapListHost");
 
             btnDetectSrcKey.MouseLeftButtonUp += delegate {
-                capturingSrc = true;
-                capturingDst = false;
                 txtSrcKeyName.Text = "Press any key...";
                 txtSrcKeyName.Foreground = accent;
+                if (CoreHost.Instance != null) CoreHost.Instance.SetKeyCapture(delegate(uint vk) {
+                    Dispatcher.BeginInvoke((Action)delegate {
+                        selectedSrcVk = vk;
+                        if (txtSrcKeyName != null) { txtSrcKeyName.Text = KeyName(vk); txtSrcKeyName.Foreground = Ui.TextHi; }
+                    });
+                });
             };
 
             btnDetectDstKey.MouseLeftButtonUp += delegate {
-                capturingDst = true;
-                capturingSrc = false;
                 txtDstKeyName.Text = "Press any key...";
                 txtDstKeyName.Foreground = accent;
+                if (CoreHost.Instance != null) CoreHost.Instance.SetKeyCapture(delegate(uint vk) {
+                    Dispatcher.BeginInvoke((Action)delegate {
+                        selectedDstVk = vk;
+                        if (txtDstKeyName != null) { txtDstKeyName.Text = KeyName(vk); txtDstKeyName.Foreground = Ui.TextHi; }
+                    });
+                });
             };
 
             btnAddRemap.MouseLeftButtonUp += delegate {
@@ -2289,6 +2006,7 @@ namespace Ohman {
             }
             E.S.KeyRemaps = sb.ToString();
             E.S.Save();
+            if (CoreHost.Instance != null) CoreHost.Instance.ReloadRemaps();
         }
 
         void AddRemap(uint src, uint dst) {
@@ -2870,44 +2588,36 @@ namespace Ohman {
             txtToggleKeyboardBtn = F<TextBlock>("TxtToggleKeyboardBtn");
             txtInputStatus = F<TextBlock>("TxtInputStatus");
 
-            if (btnToggleKeyboard != null) btnToggleKeyboard.MouseLeftButtonUp += delegate { SetKeyboardLocked(!keyboardLocked); };
+            if (btnToggleKeyboard != null) btnToggleKeyboard.MouseLeftButtonUp += delegate {
+                bool next = CoreHost.Instance != null ? !CoreHost.Instance.IsKeyboardLocked : !keyboardLocked;
+                SetKeyboardLocked(next);
+            };
 
             UpdateKeyboardUi();
         }
 
-        DispatcherTimer kbdLockTimer;
-        const int KeyboardLockTimeoutMinutes = 10;
+        public void UpdateKeyboardFromHost() {
+            if (!uiBuilt) return;
+            Dispatcher.BeginInvoke((Action)UpdateKeyboardUi);
+        }
 
         void SetKeyboardLocked(bool locked) {
             keyboardLocked = locked;
-            if (locked) {
-                if (kbdLockTimer == null) {
-                    kbdLockTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(KeyboardLockTimeoutMinutes) };
-                    kbdLockTimer.Tick += delegate {
-                        kbdLockTimer.Stop();
-                        if (keyboardLocked) {
-                            Log.Write("keyboard lock auto-unlocked after " + KeyboardLockTimeoutMinutes + " min timeout");
-                            SetKeyboardLocked(false);
-                        }
-                    };
-                }
-                kbdLockTimer.Stop();
-                kbdLockTimer.Start();
-            } else if (kbdLockTimer != null) {
-                kbdLockTimer.Stop();
-            }
+            if (CoreHost.Instance != null) CoreHost.Instance.SetKeyboardLocked(locked);
             UpdateKeyboardUi();
             ShowToast(locked ? "Keyboard Locked (Ctrl+Alt+K or 10 min auto-unlock)" : "Keyboard Restored", false);
         }
 
         void UpdateKeyboardUi() {
+            bool locked = CoreHost.Instance != null ? CoreHost.Instance.IsKeyboardLocked : keyboardLocked;
+            keyboardLocked = locked;
             if (txtKeyboardStatusBadge == null) return;
-            txtKeyboardStatusBadge.Text = keyboardLocked ? "LOCKED (FILTERED)" : "ACTIVE";
-            txtKeyboardStatusBadge.Foreground = keyboardLocked ? Ui.Brush("#FF4D5A") : Ui.Brush("#36D989");
-            if (badgeKeyboardStatus != null) badgeKeyboardStatus.Background = keyboardLocked ? Ui.Brush("#1AFF4D5A") : Ui.Brush("#1A36D989");
-            if (txtToggleKeyboardBtn != null) txtToggleKeyboardBtn.Text = keyboardLocked ? "Re-enable Keyboard" : "Disable Keyboard";
+            txtKeyboardStatusBadge.Text = locked ? "LOCKED (FILTERED)" : "ACTIVE";
+            txtKeyboardStatusBadge.Foreground = locked ? Ui.Brush("#FF4D5A") : Ui.Brush("#36D989");
+            if (badgeKeyboardStatus != null) badgeKeyboardStatus.Background = locked ? Ui.Brush("#1AFF4D5A") : Ui.Brush("#1A36D989");
+            if (txtToggleKeyboardBtn != null) txtToggleKeyboardBtn.Text = locked ? "Re-enable Keyboard" : "Disable Keyboard";
             if (txtInputStatus != null) {
-                txtInputStatus.Text = keyboardLocked ? "keyboard locked" : "keyboard active";
+                txtInputStatus.Text = locked ? "keyboard locked" : "keyboard active";
             }
         }
 
@@ -2940,27 +2650,6 @@ namespace Ohman {
         }
         void RunKeyCommand() {
             ShowToast("Custom elevated key commands are disabled for security", true);
-        }
-        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
-        int trayTempShown = int.MinValue;
-        SD.Icon trayTempIcon;
-        void UpdateTrayTemp(double cpu) {
-            if (tray == null) return;
-            if (!E.S.TrayTemp || double.IsNaN(cpu)) { if (trayTempShown != int.MinValue) { trayTempShown = int.MinValue; try { tray.Icon = icons[E.ModeIndex]; } catch { } } return; }
-            int t = (int)Math.Round(cpu);
-            int key = t * 4 + E.ModeIndex;
-            if (key == trayTempShown) return;
-            trayTempShown = key;
-            try {
-                var old = trayTempIcon;
-                trayTempIcon = TempIcon(t, Ui.ModeColor(E.ModeIndex));
-                tray.Icon = trayTempIcon;
-                if (old != null) { IntPtr h = old.Handle; old.Dispose(); DestroyIcon(h); }
-            } catch (Exception ex) { Log.Write("tray temp icon: " + ex.Message); }
-        }
-        /// <summary>The CPU temperature inside the mark: the diamond in the mode colour, the number on it.</summary>
-        static SD.Icon TempIcon(int temp, Color c) {
-            using (var bmp = DrawMark(SD.Color.FromArgb(c.R, c.G, c.B), 32, temp.ToString(CultureInfo.InvariantCulture))) return SD.Icon.FromHandle(bmp.GetHicon());
         }
 
         // ---------- helpers ----------
@@ -3103,7 +2792,6 @@ namespace Ohman {
         void SelectMode(int idx, bool animate) {
             if (shownMode != idx) {
                 shownMode = idx;
-                try { tray.Icon = icons[idx]; } catch { }
                 if (uiBuilt) { SetAccent(idx, animate && IsVisible); SetAppIcon(idx); }
             }
             if (!uiBuilt) return;
@@ -3118,22 +2806,15 @@ namespace Ohman {
             if (Interlocked.Exchange(ref refreshPending, 1) != 0) return;
             Dispatcher.BeginInvoke((Action)delegate {
                 Interlocked.Exchange(ref refreshPending, 0);
-                if (!exiting) Refresh();
+                if (!exiting && uiBuilt) Refresh();
             });
         }
 
         public void Refresh() {
-            PollRate();                       // the fan mode decides how fast the sensors have to run; it changes here
+            PollRate();
             var S = E.S;
             int mi = E.ModeIndex;
-            if (!uiBuilt) {
-                if (shownMode != mi) { shownMode = mi; try { tray.Icon = icons[mi]; } catch { } }
-                RefreshTray();
-                string tipOnly = Program.DisplayName + " · " + E.ModeName + " · " + E.CurrentTdp + " W" + (S.Fan == FanMode.Max ? " · max fan" : "");
-                if (tray != null) tray.Text = tipOnly.Length > 63 ? tipOnly.Substring(0, 63) : tipOnly;
-                UpdateOverlay();
-                return;
-            }
+            if (!uiBuilt) return;
             bool wasSyncing = syncing;
             syncing = true;
             try {
@@ -3142,12 +2823,6 @@ namespace Ohman {
                 txtPower.Text = "+" + S.TdpOffset + " W";
                 GpuLevel g = E.EffectiveGpu;
                 string gpuName = g == GpuLevel.Max ? "GPU max" : g == GpuLevel.Boost ? "GPU boost" : "GPU base";
-                // Two ways this number lies. 0 means the firmware does not implement 0x23 at all. And on a board
-                // nobody has measured, the scale is unknown: one 8BCD sits at 50 and above around the clock while
-                // the laptop is cool to the touch. We already refuse to let that sensor drive the fans there
-                // (FanCurve.UseChassis), and showing it beside real temperatures is the same mistake one layer up.
-                // Same rule as the chassis reading: a board whose firmware never reported a base TDP has no
-                // wattage to show, and CurrentTdp there is a leftover slider offset with nothing under it.
                 txtHomeStatus.Text = (E.P.HasGpuPower ? gpuName : E.P.HasPowerGain ? E.CurrentTdp + " W" : "")
                     + (ShowChassis(lastBiosTemp) ? " · ambient " + lastBiosTemp + "°" : "");
                 fanLinks.SetText(2, S.Fan == FanMode.Custom ? "Curve" : "Manual");
@@ -3164,7 +2839,6 @@ namespace Ohman {
                 tgUpdateAuto.IsChecked = S.UpdateOnLaunch;
                 int hzNow = Display.CurrentHz();
                 if (hzSeg != null) for (int i = 0; i < hzSeg.Count; i++) if ((int)hzSeg.Tags[i] == hzNow) hzSeg.Select(i, IsVisible && cur == Page.Settings);
-                foreach (var m in trayHz) m.Checked = (int)m.Tag == hzNow;
                 int gfx = E.GpuModePending >= 0 ? E.GpuModePending : E.GpuMode;
                 if (gfxSeg != null) for (int i = 0; i < gfxSeg.Count; i++) if ((int)gfxSeg.Tags[i] == gfx) gfxSeg.Select(i, IsVisible && cur == Page.Settings);
                 txtGfxSub.Text = E.GpuModePending >= 0 && E.GpuModePending != E.GpuMode ? Engine.GpuModeNames[E.GpuModePending] + " after the next restart" : "Takes effect after a restart";
@@ -3188,9 +2862,6 @@ namespace Ohman {
                 bool firstHere = E.Generic && !E.Hw.IsDemo && !S.InfoDismissed && !Platforms.Reported(E.Board);
                 infoBanner.Visibility = firstHere ? Visibility.Visible : Visibility.Collapsed;
                 if (firstHere) txtInfo.Text = "You're the first to try this on your laptop. If it works, tell us on Discord or Reddit and we'll mark it verified.";
-                RefreshTray();
-                string tip = Program.DisplayName + " · " + E.ModeName + " · " + E.CurrentTdp + " W" + (S.Fan == FanMode.Max ? " · max fan" : "");
-                tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
                 UpdateFooter();
             } finally { syncing = wasSyncing; }
         }
@@ -3210,10 +2881,7 @@ namespace Ohman {
 
         bool sensorsSeen;
         void OnSensors(SensorSnapshot s) {
-            E.CpuTemp = s.CpuTemp;
-            E.GpuTemp = s.GpuTemp;
             onBattery = s.OnBattery;
-            UpdateTrayTemp(s.CpuTemp);
             if (!double.IsNaN(s.CpuTemp)) { tempTrail.Add(s.CpuTemp); if (tempTrail.Count > 8) tempTrail.RemoveAt(0); sensorsSeen = true; }
             if (!uiBuilt || !IsVisible) return;          // the rest of this writes text nobody is looking at
             if (cur == Page.Fans) { UpdateCurveLive(); UpdateMaxBlock(); UpdateFanFooter(); }
@@ -3243,50 +2911,47 @@ namespace Ohman {
         }
         Brush TempBrush(double t) { return double.IsNaN(t) ? Ui.TextB : t >= E.P.Guard.CpuHot ? Ui.DangerBrush : t >= E.P.Guard.WarnAt ? Ui.WarnBrush : Ui.TextB; }
 
+        public void UpdateFansFromHost(int[] f) {
+            if (!uiBuilt || !IsVisible || f == null || f.Length == 0) return;
+            Dispatcher.BeginInvoke((Action)delegate {
+                if (!uiBuilt || !IsVisible) return;
+                lastFans = f;
+                bigFan1.Text = Level(f[0]);
+                bigFan2.Text = E.FanCount == 1 ? "--" : Level(f[1]);
+                UpdateFanStatus();
+                if (cur == Page.Fans) UpdateMaxBlock();
+            });
+        }
+
         void ReadHardwareAsync() {
-            if (reading || (!E.BiosOk && !E.Hw.IsDemo)) return;
-            bool needTemp = uiBuilt && IsVisible;
+            if (reading || !uiBuilt || !IsVisible || (!E.BiosOk && !E.Hw.IsDemo)) return;
             reading = true;
             ThreadPool.QueueUserWorkItem(delegate {
                 int[] f = null;
                 int t = -1;
                 try { f = E.Hw.GetFanLevels(); } catch (Exception ex) { Log.Write("read fans: " + ex.Message); }
-                if (needTemp) try { t = E.Hw.GetTemperature(); } catch { }
+                try { t = E.Hw.GetTemperature(); } catch { }
                 Dispatcher.BeginInvoke((Action)delegate {
-                    if (f != null) {
-                        lastFans = f;
-                        if (needTemp) {
+                    if (uiBuilt && IsVisible) {
+                        if (f != null) {
+                            lastFans = f;
                             bigFan1.Text = Level(f[0]);
                             bigFan2.Text = E.FanCount == 1 ? "--" : Level(f[1]);
                             UpdateFanStatus();
                             if (cur == Page.Fans) UpdateMaxBlock();
                         }
-                        if (overlay != null) overlay.UpdateFans(f);
-                    }
-                    if (needTemp && t >= 0 && t != lastBiosTemp) {
-                        lastBiosTemp = t;
-                        GpuLevel g = E.EffectiveGpu;
-                        txtHomeStatus.Text = (E.P.HasGpuPower ? (g == GpuLevel.Max ? "GPU max" : g == GpuLevel.Boost ? "GPU boost" : "GPU base") : E.P.HasPowerGain ? E.CurrentTdp + " W" : "")
-                            + (ShowChassis(t) ? " · ambient " + t + "°" : "");
+                        if (t >= 0 && t != lastBiosTemp) {
+                            lastBiosTemp = t;
+                            GpuLevel g = E.EffectiveGpu;
+                            txtHomeStatus.Text = (E.P.HasGpuPower ? (g == GpuLevel.Max ? "GPU max" : g == GpuLevel.Boost ? "GPU boost" : "GPU base") : E.P.HasPowerGain ? E.CurrentTdp + " W" : "")
+                                + (ShowChassis(t) ? " · ambient " + t + "°" : "");
+                        }
                     }
                     reading = false;
                 });
             });
         }
 
-        void OnKey(KeyAction a) {
-            switch (a) {
-                case KeyAction.Cycle: CycleWithFlash(); break;
-                case KeyAction.Show: TogglePanel(); break;
-                case KeyAction.MaxFan: ToggleMaxWithFlash(); break;
-                case KeyAction.Off: break;
-            }
-        }
-        string TempSummary() {
-            string c = double.IsNaN(E.CpuTemp) ? "--" : ((int)Math.Round(E.CpuTemp)) + "\u00B0C";
-            string g = double.IsNaN(E.GpuTemp) ? "--" : ((int)Math.Round(E.GpuTemp)) + "\u00B0C";
-            return "CPU " + c + " \u00B7 GPU " + g;
-        }
         void CycleWithFlash() {
             int next = (E.ModeIndex + 1) % 4;
             if (next == 3 && !EnsureEmeConfirmed()) return;
@@ -3295,276 +2960,21 @@ namespace Ohman {
             SelectMode(next, true);
             Bg(delegate { E.SetMode(next, false); });
         }
-        void CycleOverlayWithFlash() {
-            // Win + O cycles strictly between the 4 operating modes (Quiet, Balanced, Performance, Unleashed)
-            int next = (E.ModeIndex + 1) % 4;
-            if (next == 3 && !EnsureEmeConfirmed()) return;
-            is5700Active = false;
-            modeBefore5700 = next;
-            SelectMode(next, true);
-            Flash(Engine.ModeNames[next] + " mode", TempSummary() + " \u00B7 " + ModeSubs[next], next, 5000);
-            Bg(delegate {
-                E.SetMode(next, false);
-            });
-        }
-        void Toggle5700WithFlash() {
-            bool currentIs5700 = is5700Active || (E.IsEme && (E.S.Fan == FanMode.Max || (E.S.Fan == FanMode.Manual && E.S.Fan1 >= 57 && (E.FanCount < 2 || E.S.Fan2 >= 57))));
-            if (!currentIs5700) {
-                // Turn ON 5700 RPM mode
-                if (!EnsureEmeConfirmed()) return;
-                modeBefore5700 = E.ModeIndex;
-                fanBefore5700 = (E.S.Fan == FanMode.Max || (E.S.Fan == FanMode.Manual && E.S.Fan1 >= 57)) ? FanMode.Auto : E.S.Fan;
-                fan1Before5700 = E.S.Fan1 >= 57 ? 30 : E.S.Fan1;
-                fan2Before5700 = E.S.Fan2 >= 57 ? 30 : E.S.Fan2;
 
-                is5700Active = true;
-                SelectMode(3, true);
-                Flash("5700 RPM Fans", TempSummary() + " \u00B7 Unleashed cooling locked to 5,700 RPM", 4, 5000);
-                Bg(delegate {
-                    if (!E.IsEme) E.SetMode(3, false);
-                    E.SetFan(FanMode.Manual, 57, 57, false);
-                });
-            } else {
-                // Revert back to the mode from Win + O
-                is5700Active = false;
-                int targetMode = Math.Max(0, Math.Min(3, modeBefore5700));
-                var rFan = fanBefore5700 == FanMode.Max ? FanMode.Auto : fanBefore5700;
-                int r1 = fan1Before5700;
-                int r2 = fan2Before5700;
-
-                SelectMode(targetMode, true);
-                Flash(Engine.ModeNames[targetMode] + " mode", TempSummary() + " \u00B7 " + ModeSubs[targetMode], targetMode, 5000);
-                Bg(delegate {
-                    E.SetFan(rFan, r1, r2, false);
-                    E.SetMode(targetMode, false);
-                });
-            }
-        }
-        void ToggleMaxWithFlash() {
-            bool on = E.S.Fan != FanMode.Max;
-            Flash(on ? "Max fan" : "Fans auto", on ? "Both fans to full speed" : "Back to the firmware curve", -1);
-            Bg(delegate { E.ToggleMaxFan(); });
-        }
-
-        void OnPowerMode(object o, Microsoft.Win32.PowerModeChangedEventArgs e) {
-            // The app has no WM_DEVICECHANGE hook, and these two are the only notice it gets that the machine it
-            // woke up on is not the machine it went to sleep on: a dock or an undock arrives as one or the other.
-            // Cheap to be wrong here (one HID enumeration on next use), expensive to be stale (see Forget).
-            WinLighting.Forget();
-            if (e.Mode == Microsoft.Win32.PowerModes.Resume) E.OnResume();
-            else if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) {
-                bool bat = false;
-                try { bat = WF.SystemInformation.PowerStatus.PowerLineStatus == WF.PowerLineStatus.Offline; } catch { }
-                onBattery = bat;
-                PollRate();
-                Bg(delegate { E.OnPowerSource(bat); });
-            }
-        }
-
-        /// <summary>How hard the app works right now. Reading sensors wakes performance counters and, on a hybrid
-        /// laptop, sometimes the discrete GPU, so this is the app's largest recurring power cost and it is worth
-        /// scaling. In front of you it has to keep up with the eye; behind you it only feeds the tray number and the
-        /// fan curve, and on battery even that can wait longer. The per-frame work (the footer, the fan readouts)
-        /// has no reader at all when the window is hidden, so its timer stops outright.</summary>
         /// <summary>Whether the chassis reading is worth putting on screen: it has to be a real number, and
         /// it has to come from a board where somebody has seen what that number means.</summary>
         bool ShowChassis(int c) { return c > 0 && E.P != null && E.P.Curve != null && E.P.Curve.UseChassis; }
 
         void PollRate() {
-            // Whoever is reading these numbers sets the floor. The software fan curve steps every 5 s and steps from
-            // the last reading it was given, so polling slower than that would make the fans answer a poll interval
-            // late — not a saving worth having. With nothing but the tray number waiting on them, they can wait.
-            bool curveDrivesFans = !E.ReadOnly && (E.S.Fan == FanMode.Auto || E.S.Fan == FanMode.Custom);
-            // Reading the discrete GPU means running nvidia-smi, and on a hybrid laptop that wakes a GPU which was
-            // asleep in D3. Doing it on battery with the window shut costs real runtime for a number nobody is
-            // looking at, so we stop entirely: the curve reads max(CPU, GPU) and falls back to the CPU alone when
-            // the GPU is unknown, and the thermal guard never used the GPU. On AC, or with the window open, or on
-            // a machine where the GPU is the only thing there is, it polls as before.
-            bool uiActive = IsVisible || (overlay != null && overlay.IsVisible);
-            sensors.SkipGpu = E.GpuMode == 3 || (onBattery && !uiActive);
-            int ms = uiActive ? E.S.PollMs
-                   : curveDrivesFans ? 5000
-                   : E.S.TrayTemp ? (onBattery ? 10000 : 5000)
-                   : (onBattery ? 30000 : 15000);
-            sensors.SetInterval(ms);
+            if (CoreHost.Instance != null) CoreHost.Instance.PollRate();
             if (uiTimer == null) return;
-            if (uiActive) { if (!uiTimer.IsEnabled) uiTimer.Start(); } else uiTimer.Stop();
+            if (IsVisible && uiBuilt) { if (!uiTimer.IsEnabled) uiTimer.Start(); } else uiTimer.Stop();
         }
 
         // ---------- window plumbing ----------
         void OnSourceInit(object o, EventArgs e) {
             hwnd = new WindowInteropHelper(this).Handle;
-            src = HwndSource.FromHwnd(hwnd);
-            if (src != null) src.AddHook(Hook);
             try { int pref = 2; DwmSetWindowAttribute(hwnd, 33, ref pref, 4); int dark = 1; DwmSetWindowAttribute(hwnd, 20, ref dark, 4); int border = 0x0025282C; DwmSetWindowAttribute(hwnd, 34, ref border, 4); } catch { }
-            if (E.S.Hotkeys) RegisterHotkeys();
-            else if (E.S.KeyRemapEnabled) InstallKeyboardHook();
-        }
-        void RegisterHotkeys() {
-            if (hotkeysRegistered) return;
-            var h = new WindowInteropHelper(this).Handle;
-            if (h == IntPtr.Zero) return;
-            RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT, (uint)'E');
-            RegisterHotKey(h, 2, MOD_CONTROL | MOD_ALT, (uint)'B');
-            RegisterHotKey(h, 3, MOD_CONTROL | MOD_ALT, (uint)'P');
-            RegisterHotKey(h, 4, MOD_CONTROL | MOD_ALT, (uint)'X');
-            RegisterHotKey(h, 5, MOD_CONTROL | MOD_ALT, (uint)'M');
-            RegisterHotKey(h, 6, MOD_CONTROL | MOD_ALT, (uint)'O');
-            if (!RegisterHotKey(h, 7, MOD_SHIFT, VK_F11)) Log.Write("hotkey Shift+F11 not available");   // next to the OMEN key: cycles modes
-            if (!RegisterHotKey(h, 8, MOD_WIN, (uint)'O')) Log.Write("hotkey Win+O RegisterHotKey unavailable");
-            RegisterHotKey(h, 9, MOD_ALT, (uint)'Q'); // Fn+Q / Alt+Q toggle 5700 RPM fans mode
-            RegisterHotKey(h, 10, MOD_ALT, (uint)'W'); // Alt+W cycle profiles
-            // Always install low-level hook to catch Fn+Q / OEM performance key and provide Win+O fallback
-            InstallKeyboardHook();
-            hotkeysRegistered = true;
-        }
-        void InstallKeyboardHook() {
-            if (llHook != IntPtr.Zero) return;
-            llProc = GlobalKeyHook;
-            using (var curProc = Process.GetCurrentProcess())
-            using (var curMod = curProc.MainModule)
-                llHook = SetWindowsHookEx(WH_KEYBOARD_LL, llProc, curMod != null ? GetModuleHandle(curMod.ModuleName) : IntPtr.Zero, 0);
-            if (llHook == IntPtr.Zero) Log.Write("Global low-level keyboard hook failed");
-        }
-        IntPtr GlobalKeyHook(int nCode, IntPtr wParam, IntPtr lParam) {
-            if (nCode >= 0) {
-                int msg = wParam.ToInt32();
-                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) {
-                    uint vk = (uint)Marshal.ReadInt32(lParam);
-                    uint flags = (uint)Marshal.ReadInt32(lParam, 8);
-
-                    // 1. Key capture for Remapping UI
-                    if (capturingSrc && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
-                        capturingSrc = false;
-                        selectedSrcVk = vk;
-                        Dispatcher.BeginInvoke((Action)delegate {
-                            if (txtSrcKeyName != null) {
-                                txtSrcKeyName.Text = KeyName(vk);
-                                txtSrcKeyName.Foreground = Ui.TextHi;
-                            }
-                        });
-                        return (IntPtr)1;
-                    }
-                    if (capturingDst && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
-                        capturingDst = false;
-                        selectedDstVk = vk;
-                        Dispatcher.BeginInvoke((Action)delegate {
-                            if (txtDstKeyName != null) {
-                                txtDstKeyName.Text = KeyName(vk);
-                                txtDstKeyName.Foreground = Ui.TextHi;
-                            }
-                        });
-                        return (IntPtr)1;
-                    }
-
-                    // 2. Keystroke Remapping (only for un-injected hardware keystrokes)
-                    if ((flags & 0x10) == 0 && E.S.KeyRemapEnabled && remapTable.Count > 0) {
-                        uint targetVk;
-                        if (remapTable.TryGetValue(vk, out targetVk)) {
-                            bool isExt = (flags & 1) != 0 || targetVk == 0x25 || targetVk == 0x26 || targetVk == 0x27 || targetVk == 0x28 || targetVk == 0x2D || targetVk == 0x2E || targetVk == 0xA3 || targetVk == 0xA5;
-                            uint extFlag = isExt ? 1u : 0u;
-                            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
-                                keybd_event((byte)targetVk, 0, extFlag, IntPtr.Zero);
-                            } else {
-                                keybd_event((byte)targetVk, 0, extFlag | 2u, IntPtr.Zero);
-                            }
-                            return (IntPtr)1;
-                        }
-                    }
-
-                    // 3. Hotkeys & Input Recovery
-                    if (vk == (uint)'K' && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
-                        bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                        bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                        if (ctrlDown && altDown) {
-                            Dispatcher.BeginInvoke((Action)delegate { SetKeyboardLocked(!keyboardLocked); });
-                            return (IntPtr)1;
-                        }
-                    }
-                    if (keyboardLocked) {
-                        bool winDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-                        bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                        if ((vk == (uint)'O' && winDown) || (vk == (uint)'Q' && altDown)) {
-                            // pass to mode hotkeys below
-                        } else {
-                            return (IntPtr)1; // Drop keypress while keyboard is locked
-                        }
-                    }
-
-                    // 4. Hotkeys
-                    if (E.S.Hotkeys) {
-                        if (vk == (uint)'O') {
-                            if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
-                                winOHeld = false;
-                            } else {
-                                bool winDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-                                bool otherMods = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                                if (winDown && !otherMods) {
-                                    if (!winOHeld) {
-                                        winOHeld = true;
-                                        Dispatcher.BeginInvoke((Action)CycleOverlayWithFlash);
-                                    }
-                                    return (IntPtr)1;
-                                }
-                            }
-                        } else if (vk == (uint)'Q') {
-                            if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
-                                fnQHeld = false;
-                            } else {
-                                bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                                bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                                bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                                bool winDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-                                if (altDown && !ctrlDown && !winDown && !shiftDown) {
-                                    if (!fnQHeld) {
-                                        fnQHeld = true;
-                                        Dispatcher.BeginInvoke((Action)Toggle5700WithFlash);
-                                    }
-                                    return (IntPtr)1;
-                                }
-                            }
-                        } else if (vk == (uint)'W') {
-                            if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
-                                altWHeld = false;
-                            } else {
-                                bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                                bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                                bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                                bool winDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-                                if (altDown && !ctrlDown && !winDown && !shiftDown) {
-                                    if (!altWHeld) {
-                                        altWHeld = true;
-                                        Dispatcher.BeginInvoke((Action)CycleProfileWithFlash);
-                                    }
-                                    return (IntPtr)1;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            return CallNextHookEx(llHook, nCode, wParam, lParam);
-        }
-        void UnregisterHotkeys() {
-            if (llHook != IntPtr.Zero) { UnhookWindowsHookEx(llHook); llHook = IntPtr.Zero; llProc = null; winOHeld = false; fnQHeld = false; altWHeld = false; }
-            if (!hotkeysRegistered) return;
-            var h = new WindowInteropHelper(this).Handle;
-            for (int i = 1; i <= 10; i++) UnregisterHotKey(h, i);
-            hotkeysRegistered = false;
-        }
-        IntPtr Hook(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
-            if (msg == WM_HOTKEY) {
-                int id = wp.ToInt32();
-                if (id >= 1 && id <= 4) { Flash(Engine.ModeNames[id - 1] + " mode", ModeSubs[id - 1], id - 1); ApplyModeAsync(id - 1); }
-                else if (id == 5) ToggleMaxWithFlash();
-                else if (id == 6) TogglePanel();
-                else if (id == 7) CycleWithFlash();
-                else if (id == 8) CycleOverlayWithFlash();
-                else if (id == 9) Toggle5700WithFlash();
-                else if (id == 10) CycleProfileWithFlash();
-                handled = true;
-            }
-            return IntPtr.Zero;
         }
 
         void OnLoaded(object o, RoutedEventArgs e) {
@@ -3604,7 +3014,6 @@ namespace Ohman {
                     root.UpdateLayout();
                     SnapshotElement(root, screenshotPath);
                     Log.Write("screenshot saved " + screenshotPath);
-                    if (osd != null && osd.IsVisible) { var f = (FrameworkElement)osd.Content; osd.Opacity = 1; SnapshotElement(f, screenshotPath + ".osd.png"); }
                     try { using (var bmp = DrawMark(SD.Color.FromArgb(Ui.BalColor.R, Ui.BalColor.G, Ui.BalColor.B), 256)) bmp.Save(screenshotPath + ".icon.png", System.Drawing.Imaging.ImageFormat.Png); } catch { }
                     try { using (var bmp = DrawMark(SD.Color.FromArgb(Ui.PerfColor.R, Ui.PerfColor.G, Ui.PerfColor.B), 32, "70")) bmp.Save(screenshotPath + ".tray.png", System.Drawing.Imaging.ImageFormat.Png); } catch { }
                 } catch (Exception ex) { Log.Write("screenshot failed: " + ex); }
@@ -3624,13 +3033,16 @@ namespace Ohman {
 
         void Position() {
             var S = E.S;
-            if (screenshotPath != null) { WindowStartupLocation = WindowStartupLocation.Manual; Left = -4000; Top = 0; ShowInTaskbar = false; return; }   // rendered off-screen, out of the way
-            double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;   // monitors left of/above the primary have negative coordinates
+            if (screenshotPath != null) { WindowStartupLocation = WindowStartupLocation.Manual; Left = -4000; Top = 0; ShowInTaskbar = false; return; }
+            double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
             if (S.WinX != -1 && S.WinY != -1 && S.WinX >= vl && S.WinY >= vt && S.WinX < vl + SystemParameters.VirtualScreenWidth - 100 && S.WinY < vt + SystemParameters.VirtualScreenHeight - 100) {
                 WindowStartupLocation = WindowStartupLocation.Manual;
                 Left = S.WinX;
                 Top = S.WinY;
             } else WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        public void ShowPanelFromHost() {
+            ShowPanel();
         }
         public void ShowPanel() {
             EnsureUiBuilt();
@@ -3639,60 +3051,60 @@ namespace Ohman {
             Activate();
             Topmost = true;
             Topmost = false;
-            if (overlay != null && E.S.OverlayPin) overlay.ApplyPin(true);
+            windowVisible = true;
+            if (CoreHost.Instance != null) CoreHost.Instance.SetUiVisible(true);
+            PollRate();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate { Morph(false); PlaceRailPill(false); });
         }
         void TogglePanel() { if (IsVisible) HideToTray(); else ShowPanel(); }
-        void HideToTray() {
+        public void HideToTray() {
             StopMorph();
             E.S.Save();
+            windowVisible = false;
             Hide();
-            // hidden in the tray it is a background process again: hand back the pages WPF cached while it was on
-            // screen. The pages are rebuilt from the same visual tree on the next show, so nothing is lost.
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)delegate {
-                if (IsVisible) return;
-                TrimMemory();
-            });
+            UnloadUi();
+            if (CoreHost.Instance != null) CoreHost.Instance.SetUiVisible(false);
         }
-        void StartShowListener() {
-            var t = new Thread(delegate() {
-                var handles = new List<WaitHandle>();
-                if (Program.ShowEvent != null) handles.Add(Program.ShowEvent);
-                if (Program.ExitEvent != null) handles.Add(Program.ExitEvent);
-                if (handles.Count == 0) return;
-                handles.Add(stopListenEvent);
-                var arr = handles.ToArray();
-                while (!exiting) {
-                    try {
-                        int i = WaitHandle.WaitAny(arr, Timeout.Infinite);
-                        if (arr[i] == stopListenEvent) break;
-                        if (arr[i] == Program.ExitEvent) { Log.Write("exit requested by another instance"); Dispatcher.BeginInvoke((Action)ExitApp); break; }
-                        Dispatcher.BeginInvoke((Action)ShowPanel);
-                    } catch { break; }
-                }
-            }) { IsBackground = true, Name = "show-listener" };
-            t.Start();
+        void UnloadUi() {
+            StopMorph();
+            if (scrolling) { scrolling = false; CompositionTarget.Rendering -= ScrollTick; }
+            dragging = false;
+            morphTicking = false;
+            try { if (uiTimer != null) uiTimer.Stop(); } catch { }
+            try { if (toastTimer != null) { toastTimer.Stop(); toastTimer = null; } } catch { }
+            try { if (learnTimer != null) { learnTimer.Stop(); learnTimer = null; } } catch { }
+            try { if (fanDebounce != null) { fanDebounce.Stop(); fanDebounce = null; } } catch { }
+            try { if (powerDebounce != null) { powerDebounce.Stop(); powerDebounce = null; } } catch { }
+            try { if (curveDebounce != null) { curveDebounce.Stop(); curveDebounce = null; } } catch { }
+            try { if (floorDebounce != null) { floorDebounce.Stop(); floorDebounce = null; } } catch { }
+            try { if (speedDebounce != null) { speedDebounce.Stop(); speedDebounce = null; } } catch { }
+            try { if (levelDebounce != null) { levelDebounce.Stop(); levelDebounce = null; } } catch { }
+            try { if (colorDebounce != null) { colorDebounce.Stop(); colorDebounce = null; } } catch { }
+            if (pages != null) Array.Clear(pages, 0, pages.Length);
+            if (nav != null) Array.Clear(nav, 0, nav.Length);
+            pageHost = null;
+            scroll = null;
+            Content = null;
+            root = null;
+            kbdBig = null;
+            kbdMini = null;
+            curveView = null;
+            pageShown = false;
+            uiBuilt = false;
         }
         bool resetting, quietExit;
         void ExitApp() {
             if (exiting) return;
             exiting = true;
-            try { stopListenEvent.Set(); } catch { }
+            UnloadUi();
+            if (CoreHost.Instance != null) {
+                CoreHost.Instance.RequestExit(quietExit, resetting);
+                return;
+            }
             if (resetting) { try { E.S.Delete(); } catch { } } else { try { E.S.Save(); } catch { } }
-            try { if (bgTrimTimer != null) bgTrimTimer.Dispose(); } catch { }
-            try { UnregisterHotkeys(); } catch { }
-            try { uiTimer.Stop(); } catch { }
-            try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerMode; } catch { }
-            try { if (tray != null) { tray.Visible = false; tray.Dispose(); } } catch { }
-            try { for (int i = 0; i < icons.Length; i++) if (icons[i] != null) { IntPtr h = icons[i].Handle; icons[i].Dispose(); DestroyIcon(h); icons[i] = null; } } catch { }
-            try { if (osd != null) osd.Close(); } catch { }
-            try { if (overlay != null) overlay.Close(); } catch { }
-            try { if (trayTempIcon != null) { IntPtr h = trayTempIcon.Handle; trayTempIcon.Dispose(); DestroyIcon(h); } } catch { }
-            try { E.Park(quietExit); } catch { }   // before Dispose: the timers must still be alive to write
+            try { E.Park(quietExit); } catch { }
             try { E.Dispose(); } catch { }
             try { sensors.Dispose(); } catch { }
-            Log.Write("exit");
-            // Last, because everything above still logs. The dialog said the log goes too, so it has to.
             if (resetting) { try { Log.Delete(); } catch { } }
             Application.Current.Shutdown();
         }
@@ -3796,20 +3208,48 @@ namespace Ohman {
                 }
             } catch (Exception ex) { Log.Write("schtasks: " + ex.Message); return -1; }
         }
-        OverlayWindow overlay;
         void UpdateOverlay() {
-            bool want = E.S.OverlayShow;
-            if (want && overlay == null) {
-                overlay = new OverlayWindow(E, sensors);
-                if (lastFans != null) overlay.UpdateFans(lastFans);
-                overlay.Show();
-            } else if (!want && overlay != null) {
-                overlay.Close();
-                overlay = null;
-            } else if (overlay != null) {
-                overlay.ApplyPin(E.S.OverlayPin);
-            }
+            if (CoreHost.Instance != null) CoreHost.Instance.UpdateOverlay();
             PollRate();
+        }
+    }
+
+    sealed class WpfUiHostBridge : IUiHost {
+        readonly Application app;
+        readonly MainWindow win;
+        public WpfUiHostBridge(Application app, MainWindow win) { this.app = app; this.win = win; }
+        public void ShowPanel() { try { app.Dispatcher.BeginInvoke((Action)delegate { win.ShowPanelFromHost(); }); } catch { } }
+        public void HideToTray() { try { app.Dispatcher.BeginInvoke((Action)delegate { win.HideToTray(); }); } catch { } }
+        public void UpdateFans(int[] levels) { win.UpdateFansFromHost(levels); }
+        public void UpdateKeyboard() { win.UpdateKeyboardFromHost(); }
+        public void Shutdown() { try { app.Dispatcher.BeginInvoke((Action)delegate { app.Shutdown(); }); } catch { } }
+    }
+
+    public static class WpfLauncher {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int RunScreenshot(Engine engine, Sensors sensors, string shot, bool settings) {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.DispatcherUnhandledException += delegate(object o, DispatcherUnhandledExceptionEventArgs e) { Log.Write("UI EXCEPTION: " + e.Exception); e.Handled = true; };
+            MainWindow win;
+            try { win = new MainWindow(engine, sensors, shot, settings, false); }
+            catch (Exception ex) {
+                Log.Write("window init failed: " + ex);
+                MessageBox.Show(Program.AppName + " could not build its window:\n\n" + ex.Message + "\n\nSee " + Program.FileStem + ".log.", Program.AppName, MessageBoxButton.OK, MessageBoxImage.Error);
+                return 1;
+            }
+            win.Show();
+            app.Run();
+            return 0;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void RunUiLoop(Engine engine, Sensors sensors, bool openSettings, Action<IUiHost> onReady, Func<bool> takePendingOpen) {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.DispatcherUnhandledException += delegate(object o, DispatcherUnhandledExceptionEventArgs e) { Log.Write("UI EXCEPTION: " + e.Exception); e.Handled = true; };
+            var win = new MainWindow(engine, sensors, null, openSettings, false);
+            if (onReady != null) onReady(new WpfUiHostBridge(app, win));
+            if (takePendingOpen != null && takePendingOpen()) win.ShowPanelFromHost();
+            app.Run();
         }
     }
 }

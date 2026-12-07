@@ -21,7 +21,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using WPath = System.Windows.Shapes.Path;
-using WF = System.Windows.Forms;
 using SD = System.Drawing;
 
 namespace Ohman {

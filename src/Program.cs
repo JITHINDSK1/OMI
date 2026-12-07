@@ -11,7 +11,6 @@
 using System;
 using System.Security.Principal;
 using System.Threading;
-using System.Windows;
 
 // WPF only leaves its "do not scale for DPI changes" quirk behind when the assembly says it targets 4.6.2 or later.
 // Without this the PerMonitorV2 declaration in app.manifest would stop Windows scaling the window without WPF
@@ -59,7 +58,7 @@ namespace Ohman {
             // just signals the live window and exits, which made this silently do nothing.
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--support") return WriteSupport(args);
             for (int i = 0; i + 1 < args.Length; i++)
-                if (args[i].ToLowerInvariant() == "--make-ico") { MainWindow.WriteIco(args[i + 1], Ui.BalColor); return 0; }   // build aid: writes the app icon
+                if (args[i].ToLowerInvariant() == "--make-ico") { IconMark.WriteIco(args[i + 1], IconMark.ModeColors[1]); return 0; }   // build aid: writes the app icon
             bool wantExit = false;
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--exit") wantExit = true;   // Ohman.exe --exit: stop the running instance (used when updating)
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--updated") JustUpdated = true;   // started by the build we replaced
@@ -104,25 +103,21 @@ namespace Ohman {
             var engine = new Engine(hw, settingsObj);
             engine.Init();
             var sensors = new Sensors();
+            engine.BindSensors(sensors);
             sensors.Start();
 
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) {
                 Log.Write("UNHANDLED: " + e.ExceptionObject);
                 try { engine.Park(true); } catch { }
             };
-            app.DispatcherUnhandledException += delegate(object o, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) { Log.Write("UI EXCEPTION: " + e.Exception); e.Handled = true; };
 
-            MainWindow win;
-            try { win = new MainWindow(engine, sensors, shot, settings, hidden && shot == null); }
-            catch (Exception ex) {
-                Log.Write("window init failed: " + ex);
-                MessageBox.Show(AppName + " could not build its window:\n\n" + ex.Message + "\n\nSee " + FileStem + ".log.", AppName, MessageBoxButton.OK, MessageBoxImage.Error);
-                return 1;
+            if (shot != null) {
+                int rc = WpfLauncher.RunScreenshot(engine, sensors, shot, settings);
+                GC.KeepAlive(mutex);
+                return rc;
             }
-            if (!hidden || shot != null) win.Show();
-            else MainWindow.TrimMemory();
-            app.Run();
+
+            CoreHost.Run(engine, sensors, !hidden, settings);
             GC.KeepAlive(mutex);
             return 0;
         }

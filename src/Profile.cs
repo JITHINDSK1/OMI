@@ -10,7 +10,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Threading;
+using System.Threading;
 
 namespace Ohman {
     /// <summary>An application-specific auto-boost rule attached to a profile.</summary>
@@ -86,7 +86,9 @@ namespace Ohman {
             }
         }
 
-        readonly DispatcherTimer triggerTimer;
+        Timer triggerTimer;
+        int triggerBusy;
+        readonly object triggerSync = new object();
         Engine engine;
         Action<string, string, int, int> flashCallback;
 
@@ -99,8 +101,6 @@ namespace Ohman {
         public event Action ActiveProfileChanged;
 
         private ProfileManager() {
-            triggerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-            triggerTimer.Tick += OnTriggerTimerTick;
         }
 
         public void Initialize(Engine e, Action<string, string, int, int> flash) {
@@ -117,8 +117,14 @@ namespace Ohman {
                 foreach (var t in cur.Triggers) { if (t.Enabled) { need = true; break; } }
             }
             if (!need && isAutoBoosted) RestorePreBoost();
-            if (need) { if (!triggerTimer.IsEnabled) triggerTimer.Start(); }
-            else if (triggerTimer.IsEnabled) triggerTimer.Stop();
+            lock (triggerSync) {
+                if (need) {
+                    if (triggerTimer == null) triggerTimer = new Timer(OnTriggerTimerTick, null, 1500, 1500);
+                } else if (triggerTimer != null) {
+                    triggerTimer.Dispose();
+                    triggerTimer = null;
+                }
+            }
         }
 
         public void InitializeDefaults() {
@@ -279,7 +285,9 @@ namespace Ohman {
         }
 
         /// <summary>Background tick checking for active applications registered in profile triggers.</summary>
-        void OnTriggerTimerTick(object sender, EventArgs e) {
+        void OnTriggerTimerTick(object state) {
+            if (Interlocked.Exchange(ref triggerBusy, 1) != 0) return;
+            try {
             if (engine == null || Profiles.Count == 0) return;
             var cur = ActiveProfile;
             if (cur == null || cur.Triggers == null || cur.Triggers.Count == 0) {
@@ -342,6 +350,8 @@ namespace Ohman {
                     RestorePreBoost();
                 }
             }
+            } catch { }
+            finally { Interlocked.Exchange(ref triggerBusy, 0); }
         }
 
         void RestorePreBoost() {

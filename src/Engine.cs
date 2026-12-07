@@ -371,7 +371,16 @@ namespace Ohman {
         DateTime engineStartAt = DateTime.Now;
         bool missingSensorWarned, sensorFailSafeActive;
         int fanReadFailCount;
-        public void BindSensors(Sensors s) { boundSensors = s; }
+        public void BindSensors(Sensors s) {
+            if (boundSensors != null) boundSensors.Updated -= OnSensorUpdate;
+            boundSensors = s;
+            if (boundSensors != null) boundSensors.Updated += OnSensorUpdate;
+        }
+        void OnSensorUpdate(SensorSnapshot snap) {
+            CpuTemp = snap.CpuTemp;
+            GpuTemp = snap.GpuTemp;
+            OnBattery = snap.OnBattery;
+        }
 
         ManagementEventWatcher watcher;
         System.Threading.Timer heartbeat;
@@ -439,7 +448,7 @@ namespace Ohman {
         /// and which can run while another Ohman is already doing all four.</summary>
         public void Init(bool apply) {
             RefreshStaged();        // a build downloaded in an earlier session is still there to be offered
-            try { OnBattery = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline; } catch { }
+            try { OnBattery = NativePower.IsOnBattery(); } catch { }
             Board = Platforms.ReadBoard();
             Model = Platforms.ReadModel();
             var prof = Platforms.Find(Board);
@@ -1540,7 +1549,7 @@ namespace Ohman {
             // firmware state is lost across sleep / Modern Standby; re-read AC/DC state and re-apply after WMI is back
             new Thread(delegate() {
                 Thread.Sleep(4000);
-                try { OnBattery = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline; } catch { }
+                try { OnBattery = NativePower.IsOnBattery(); } catch { }
                 Log.Write("resume: re-applying (onBattery=" + OnBattery + ")");
                 ApplyAll(false);
                 GuardTick();

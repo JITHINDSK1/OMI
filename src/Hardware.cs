@@ -89,6 +89,78 @@ namespace Ohman {
         }
     }
 
+    public static class NativePower {
+        [StructLayout(LayoutKind.Sequential)]
+        struct SYSTEM_POWER_STATUS {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public uint BatteryLifeTime;
+            public uint BatteryFullLifeTime;
+        }
+        [DllImport("kernel32.dll")]
+        static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
+
+        public static bool IsOnBattery() {
+            SYSTEM_POWER_STATUS st;
+            return GetSystemPowerStatus(out st) && st.ACLineStatus == 0;
+        }
+        public static void ReadBattery(out bool onBattery, out int percent) {
+            onBattery = false;
+            percent = -1;
+            SYSTEM_POWER_STATUS st;
+            if (!GetSystemPowerStatus(out st)) return;
+            onBattery = st.ACLineStatus == 0;
+            percent = st.BatteryLifePercent <= 100 ? (int)st.BatteryLifePercent : -1;
+        }
+    }
+
+    public static class NativeMemory {
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROCESS_MEMORY_COUNTERS {
+            public uint cb;
+            public uint PageFaultCount;
+            public UIntPtr PeakWorkingSetSize;
+            public UIntPtr WorkingSetSize;
+            public UIntPtr QuotaPeakPagedPoolUsage;
+            public UIntPtr QuotaPagedPoolUsage;
+            public UIntPtr QuotaPeakNonPagedPoolUsage;
+            public UIntPtr QuotaNonPagedPoolUsage;
+            public UIntPtr PagefileUsage;
+            public UIntPtr PeakPagefileUsage;
+        }
+        static readonly uint CountersSize = (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS));
+        [DllImport("psapi.dll", SetLastError = true)] static extern bool GetProcessMemoryInfo(IntPtr hProcess, out PROCESS_MEMORY_COUNTERS counters, uint size);
+        [DllImport("psapi.dll")] static extern int EmptyWorkingSet(IntPtr hProcess);
+        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr min, IntPtr max);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+
+        public static long WorkingSetBytes() {
+            try {
+                PROCESS_MEMORY_COUNTERS pmc;
+                if (GetProcessMemoryInfo(GetCurrentProcess(), out pmc, CountersSize))
+                    return unchecked((long)pmc.WorkingSetSize.ToUInt64());
+            } catch { }
+            return 0;
+        }
+        public static void TrimOsOnly() {
+            try {
+                IntPtr h = GetCurrentProcess();
+                SetProcessWorkingSetSize(h, (IntPtr)(-1), (IntPtr)(-1));
+                EmptyWorkingSet(h);
+            } catch { }
+        }
+        public static void TrimFull() {
+            try {
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                TrimOsOnly();
+            } catch { }
+        }
+    }
+
     /// <summary>Zero-allocation / zero-handle-leak Win32 process lookup helpers.</summary>
     public static class NativeProc {
         const uint TH32CS_SNAPPROCESS = 0x00000002;

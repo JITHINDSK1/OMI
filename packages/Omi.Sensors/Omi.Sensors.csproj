@@ -12,7 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Management" />
-    <Reference Include="System.Windows.Forms" />
     <ProjectReference Include="..\Omi.HpBios\Omi.HpBios.csproj" />
     <Compile Include="..\..\src\Sensors.cs" Link="Sensors.cs" />
   </ItemGroup>
