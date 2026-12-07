@@ -200,11 +200,12 @@ OMI **uses the same undocumented WMI interface (`root\wmi:hpqBIntM`) as OMEN Gam
 
 ```
 src/
+├── CoreHost.cs        # Pure Win32 daemon host (tray, hotkeys, LL hook, power events, lazy WPF launcher)
 ├── Engine.cs          # Thermal policy, fan stepping logic, settings, keep-alive loop
-├── Ui.cs              # Main window code, HUD triggers, smooth scrolling, key hook
+├── Ui.cs              # Lazy WPF main window, WpfLauncher, GPU-accelerated pages, UnloadUi()
 ├── Ui.xaml            # Modern translucent glass WPF layout and visual components
-├── Profile.cs         # Multi-profile manager, process triggers, hotkey dispatcher
-├── OverlayWindow.cs   # Always-on-top game-safe non-activating telemetry overlay
+├── Profile.cs         # Multi-profile manager, process triggers, System.Threading.Timer auto-boost
+├── OverlayWindow.cs   # Pure Win32 UpdateLayeredWindow telemetry HUD + NativeOsd toasts
 ├── Theme.cs           # Cached brushes, animations, font loading, UI choice tables
 ├── Controls.cs        # Custom segmented bars, color strip pickers, click-through OSD
 ├── Keyboard.cs        # Visual interactive keyboard geometry renderer
