@@ -159,6 +159,23 @@ namespace Ohman {
         public static bool IsRunning(string procName) {
             if (string.IsNullOrEmpty(procName)) return false;
             string target = procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? procName : procName + ".exe";
+            return VisitProcesses(delegate(string name) { return string.Equals(name, target, StringComparison.OrdinalIgnoreCase); });
+        }
+
+        internal static string ProcessStem(string name) {
+            return name != null && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? name.Substring(0, name.Length - 4) : name;
+        }
+
+        internal static void ReadProcessNames(HashSet<string> names) {
+            names.Clear();
+            VisitProcesses(delegate(string name) {
+                names.Add(ProcessStem(name));
+                return false;
+            });
+        }
+
+        static bool VisitProcesses(Predicate<string> visit) {
             IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if (snap == INVALID_HANDLE_VALUE || snap == IntPtr.Zero) return false;
             try {
@@ -166,7 +183,7 @@ namespace Ohman {
                 pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
                 if (Process32FirstW(snap, ref pe)) {
                     do {
-                        if (string.Equals(pe.szExeFile, target, StringComparison.OrdinalIgnoreCase)) return true;
+                        if (visit(pe.szExeFile)) return true;
                     } while (Process32NextW(snap, ref pe));
                 }
             } catch { }

@@ -261,7 +261,7 @@ namespace Ohman {
                 EnsureUiBuilt();
             }
 
-            E.StateChanged += delegate { Dispatcher.BeginInvoke((Action)Refresh); };
+            E.StateChanged += QueueRefresh;
             E.Toast += delegate(string m, bool err) { Dispatcher.BeginInvoke((Action)delegate { ShowToast(m, err); }); };
             E.KeyPressed += delegate(KeyAction a) { Dispatcher.BeginInvoke((Action)delegate { OnKey(a); }); };
             E.AnyKeyEvent += delegate(uint id, uint data) { Dispatcher.BeginInvoke((Action)delegate { if (!E.Learning) UpdateKeyStatus(); }); };
@@ -2817,31 +2817,14 @@ namespace Ohman {
 
             Bg(delegate {
                 var procs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                try {
-                    foreach (var p in Process.GetProcesses()) {
-                        try {
-                            string n = p.ProcessName;
-                            if (string.IsNullOrEmpty(n)) continue;
-                            if (n.Equals("svchost", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("dwm", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("System", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("Registry", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("Idle", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("smss", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("csrss", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("services", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("lsass", StringComparison.OrdinalIgnoreCase) ||
-                                n.Equals("fontdrvhost", StringComparison.OrdinalIgnoreCase)) continue;
-                            procs.Add(n);
-                        } catch { }
-                    }
-                } catch { }
+                NativeProc.ReadProcessNames(procs);
+                procs.ExceptWith(new[] { "svchost", "dwm", "System", "Registry", "Idle", "smss",
+                    "csrss", "services", "lsass", "fontdrvhost", "[System Process]" });
 
                 var list = new List<string>(procs);
                 list.Sort(StringComparer.OrdinalIgnoreCase);
-                cachedProcesses = list;
-
                 Dispatcher.BeginInvoke((Action)delegate {
+                    cachedProcesses = list;
                     FilterProcessList("");
                 });
             });
@@ -3127,6 +3110,16 @@ namespace Ohman {
             modeSeg.Select(idx, animate && IsVisible);
             txtHomeTitle.Text = Engine.ModeNames[idx];
             UpdateFanSliderLimits();
+        }
+
+        int refreshPending;
+
+        void QueueRefresh() {
+            if (Interlocked.Exchange(ref refreshPending, 1) != 0) return;
+            Dispatcher.BeginInvoke((Action)delegate {
+                Interlocked.Exchange(ref refreshPending, 0);
+                if (!exiting) Refresh();
+            });
         }
 
         public void Refresh() {

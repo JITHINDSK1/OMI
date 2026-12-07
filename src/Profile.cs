@@ -92,10 +92,8 @@ namespace Ohman {
 
         bool isAutoBoosted = false;
         string activeBoostProcess = null;
-        int preBoostMode = 1;
-        FanMode preBoostFanMode = FanMode.Auto;
-        int preBoostFanRpm = 33;
         int bgScanTick;
+        readonly HashSet<string> runningNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public event Action ProfilesChanged;
         public event Action ActiveProfileChanged;
@@ -301,7 +299,7 @@ namespace Ohman {
             AppTrigger matchedTrigger = null;
             if (!string.IsNullOrEmpty(fgProcess)) {
                 foreach (var t in cur.Triggers) {
-                    if (t.Enabled && string.Equals(t.ProcessName, fgProcess, StringComparison.OrdinalIgnoreCase)) {
+                    if (t.Enabled && string.Equals(NativeProc.ProcessStem(t.ProcessName), fgProcess, StringComparison.OrdinalIgnoreCase)) {
                         matchedTrigger = t;
                         break;
                     }
@@ -311,8 +309,9 @@ namespace Ohman {
             // Fallback: Check if any trigger process is running in background (every 3rd tick = 4.5s, zero handle leak)
             bgScanTick++;
             if (matchedTrigger == null && (bgScanTick % 3 == 0 || isAutoBoosted)) {
+                NativeProc.ReadProcessNames(runningNames);
                 foreach (var t in cur.Triggers) {
-                    if (t.Enabled && NativeProc.IsRunning(t.ProcessName)) {
+                    if (t.Enabled && runningNames.Contains(NativeProc.ProcessStem(t.ProcessName))) {
                         matchedTrigger = t;
                         break;
                     }
@@ -322,11 +321,6 @@ namespace Ohman {
             if (matchedTrigger != null) {
                 if (!isAutoBoosted || !string.Equals(activeBoostProcess, matchedTrigger.ProcessName, StringComparison.OrdinalIgnoreCase)) {
                     // Activate Auto-Boost
-                    if (!isAutoBoosted) {
-                        preBoostMode = engine.ModeIndex;
-                        preBoostFanMode = engine.S.Fan;
-                        preBoostFanRpm = engine.S.Fan1;
-                    }
                     isAutoBoosted = true;
                     activeBoostProcess = matchedTrigger.ProcessName;
 

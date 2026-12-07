@@ -68,5 +68,6 @@ jobs:
             dist/OMI-Setup.exe
             dist/*.zip
             dist/SHA256SUMS.txt
+          body_path: ${{ hashFiles(format('docs/changes-{0}.md', github.ref_name)) != '' && format('docs/changes-{0}.md', github.ref_name) || '' }}
           generate_release_notes: true
           draft: false

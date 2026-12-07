@@ -2,16 +2,6 @@ name: Publish NuGet Packages
 
 on:
   push:
-    branches: ["main"]
-    paths:
-      - "packages/**"
-      - "src/Hardware.cs"
-      - "src/Platform.cs"
-      - "src/Sensors.cs"
-      - "src/Display.cs"
-      - "src/Hid.cs"
-      - "src/Lighting.cs"
-      - ".github/workflows/packages.yml"
     tags: ["v*"]
   workflow_dispatch:
 
@@ -35,10 +25,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force nupkgs | Out-Null
-          dotnet pack packages/Omi.HpBios/Omi.HpBios.csproj -c Release -o nupkgs
-          dotnet pack packages/Omi.Sensors/Omi.Sensors.csproj -c Release -o nupkgs
-          dotnet pack packages/Omi.Display/Omi.Display.csproj -c Release -o nupkgs
-          dotnet pack packages/Omi.Lighting/Omi.Lighting.csproj -c Release -o nupkgs
+          foreach ($package in 'Omi.HpBios', 'Omi.Sensors', 'Omi.Display', 'Omi.Lighting') {
+            dotnet pack "packages/$package/$package.csproj" -c Release -o nupkgs
+            if ($LASTEXITCODE -ne 0) { throw "Packing $package failed with exit code $LASTEXITCODE" }
+          }
           Get-ChildItem nupkgs
 
       - name: Push to GitHub Packages

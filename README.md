@@ -32,7 +32,7 @@
    - *Signing note:* Binaries are signed with a **self-signed** publisher certificate (`CN=JITHINDSK1`, `JITHINDSK1.cer`). Because it is not issued by a commercial CA, Windows SmartScreen may still show a warning on initial download until you choose **More info → Run anyway** (or trust `JITHINDSK1.cer` locally).
 
 > [!TIP]
-> Alternatively, download **[OMI-v2.0.0-Setup.zip](https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest/download/OMI-v2.0.0-Setup.zip)** which includes `OMI-Setup.exe`, `OMI.exe`, `install.cmd`, `uninstall.cmd`, and the `JITHINDSK1.cer` public certificate. To cleanly uninstall anytime, run `uninstall.cmd`.
+> The [Releases page](https://github.com/JITHINDSK1/ohman-with-overlay-and-ui-overhaul/releases/latest) also includes the Windows x64 ZIP and SHA-256 checksums.
 
 ### Option 2: Standalone Portable Binary
 If you prefer not to install anything:
