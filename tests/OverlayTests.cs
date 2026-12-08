@@ -51,26 +51,27 @@ namespace Ohman {
         [DllImport("user32.dll")]
         static extern uint GetGuiResources(IntPtr process, uint flags);
 
-        static void TestManualPowerGain() {
+        static void TestDirectPowerGain() {
             var hardware = new DemoHardware();
             var settings = new Settings { NoPersist = true };
             var engine = new Engine(hardware, settings) { Board = "8D26", BiosOk = true, Supported = true };
             engine.Info = new SystemInfo { Valid = true, DefaultConcurrentTdp = 45, AdapterWatts = 230 };
             engine.P.HasPowerGain = false;
             var tdp = typeof(DemoHardware).GetField("tdp", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            Require(engine.CanEnableManualPowerGain && !engine.PowerGainAllowed, "8D26 requires explicit opt-in.");
-            engine.SetManualPowerGain(true);
+            Require(engine.PowerGainAllowed, "8D26 with a firmware-reported base has a direct slider on AC.");
             engine.SetTdpOffset(100, false);
             Require(settings.TdpOffset == 15 && (int)tdp.GetValue(hardware) == 60, "The requested gain respects the firmware baseline and +15 W cap.");
             engine.OnBattery = true;
             engine.SetTdpOffset(10, false);
-            Require(settings.TdpOffset == 15, "Manual gain cannot be adjusted on battery.");
+            Require(settings.TdpOffset == 15, "Direct gain cannot be adjusted on battery.");
             engine.OnBattery = false;
-            engine.SetManualPowerGain(false);
-            Require(!engine.PowerGainAvailable && (int)tdp.GetValue(hardware) == 45, "Turning manual gain off restores the firmware baseline.");
+            engine.SetTdpOffset(0, false);
+            Require(settings.TdpOffset == 0 && (int)tdp.GetValue(hardware) == 45, "Moving to zero restores the firmware baseline.");
             engine.Board = "8BCD";
-            engine.SetManualPowerGain(true);
-            Require(!settings.ManualPowerGain, "The opt-in does not change other blocked models.");
+            Require(!engine.PowerGainAvailable, "Other blocked models retain their restriction.");
+            engine.Board = "8D26";
+            engine.Info.Valid = false;
+            Require(!engine.PowerGainAvailable, "8D26 requires valid firmware data.");
         }
 
         static void TestModeSwitch() {
@@ -187,7 +188,7 @@ namespace Ohman {
         public static int Main(string[] args) {
             if (args.Length == 1 && args[0] == "--native") { TestNativeWindows(); TestModeSwitch(); TestDesigner(); }
             TestFrames();
-            TestManualPowerGain();
+            TestDirectPowerGain();
             Require(Sensors.GpuPollInterval(0, false, 2000, 0) == 4000, "Disabled GPU metric preserves the normal polling interval.");
             Require(Sensors.GpuPollInterval(0, false, 1000, 500) == 1000, "Active GPU temperature can refresh once a second.");
             Require(Sensors.GpuPollInterval(3, false, 1000, 500) == 30000, "An idle GPU keeps the long polling interval.");

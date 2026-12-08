@@ -532,12 +532,9 @@
                   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                   <Grid>
                     <TextBlock Text="Power Gain" Style="{StaticResource Row}" FontWeight="SemiBold" ToolTip="Smart Performance Gain: a bigger shared CPU + GPU power budget"/>
-                    <TextBlock x:Name="TxtPower" Style="{StaticResource MonoVal}" HorizontalAlignment="Right" Width="105" Text="+0 W"/>
+                    <TextBlock x:Name="TxtPower" Style="{StaticResource MonoVal}" HorizontalAlignment="Right" Width="46" Text="+0 W"/>
                   </Grid>
-                  <StackPanel Grid.Row="1">
-                    <Slider x:Name="SlPower" Style="{StaticResource Sl}" Minimum="0" Maximum="15" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="0,12,0,0"/>
-                    <CheckBox x:Name="TgManualPowerGain" Content="Enable manual Power Gain" Foreground="{StaticResource Sub}" Margin="0,8,0,0"/>
-                  </StackPanel>
+                  <Slider x:Name="SlPower" Grid.Row="1" Style="{StaticResource Sl}" Minimum="0" Maximum="15" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="0,12,0,0"/>
                 </Grid>
               </Border>
             </Grid>

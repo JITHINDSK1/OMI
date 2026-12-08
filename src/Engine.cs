@@ -103,7 +103,6 @@ namespace Ohman {
         public bool OverlayShow = false, OverlayPin = false;
         public volatile bool OverlayAllStats;
         internal volatile string OverlayProfiles = "";
-        public bool ManualPowerGain;
         public int OverlayX = -1, OverlayY = -1;
         public bool StartHidden = false;
         public string Name = "";                    // display name shown in the window/tray (empty = "OMI")
@@ -215,7 +214,6 @@ namespace Ohman {
                         case "WinY": if (TryInt(v, out n)) s.WinY = n; break;
                         case "OverlayAllStats": if (bool.TryParse(v, out b)) s.OverlayAllStats = b; break;
                         case "OverlayProfiles": if (v.Length <= 65536) s.OverlayProfiles = v; break;
-                        case "ManualPowerGain": if (bool.TryParse(v, out b)) s.ManualPowerGain = b; break;
                         case "OverlayShow": if (bool.TryParse(v, out b)) s.OverlayShow = b; break;
                         case "OverlayPin": if (bool.TryParse(v, out b)) s.OverlayPin = b; break;
                         case "OverlayX": if (TryInt(v, out n)) s.OverlayX = n; break;
@@ -321,7 +319,6 @@ namespace Ohman {
                 sb.AppendLine("WinY=" + WinY);
                 sb.AppendLine("OverlayAllStats=" + OverlayAllStats);
                 if (OverlayProfiles.Length != 0) sb.AppendLine("OverlayProfiles=" + OverlayProfiles);
-                sb.AppendLine("ManualPowerGain=" + ManualPowerGain);
                 sb.AppendLine("OverlayShow=" + OverlayShow);
                 sb.AppendLine("OverlayPin=" + OverlayPin);
                 sb.AppendLine("OverlayX=" + OverlayX);
@@ -579,7 +576,7 @@ namespace Ohman {
                 try { GpuMode = Hw.GetGpuMode(); graphicsReadable = true; }
                 catch (Exception ex) { Log.Write("graphics mode read: " + ex.Message + " - graphics switching not offered"); }
                 Log.Write("BIOS ok: fans=" + FanCount + " policy=v" + Info.ThermalPolicy + " swFan=" + Info.SwFanControl + " defPL4=" + Info.DefaultPl4 + "W baseTdp=" + Info.DefaultConcurrentTdp + "W raw=" + Info.Hex + (Hw.IsDemo ? " (DEMO)" : ""));
-                Log.Write("opcodes enabled: readOnly=" + ReadOnly + " 0x1A=" + (!modeRefused && !ReadOnly) + " 0x21/0x22=" + (P.HasGpuPower && !ReadOnly) + " 0x28=" + Info.Valid + " 0x29=" + (P.HasPowerGain && !ReadOnly) + " 0x2E/0x27=" + (!ReadOnly && FanCount > 0) + " 0x2F=" + (FanCount >= 0) + " 0x52=" + graphicsReadable);
+                Log.Write("opcodes enabled: readOnly=" + ReadOnly + " 0x1A=" + (!modeRefused && !ReadOnly) + " 0x21/0x22=" + (P.HasGpuPower && !ReadOnly) + " 0x28=" + Info.Valid + " 0x29=" + PowerGainAvailable + " 0x2E/0x27=" + (!ReadOnly && FanCount > 0) + " 0x2F=" + (FanCount >= 0) + " 0x52=" + graphicsReadable);
             } catch (Exception ex) { BiosOk = false; LastError = ex.Message; Log.Write("BIOS self-test FAILED: " + ex.Message); }
             // Everything above only looked. Everything below changes the machine, and the support report wants the
             // first half without the second: it must describe this laptop, not reconfigure it.
@@ -1305,11 +1302,14 @@ namespace Ohman {
             if (Math.Abs(pct - Math.Round(pct)) < 0.05) return ((int)Math.Round(pct)) + "%";
             return pct.ToString("0.##") + "%";
         }
-        public bool CanEnableManualPowerGain {
-            get { return BiosOk && !ReadOnly && Info.Valid && BaseTdp > 0 && string.Equals(Board, "8D26", StringComparison.OrdinalIgnoreCase); }
-        }
         public bool PowerGainAvailable {
-            get { return BiosOk && !ReadOnly && (P.HasPowerGain || (S.ManualPowerGain && CanEnableManualPowerGain)); }
+            get {
+                // The 8D26 owner uses the direct slider from v2.3.3. Require a
+                // firmware-reported base budget for this board's manual write path.
+                bool reported8D26 = string.Equals(Board, "8D26", StringComparison.OrdinalIgnoreCase)
+                    && Info.Valid && Info.DefaultConcurrentTdp > 0;
+                return BiosOk && !ReadOnly && BaseTdp > 0 && (P.HasPowerGain || reported8D26);
+            }
         }
         public bool PowerGainAllowed {
             get {
@@ -1324,19 +1324,6 @@ namespace Ohman {
             return Try(delegate { Hw.SetConcurrentTdp(targetW); }, "Set power gain");
         }
 
-        public void SetManualPowerGain(bool enabled) {
-            if (!CanEnableManualPowerGain || S.ManualPowerGain == enabled) return;
-            lock (applySync) {
-                if (!enabled && S.TdpOffset > 0 && !Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore base power")) {
-                    Changed();
-                    return;
-                }
-                S.TdpOffset = 0;
-                S.ManualPowerGain = enabled;
-                S.Save();
-            }
-            Changed();
-        }
         void ApplyGpuCore() {
             if (!P.HasGpuPower) return;
             // payloads come from the platform profile (Transcend 14: Base {0,0,1,75}, Boost {0,1,1,87}, Max {1,1,1,87} as OGH sends them)

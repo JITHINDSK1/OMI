@@ -170,7 +170,7 @@ namespace Ohman {
         TextBox txtKeyCmd;
         Ellipse keyDot;
         ToggleButton tgSuppress, tgHotkeys, tgAutostart, tgEcoBattery, tgSyncPower, tgLowHzBattery, tgTrayTemp, tgGuard, tgUpdateAuto;
-        ToggleButton tgOverlayShow, tgOverlayPin, tgOverlayAllStats, tgManualPowerGain;
+        ToggleButton tgOverlayShow, tgOverlayPin, tgOverlayAllStats;
         TextBlock txtGuardSub, txtMaxCoolSub, txtKeyCmdHint;
         Button btnMinimize, btnMaximize, btnCloseWin;
         Border toast;
@@ -503,7 +503,6 @@ namespace Ohman {
             tgOverlayShow = F<ToggleButton>("TgOverlayShow");
             tgOverlayPin = F<ToggleButton>("TgOverlayPin");
             tgOverlayAllStats = F<ToggleButton>("TgOverlayAllStats");
-            tgManualPowerGain = F<ToggleButton>("TgManualPowerGain");
             txtGuardSub = F<TextBlock>("TxtGuardSub");
             txtMaxCoolSub = F<TextBlock>("TxtMaxCoolSub");
             txtKeyCmdHint = F<TextBlock>("TxtKeyCmdHint");
@@ -854,15 +853,6 @@ namespace Ohman {
                 if (b && string.IsNullOrEmpty(E.S.OverlayProfiles)) new OverlayDesigner(this, E.S, UpdateOverlay).ShowDialog();
             });
             F<Button>("BtnOverlayDesigner").Click += delegate { new OverlayDesigner(this, E.S, UpdateOverlay).ShowDialog(); };
-            OnSwitch(tgManualPowerGain, b => {
-                if (b && MessageBox.Show(this,
-                    "HP reports Smart Performance Gain as unavailable on this board. OMI can request up to +15 W on AC. Firmware may reject or ignore the request. Enable the manual slider?",
-                    "Manual Power Gain", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) {
-                    Refresh();
-                    return;
-                }
-                Bg(delegate { E.SetManualPowerGain(b); });
-            });
 
             // The right-hand link is whatever is left to say: the changelog once the title is doing the
             // installing, the release page while there is only news of a build, and the check itself otherwise.
@@ -3319,13 +3309,12 @@ namespace Ohman {
             syncing = true;
             try {
                 SelectMode(mi, true);
-                tgManualPowerGain.Visibility = E.CanEnableManualPowerGain ? Visibility.Visible : Visibility.Collapsed;
-                tgManualPowerGain.IsChecked = S.ManualPowerGain;
+                powerRow.Visibility = E.PowerGainAvailable ? Visibility.Visible : Visibility.Collapsed;
                 slPower.IsEnabled = E.PowerGainAllowed;
                 slPower.Value = E.PowerGainAvailable ? S.TdpOffset : 0;
-                txtPower.Text = E.PowerGainAvailable ? (E.PowerGainAllowed ? "+" + S.TdpOffset + " W" : "AC required") : "Unavailable";
-                powerRow.ToolTip = E.PowerGainAvailable ? "Requested increase to the shared CPU and GPU power budget."
-                    : "Smart Performance Gain is unavailable with the current firmware settings.";
+                txtPower.Text = "+" + (E.PowerGainAvailable ? S.TdpOffset : 0) + " W";
+                powerRow.ToolTip = E.PowerGainAllowed ? "Requested increase to the shared CPU and GPU power budget."
+                    : "Power Gain requires sufficient AC adapter power.";
                 GpuLevel g = E.EffectiveGpu;
                 string gpuName = g == GpuLevel.Max ? "GPU max" : g == GpuLevel.Boost ? "GPU boost" : "GPU base";
                 txtHomeStatus.Text = (E.P.HasGpuPower ? gpuName : E.P.HasPowerGain ? E.CurrentTdp + " W" : "")
