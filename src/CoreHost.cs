@@ -155,7 +155,6 @@ namespace Ohman {
         const uint WM_APP_TRAY_ICON = Win32Hud.WM_APP + 14;
         const uint WM_APP_OSD = Win32Hud.WM_APP + 15;
         const uint WM_APP_TOGGLE = Win32Hud.WM_APP + 16;
-        const uint WM_APP_POLL_RATE = Win32Hud.WM_APP + 17;
 
         const uint WM_HOTKEY = 0x0312, WM_COMMAND = 0x0111, WM_POWERBROADCAST = 0x0218;
         const uint WM_QUERYENDSESSION = 0x0011, WM_ENDSESSION = 0x0016, WM_DESTROY = 0x0002;
@@ -450,68 +449,36 @@ namespace Ohman {
         }
 
         public void SetUiVisible(bool vis) {
-            if (uiVisible == vis) return;
             uiVisible = vis;
-            PollRate();
             if (vis) {
-                if (dashboardTelemetry) Sensors.RequestGpuRefresh();
-                if (panelFanTelemetry) ReadFansAsync();
+                PollRate();
+                Sensors.RequestGpuRefresh();
+                ReadFansAsync();
             } else {
                 ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(250); if (!uiVisible) NativeMemory.TrimFull(); });
+                PollRate();
             }
         }
 
         // ---------- Overlay & OSD ----------
-        string appliedOverlayProfiles;
-        volatile OverlayDemand overlayDemand;
-        int overlayCpuTempInterval, overlayGpuTempInterval;
-        internal string FrameCaptureStatus { get { var window = overlay; return window == null ? null : window.FrameCaptureStatus; } }
-
-        internal string ReadOverlayValue(string id) {
-            var window = overlay;
-            return window == null ? null : window.ReadValue(id);
-        }
-
-        internal double[] ReadOverlayGraph(string id) {
-            var window = overlay;
-            return window == null ? null : window.ReadGraph(id);
-        }
-
         public void UpdateOverlay() {
             if (hwnd == IntPtr.Zero) return;
             if (Thread.CurrentThread.ManagedThreadId != threadId) { Win32Hud.PostMessageW(hwnd, WM_APP_OVERLAY, IntPtr.Zero, IntPtr.Zero); return; }
-            string config = E.S.OverlayProfiles;
-            if (!E.S.OverlayShow || appliedOverlayProfiles != config) {
-                if (overlay != null) { overlay.Close(); overlay = null; }
-                overlayDemand = OverlayDemand.None;
-                overlayCpuTempInterval = overlayGpuTempInterval = 0;
+            bool want = E.S.OverlayShow;
+            if (want && overlay == null) {
+                overlay = new OverlayWindow(E, Sensors, hwnd);
+                if (lastFansRead1 >= 0) overlay.UpdateFans(new[] { lastFansRead1, lastFansRead2 });
+                overlay.Show();
+                PollRate();
+                Sensors.RequestGpuRefresh();
+                ReadFansAsync();
+                return;
+            } else if (!want && overlay != null) {
+                overlay.Close();
+                overlay = null;
+            } else if (overlay != null) {
+                overlay.ApplyPin(E.S.OverlayPin);
             }
-            if (E.S.OverlayShow && overlay == null && appliedOverlayProfiles != config) {
-                var profiles = OverlayLayouts.Parse(config);
-                var layout = profiles.Active;
-                if (layout.Demand != OverlayDemand.None) {
-                    overlay = new OverlayWindow(E, Sensors, layout, delegate(int x, int y) {
-                        lock (E.S) {
-                            if (E.S.OverlayProfiles != appliedOverlayProfiles) return;
-                            layout.X = x; layout.Y = y;
-                            appliedOverlayProfiles = E.S.OverlayProfiles = profiles.Serialize();
-                            E.S.Save();
-                        }
-                    });
-                    overlay.Show();
-                    if (overlay.IsVisible) {
-                        overlayDemand = layout.Demand;
-                        overlayCpuTempInterval = layout.TemperatureInterval("cpu.temp");
-                        overlayGpuTempInterval = layout.TemperatureInterval("gpu.temp");
-                        if ((overlayDemand & OverlayDemand.Fans) != 0) ReadFansAsync();
-                    } else {
-                        overlay.Close();
-                        overlay = null;
-                    }
-                }
-            }
-            appliedOverlayProfiles = E.S.OverlayShow ? config : null;
-            if (overlay != null) overlay.ApplyPin(E.S.OverlayPin);
             PollRate();
         }
 
@@ -536,62 +503,33 @@ namespace Ohman {
             onBattery = s.OnBattery;
             if (hwnd != IntPtr.Zero && E.S.TrayTemp) Win32Hud.PostMessageW(hwnd, WM_APP_TRAY_ICON, IntPtr.Zero, IntPtr.Zero);
         }
-        volatile bool dashboardTelemetry = true, panelFanTelemetry = true;
-        internal void SetPanelTelemetry(bool dashboard, bool fans) {
-            bool refreshGpu = dashboard && !dashboardTelemetry && uiVisible;
-            dashboardTelemetry = dashboard;
-            panelFanTelemetry = fans;
-            PollRate();
-            if (refreshGpu) Sensors.RequestGpuRefresh();
-        }
-
-        bool NeedsFanReadout {
-            get { return (uiVisible && panelFanTelemetry) || (overlayDemand & OverlayDemand.Fans) != 0; }
-        }
-
-        bool fanPollTimerActive;
         public void PollRate() {
-            if (hwnd != IntPtr.Zero && Thread.CurrentThread.ManagedThreadId != threadId) {
-                Win32Hud.PostMessageW(hwnd, WM_APP_POLL_RATE, IntPtr.Zero, IntPtr.Zero);
-                return;
-            }
-            var optional = overlayDemand & OverlayDemand.Optional;
-            if (uiVisible && dashboardTelemetry) optional |= OverlayDemand.Optional;
-            Sensors.SetOptionalDemand(optional);
-            bool uiActive = uiVisible && (dashboardTelemetry || panelFanTelemetry);
+            bool ovVis = overlay != null && overlay.IsVisible;
+            bool uiActive = uiVisible || ovVis;
             Sensors.SkipGpu = E.GpuMode == 3 || (onBattery && !uiActive);
             // Keep sensor polling accurate and timely even in background (2-5s max instead of 15-30s).
             int ms = uiActive ? E.S.PollMs
                    : onBattery ? Math.Max(3000, E.S.PollMs)
                    :             Math.Max(2000, E.S.PollMs);
-            // An FPS-only or blank overlay leaves hardware polling at its baseline cadence.
-            if (overlayCpuTempInterval > 0) ms = Math.Min(ms, overlayCpuTempInterval);
-            if (!Sensors.SkipGpu && overlayGpuTempInterval > 0) ms = Math.Min(ms, Math.Max(1000, overlayGpuTempInterval));
-            Sensors.GpuOverlayInterval = overlayGpuTempInterval;
             Sensors.SetInterval(ms);
             if (hwnd != IntPtr.Zero) {
-                bool fansNeeded = NeedsFanReadout;
-                if (fansNeeded != fanPollTimerActive) {
-                    if (fansNeeded) fanPollTimerActive = Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_FANS), 2000, IntPtr.Zero) != IntPtr.Zero;
-                    else { Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS)); fanPollTimerActive = false; }
-                }
+                if (uiActive) Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_FANS), 2000, IntPtr.Zero);
+                else Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS));
                 Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 1500 : 1200), IntPtr.Zero);
             }
         }
         void ReadFansAsync() {
-            if (!NeedsFanReadout || readingFans || (!E.BiosOk && !E.Hw.IsDemo)) return;
+            if (readingFans || (!E.BiosOk && !E.Hw.IsDemo)) return;
             readingFans = true;
             ThreadPool.QueueUserWorkItem(delegate {
                 try {
-                    if (!NeedsFanReadout) return;
                     int[] f = E.Hw.GetFanLevels();
                     if (f != null && f.Length > 0) {
                         lastFansRead1 = f[0];
                         lastFansRead2 = f.Length > 1 ? f[1] : f[0];
-                        var window = overlay;
-                        if (window != null && (overlayDemand & OverlayDemand.Fans) != 0) window.UpdateFans(f);
+                        if (overlay != null && overlay.IsVisible) overlay.UpdateFans(f);
                         lock (uiSync) {
-                            if (uiHost != null && uiVisible && panelFanTelemetry) uiHost.UpdateFans(f);
+                            if (uiHost != null && uiVisible) uiHost.UpdateFans(f);
                         }
                     }
                 } catch { }
@@ -869,7 +807,6 @@ namespace Ohman {
             }
             if (msg == WM_APP_SHOW) { ShowPanel(); return IntPtr.Zero; }
             if (msg == WM_APP_EXIT) { ExitApp(quietExit); return IntPtr.Zero; }
-            if (msg == WM_APP_POLL_RATE) { PollRate(); return IntPtr.Zero; }
             if (msg == WM_APP_OVERLAY) { UpdateOverlay(); return IntPtr.Zero; }
             if (msg == WM_APP_TRAY_ICON) { UpdateTrayTemp(E.CpuTemp); RefreshTrayIcon(); return IntPtr.Zero; }
             if (msg == WM_APP_OSD) {
