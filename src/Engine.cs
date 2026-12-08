@@ -109,7 +109,7 @@ namespace Ohman {
         public int Light = -1;                      // keyboard: 0 off, 1 Ohman's colours, 2 Windows Dynamic Lighting; -1 = not chosen yet
         public string LightColors = "";             // zone colours RRGGBB,RRGGBB,... (seeded from the firmware on first run)
         public int LightLevel = 100;                // brightness 0..200 (101..200 = LED overdrive boost via RGB channel push)
-        public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave (software effects, ~8 frames/s)
+        public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave, 4 screen (software effects, ~8 frames/s)
         public int LightSpeed = 3;                  // 1..5
         public string LightEffectZones = "";        // CSV of 0-based zone/lamp indices participating in effects; "" = all
         public int RefreshHz = 0;                   // chosen panel refresh rate (0 = leave Windows alone)
@@ -121,7 +121,7 @@ namespace Ohman {
         public int BarLight = -1;                   // light bar: 0 off, 1 OMI, 2 Windows Dynamic Lighting; -1 = not chosen
         public string BarColors = "";               // hex colors for light bar segments
         public int BarLevel = 100;                  // 0..100
-        public int BarEffect = 0;                   // 0 static, 1 breathe, 2 cycle, 3 wave
+        public int BarEffect = 0;                   // 0 static, 1 breathe, 2 cycle, 3 wave, 4 screen
         public int BarSpeed = 3;                    // 1..5
         public string BarEffectZones = "";          // CSV of 0-based LED indices participating in effects; "" = all
         public bool PerKeyReset = false;            // the one-time clear of the all-white per-key array
@@ -204,7 +204,7 @@ namespace Ohman {
                         case "BarLight": if (TryInt(v, out n)) s.BarLight = Math.Max(-1, Math.Min(2, n)); break;
                         case "BarColors": s.BarColors = v; break;
                         case "BarLevel": if (TryInt(v, out n)) s.BarLevel = Math.Max(0, Math.Min(200, n)); break;
-                        case "BarEffect": if (TryInt(v, out n)) s.BarEffect = Math.Max(0, Math.Min(3, n)); break;
+                        case "BarEffect": if (TryInt(v, out n)) s.BarEffect = Math.Max(0, Math.Min(4, n)); break;
                         case "BarSpeed": if (TryInt(v, out n)) s.BarSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "BarEffectZones": s.BarEffectZones = v; break;
                         case "PerKeyReset": if (bool.TryParse(v, out b)) s.PerKeyReset = b; break;
@@ -223,7 +223,7 @@ namespace Ohman {
                         case "Light": if (TryInt(v, out n)) s.Light = Math.Max(-1, Math.Min(2, n)); break;
                         case "LightColors": s.LightColors = v; break;
                         case "LightLevel": if (TryInt(v, out n)) s.LightLevel = Math.Max(0, Math.Min(200, n)); break;
-                        case "LightEffect": if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(3, n)); break;
+                        case "LightEffect": if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(4, n)); break;
                         case "LightSpeed": if (TryInt(v, out n)) s.LightSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "LightEffectZones": s.LightEffectZones = v; break;
                         case "RefreshHz": if (TryInt(v, out n)) s.RefreshHz = Math.Max(0, Math.Min(500, n)); break;
@@ -2013,10 +2013,10 @@ namespace Ohman {
 
         public void SetLight(int mode, int effect, bool announce) {
             S.Light = Math.Max(0, Math.Min(2, mode));
-            S.LightEffect = Math.Max(0, Math.Min(3, effect));
+            S.LightEffect = Math.Max(0, Math.Min(4, effect));
             S.Save();
             lock (applySync) ApplyLightCore();
-            if (announce) Say(S.Light == 2 ? "Keyboard: Windows Dynamic Lighting" : S.Light == 0 ? "Keyboard off" : new[] { "Keyboard static", "Keyboard breathe", "Keyboard cycle", "Keyboard wave" }[S.LightEffect]);
+            if (announce) Say(S.Light == 2 ? "Keyboard: Windows Dynamic Lighting" : S.Light == 0 ? "Keyboard off" : new[] { "Keyboard static", "Keyboard breathe", "Keyboard cycle", "Keyboard wave", "Keyboard screen sync" }[S.LightEffect]);
             Changed();
         }
         /// <summary>zones = null: every zone.</summary>
@@ -2045,10 +2045,10 @@ namespace Ohman {
 
         public void SetBarLight(int mode, int effect, bool announce) {
             S.BarLight = Math.Max(0, Math.Min(2, mode));
-            S.BarEffect = Math.Max(0, Math.Min(3, effect));
+            S.BarEffect = Math.Max(0, Math.Min(4, effect));
             S.Save();
             lock (applySync) ApplyBarCore();
-            if (announce) Say(S.BarLight == 2 ? "Light Bar: Windows Dynamic Lighting" : S.BarLight == 0 ? "Light Bar off" : new[] { "Light Bar static", "Light Bar breathe", "Light Bar cycle", "Light Bar wave" }[S.BarEffect]);
+            if (announce) Say(S.BarLight == 2 ? "Light Bar: Windows Dynamic Lighting" : S.BarLight == 0 ? "Light Bar off" : new[] { "Light Bar static", "Light Bar breathe", "Light Bar cycle", "Light Bar wave", "Light Bar screen sync" }[S.BarEffect]);
             Changed();
         }
         public void SetBarColor(int[] segs, Rgb c) {
@@ -2108,14 +2108,40 @@ namespace Ohman {
         int fxFailures, barFailures;
         Rgb[] fxFrame = new Rgb[0], fxScaled = new Rgb[0];
         Rgb[] barFrame = new Rgb[0], barScaled = new Rgb[0];
+        ScreenSampler screenSampler;
         void StartEffect() { fxFailures = 0; barFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 20, 120); else fx.Change(20, 120); }
-        void StopEffect() { if (fx != null) fx.Change(Timeout.Infinite, Timeout.Infinite); }
-        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, bool[] activeMask, int activeCount, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
+        void StopEffect() {
+            if (fx != null) fx.Change(Timeout.Infinite, Timeout.Infinite);
+            if (screenSampler != null) { try { screenSampler.Dispose(); } catch { } screenSampler = null; }
+        }
+        static byte LerpByte(byte a, byte b, double t) { return (byte)Math.Round(a + (b - a) * t); }
+        Rgb SampleScreenZone(ILighting dev, int i, int len, bool isBar) {
+            if (screenSampler == null) return new Rgb(0, 0, 0);
+            if (isBar) {
+                int x = (int)Math.Floor((i + 0.5) * 16.0 / Math.Max(1, len));
+                return screenSampler.SampleRegion(x - 1, x + 1, 2, 7);
+            }
+            var pk = dev as PerKeyLighting;
+            if (pk != null && pk.Device != null && pk.Device.WidthMicrometres > 0 && pk.Device.HeightMicrometres > 0 && i < pk.Device.LampCount) {
+                int x = (int)Math.Round(pk.Device.X[i] * 15.0 / pk.Device.WidthMicrometres);
+                int y = (int)Math.Round(pk.Device.Y[i] * 8.0 / pk.Device.HeightMicrometres);
+                return screenSampler.SampleRegion(x - 1, x + 1, y - 1, y + 1);
+            }
+            if (len == 4) {
+                if (i == 2) return screenSampler.SampleRegion(0, 5, 1, 7);   // Left
+                if (i == 1) return screenSampler.SampleRegion(6, 9, 1, 7);   // Middle
+                if (i == 0) return screenSampler.SampleRegion(10, 15, 1, 7); // Right
+                return screenSampler.SampleRegion(2, 6, 2, 7);               // WASD
+            }
+            return screenSampler.SampleRegion(1, 14, 1, 7);
+        }
+        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, bool[] activeMask, int activeCount, bool isBar, bool screenOk, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
             if (dev == null || baseCols == null || baseCols.Length == 0) return;
             int len = baseCols.Length;
             if (frameBuf.Length != len) { frameBuf = new Rgb[len]; scaledBuf = new Rgb[len]; }
             phase += 0.12 * SpeedFactor(speed);
             double f = Math.Max(0.05, level / 100.0);
+            double screenAlpha = Math.Max(0.25, Math.Min(0.92, 0.16 + 0.15 * speed));
             bool filtered = activeMask != null && activeMask.Length == len && activeCount > 0 && activeCount < len;
             int waveTotal = filtered ? activeCount : len;
             int wavePos = 0;
@@ -2123,6 +2149,15 @@ namespace Ohman {
                 Rgb col;
                 if (filtered && !activeMask[i]) {
                     col = baseCols[i];
+                } else if (effect == 4) {
+                    if (screenOk) {
+                        Rgb target = SampleScreenZone(dev, i, len, isBar);
+                        Rgb prev = frameBuf[i];
+                        col = new Rgb(LerpByte(prev.R, target.R, screenAlpha), LerpByte(prev.G, target.G, screenAlpha), LerpByte(prev.B, target.B, screenAlpha));
+                    } else {
+                        col = frameBuf[i];
+                    }
+                    wavePos++;
                 } else {
                     col = EffectFrame(effect, phase, baseCols, i, wavePos, waveTotal);
                     wavePos++;
@@ -2139,8 +2174,17 @@ namespace Ohman {
             if (!kbdOn && !barOn) return;
             if (!Monitor.TryEnter(applySync, 50)) return;
             try {
-                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, lightEffectMask, lightEffectMaskCount, ref fxPhase, ref fxFrame, ref fxScaled, ref fxFailures, FrameChanged, "lighting");
-                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, barEffectMask, barEffectMaskCount, ref barPhase, ref barFrame, ref barScaled, ref barFailures, BarFrameChanged, "lightbar");
+                bool needScreen = (kbdOn && S.LightEffect == 4 && fxFailures < 5) || (barOn && S.BarEffect == 4 && barFailures < 5);
+                bool screenOk = false;
+                if (needScreen) {
+                    if (screenSampler == null) screenSampler = new ScreenSampler();
+                    screenOk = screenSampler.Capture();
+                } else if (screenSampler != null) {
+                    try { screenSampler.Dispose(); } catch { }
+                    screenSampler = null;
+                }
+                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, lightEffectMask, lightEffectMaskCount, false, screenOk, ref fxPhase, ref fxFrame, ref fxScaled, ref fxFailures, FrameChanged, "lighting");
+                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, barEffectMask, barEffectMaskCount, true, screenOk, ref barPhase, ref barFrame, ref barScaled, ref barFailures, BarFrameChanged, "lightbar");
                 if ((!kbdOn || fxFailures >= 5) && (!barOn || barFailures >= 5)) StopEffect();
             } finally { Monitor.Exit(applySync); }
         }
@@ -2176,6 +2220,110 @@ namespace Ohman {
             sb.AppendLine("fan drive: written " + curLevel1 + "/" + curLevel2 + "  cpu " + Fmt(CpuTemp) + "  gpu " + Fmt(GpuTemp) + "  ir " + Fmt(IrTemp) + "  guard=" + GuardActive + "  writeFailures=" + fanWriteFailures);
             sb.AppendLine("last heartbeat: " + (LastHeartbeat == DateTime.MinValue ? "never" : LastHeartbeat.ToString("HH:mm:ss")) + "   last key event: " + (LastEventTime == DateTime.MinValue ? "none" : LastEventId + "/" + LastEventData + " at " + LastEventTime.ToString("HH:mm:ss")));
             return sb.ToString();
+        }
+    }
+
+    /// <summary>Zero-allocation 16x9 Win32 GDI screen downsampler for real-time Screen Sync lighting.</summary>
+    sealed class ScreenSampler : IDisposable {
+        const int W = 16, H = 9, SRCCOPY = 0x00CC0020, COLORONCOLOR = 3;
+        const int SM_CXSCREEN = 0, SM_CYSCREEN = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BITMAPINFOHEADER {
+            public int biSize, biWidth, biHeight;
+            public short biPlanes, biBitCount;
+            public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int nIndex);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint iUsage, out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr hObject);
+        [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr hdc, int mode);
+        [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest, IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, int rop);
+        [DllImport("gdi32.dll")] static extern bool GdiFlush();
+
+        IntPtr memDc, hBmp, oldBmp, bitsPtr;
+        readonly int[] pixels = new int[W * H];
+
+        bool EnsureSurface() {
+            if (memDc != IntPtr.Zero && hBmp != IntPtr.Zero && bitsPtr != IntPtr.Zero) return true;
+            IntPtr scr = GetDC(IntPtr.Zero);
+            if (scr == IntPtr.Zero) return false;
+            try {
+                memDc = CreateCompatibleDC(scr);
+                if (memDc == IntPtr.Zero) return false;
+                var bi = new BITMAPINFOHEADER {
+                    biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
+                    biWidth = W,
+                    biHeight = -H,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0
+                };
+                hBmp = CreateDIBSection(memDc, ref bi, 0, out bitsPtr, IntPtr.Zero, 0);
+                if (hBmp == IntPtr.Zero || bitsPtr == IntPtr.Zero) { Dispose(); return false; }
+                oldBmp = SelectObject(memDc, hBmp);
+                SetStretchBltMode(memDc, COLORONCOLOR);
+                return true;
+            } finally { ReleaseDC(IntPtr.Zero, scr); }
+        }
+
+        public bool Capture() {
+            if (!EnsureSurface()) return false;
+            int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+            if (sw <= 0 || sh <= 0) return false;
+            IntPtr scr = GetDC(IntPtr.Zero);
+            if (scr == IntPtr.Zero) return false;
+            bool ok;
+            try {
+                ok = StretchBlt(memDc, 0, 0, W, H, scr, 0, 0, sw, sh, SRCCOPY);
+                if (ok) GdiFlush();
+            } finally { ReleaseDC(IntPtr.Zero, scr); }
+            if (!ok) return false;
+            Marshal.Copy(bitsPtr, pixels, 0, pixels.Length);
+            return true;
+        }
+
+        public Rgb SampleRegion(int x0, int x1, int y0, int y1) {
+            x0 = Math.Max(0, Math.Min(W - 1, x0));
+            x1 = Math.Max(x0, Math.Min(W - 1, x1));
+            y0 = Math.Max(0, Math.Min(H - 1, y0));
+            y1 = Math.Max(y0, Math.Min(H - 1, y1));
+            double sumR = 0, sumG = 0, sumB = 0, sumW = 0;
+            for (int y = y0; y <= y1; y++) {
+                int row = y * W;
+                for (int x = x0; x <= x1; x++) {
+                    int px = pixels[row + x];
+                    int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
+                    int max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+                    double w = 0.25 + (max - min) / 255.0 * 1.4 + max / 255.0 * 0.45;
+                    sumR += r * w; sumG += g * w; sumB += b * w; sumW += w;
+                }
+            }
+            if (sumW <= 0) return new Rgb(0, 0, 0);
+            var raw = new Rgb((byte)Math.Round(sumR / sumW), (byte)Math.Round(sumG / sumW), (byte)Math.Round(sumB / sumW));
+            double h, sat, val;
+            raw.ToHsv(out h, out sat, out val);
+            if (sat > 0.08 && sat < 0.85) sat = Math.Min(1.0, sat * 1.25);
+            return Rgb.FromHsv(h, sat, val);
+        }
+
+        public void Dispose() {
+            if (memDc != IntPtr.Zero) {
+                if (oldBmp != IntPtr.Zero) { SelectObject(memDc, oldBmp); oldBmp = IntPtr.Zero; }
+                if (hBmp != IntPtr.Zero) { DeleteObject(hBmp); hBmp = IntPtr.Zero; }
+                DeleteDC(memDc);
+                memDc = IntPtr.Zero;
+            } else if (hBmp != IntPtr.Zero) {
+                DeleteObject(hBmp);
+                hBmp = IntPtr.Zero;
+            }
+            bitsPtr = IntPtr.Zero;
         }
     }
 }

@@ -156,10 +156,10 @@ namespace Ohman {
         public static int Of(KeyAction a) { for (int i = 0; i < KeyActions.Length; i++) if (KeyActions[i] == a) return i; return 0; }
 
         // lighting is two settings (mode 0 off / 1 ours / 2 Windows, and the effect) shown as one list
-        public static readonly string[] Light = { "Off", "Static", "Breathe", "Cycle", "Wave", "Windows" };
-        public static int OfLight(int mode, int effect) { return mode == 2 ? 5 : mode == 0 ? 0 : 1 + Math.Max(0, Math.Min(3, effect)); }
-        public static int LightMode(int index) { return index == 5 ? 2 : index == 0 ? 0 : 1; }
-        public static int LightEffect(int index) { return index >= 1 && index <= 4 ? index - 1 : 0; }
+        public static readonly string[] Light = { "Off", "Static", "Breathe", "Cycle", "Wave", "Screen", "Windows" };
+        public static int OfLight(int mode, int effect) { return mode == 2 ? 6 : mode == 0 ? 0 : 1 + Math.Max(0, Math.Min(4, effect)); }
+        public static int LightMode(int index) { return index == 6 ? 2 : index == 0 ? 0 : 1; }
+        public static int LightEffect(int index) { return index >= 1 && index <= 5 ? index - 1 : 0; }
     }
 
     /// <summary>An animatable colour. A brush bound to it cannot be frozen, so it survives being a resource (WPF freezes

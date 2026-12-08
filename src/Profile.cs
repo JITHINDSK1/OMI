@@ -40,7 +40,7 @@ namespace Ohman {
         public FanMode FanMode = FanMode.Auto;        // Auto, Manual, Turbo6200
         public int FanRpm = 33;                       // 0 (Silent), 18, 23, 33, 48, 57, 62 (Heat Wipe)
         public int PowerGain = 0;                     // +0W to +15W
-        public int LightEffect = 0;                   // 0 Static, 1 Breathe, 2 Cycle, 3 Wave, -1 Off
+        public int LightEffect = 0;                   // 0 Static, 1 Breathe, 2 Cycle, 3 Wave, 4 Screen, -1 Off
         public string LightHex = "#00E5FF";           // RGB hex code
         public int LightLevel = 100;                  // 0 - 100%
         public List<AppTrigger> Triggers = new List<AppTrigger>();
@@ -268,7 +268,7 @@ namespace Ohman {
                 } else {
                     Rgb col;
                     if (!Rgb.TryParse(p.LightHex.TrimStart('#'), out col)) col = new Rgb(0, 229, 255);
-                    engine.SetLight(1, Math.Max(0, Math.Min(3, p.LightEffect)), false);
+                    engine.SetLight(1, Math.Max(0, Math.Min(4, p.LightEffect)), false);
                     engine.SetLightLevel(Math.Max(0, Math.Min(200, p.LightLevel)));
                     engine.SetLightColor(null, col);
                 }
@@ -471,7 +471,7 @@ namespace Ohman {
                         if (!Enum.IsDefined(typeof(FanMode), curP.FanMode)) curP.FanMode = FanMode.Auto;
                         curP.FanRpm = Math.Max(0, Math.Min(100, curP.FanRpm));
                         curP.PowerGain = Math.Max(0, Math.Min(15, curP.PowerGain));
-                        curP.LightEffect = Math.Max(-1, Math.Min(3, curP.LightEffect));
+                        curP.LightEffect = Math.Max(-1, Math.Min(4, curP.LightEffect));
                         curP.LightLevel = Math.Max(0, Math.Min(200, curP.LightLevel));
                         Profiles.Add(curP);
                         curP = null;

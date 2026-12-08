@@ -1264,10 +1264,10 @@ namespace Ohman {
                 if (k != null) foreach (int i in Group(k)) kbdBig.Hover.Add(i);
                 kbdBig.Repaint();
             };
-            kbdModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Chosen zones pulse their colour", "Chosen zones cycle through the spectrum together", "Spectrum travels across active zones", "Hand the keyboard to Windows Dynamic Lighting" });
+            kbdModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Chosen zones pulse their colour", "Chosen zones cycle through the spectrum together", "Spectrum travels across active zones", "Samples live screen colours in real time", "Hand the keyboard to Windows Dynamic Lighting" });
             F<Border>("KbdModeHost").Child = kbdModes;
             if (E.Light.Inert)
-                for (int i = 1; i <= 4; i++) kbdModes.SetEnabled(i, false, "This keyboard offers no lighting interface OMI can drive; see the note below");
+                for (int i = 1; i <= 5; i++) kbdModes.SetEnabled(i, false, "This keyboard offers no lighting interface OMI can drive; see the note below");
             kbdModes.Picked += delegate(int i) {
                 int m = Choice.LightMode(i), fx = Choice.LightEffect(i);
                 E.S.Light = m;
@@ -1524,7 +1524,7 @@ namespace Ohman {
             stack.Children.Add(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(5.5), Background = dotBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
             stack.Children.Add(new TextBlock { Text = preset.Name, FontSize = 11.5, FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal, Foreground = isCurrent ? Brushes.White : PresetTextFg, VerticalAlignment = VerticalAlignment.Center });
             if (preset.Effect != 0 && preset.Mode == 1) {
-                string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : "Wave";
+                string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : preset.Effect == 3 ? "Wave" : "Screen";
                 stack.Children.Add(new TextBlock { Text = " \u00b7 " + fx, FontSize = 10, Foreground = PresetTagFg, VerticalAlignment = VerticalAlignment.Center });
             } else if (preset.Mode == 0) {
                 stack.Children.Add(new TextBlock { Text = " \u00b7 Off", FontSize = 10, Foreground = PresetTagFg, VerticalAlignment = VerticalAlignment.Center });
@@ -1673,6 +1673,7 @@ namespace Ohman {
             bool lit = m == 1, pick = lit, effect = lit && fx != 0;
             kbdModes.SetEnabled(3, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
             kbdModes.SetEnabled(4, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
+            kbdModes.SetEnabled(5, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
             kbdModes.Select(Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
             selectRow.Visibility = pick && !whiteOnly ? Visibility.Visible : Visibility.Collapsed;
             colorEditor.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
@@ -1708,7 +1709,7 @@ namespace Ohman {
             if (btnFxAll != null) btnFxAll.Visibility = kMask != null ? Visibility.Visible : Visibility.Collapsed;
             if (!pick) { kbdBig.Selected.Clear(); kbdBig.Hover.Clear(); }
             if (lit && effect && kMask != null) kbdBig.SetColors(E.LightColors, false);
-            string fxName = new[] { "static", "breathe", "cycle", "wave" }[Math.Max(0, Math.Min(3, fx))];
+            string fxName = new[] { "static", "breathe", "cycle", "wave", "screen" }[Math.Max(0, Math.Min(4, fx))];
             txtKbdStatus.Text = inert && m != 2 ? "per-key · no interface we can drive" : m == 2 ? "windows lighting" : m == 0 ? "backlight off" : E.Light.Describe + " · " + fxName + (effect && kMask != null ? " · " + kMaskText.ToLowerInvariant() : "");
             UpdateSelectionText();
             miniNeedsFrame = true;
@@ -1733,7 +1734,7 @@ namespace Ohman {
                 txtSpeed.Text = S.LightSpeed.ToString(CultureInfo.InvariantCulture);
             } finally { syncing = was; }
             if (cur != Page.Keyboard) SyncPickerFromSelection();
-            string fxName = new[] { "Static", "Breathe", "Cycle", "Wave" }[Math.Max(0, Math.Min(3, S.LightEffect))];
+            string fxName = new[] { "Static", "Breathe", "Cycle", "Wave", "Screen" }[Math.Max(0, Math.Min(4, S.LightEffect))];
             txtLightSub.Text = S.Light == 2 ? "Windows Dynamic Lighting" : S.Light == 0 ? "Off" : fxName + " · " + E.Light.Describe;
         }
 
@@ -1983,11 +1984,11 @@ namespace Ohman {
                 if (E.BarColors != null && idx < E.BarColors.Length) { barCurColor = E.BarColors[idx]; SyncBarSwatch(false); }
             };
 
-            barModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Light bar pulses", "Selected or all LEDs cycle spectrum", "Spectrum wave across active LEDs", "Hand light bar to Windows Dynamic Lighting" });
+            barModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Light bar pulses", "Selected or all LEDs cycle spectrum", "Spectrum wave across active LEDs", "Samples live screen colours across the bar", "Hand light bar to Windows Dynamic Lighting" });
             F<Border>("BarModeHost").Child = barModes;
             if (E.LightBar == null) {
-                for (int i = 0; i <= 4; i++) barModes.SetEnabled(i, false, "No programmable HID chassis light bar detected on this laptop");
-                if (!WinLighting.PresentBar && !E.Hw.IsDemo) barModes.SetEnabled(5, false, "No Dynamic Lighting light bar found");
+                for (int i = 0; i <= 5; i++) barModes.SetEnabled(i, false, "No programmable HID chassis light bar detected on this laptop");
+                if (!WinLighting.PresentBar && !E.Hw.IsDemo) barModes.SetEnabled(6, false, "No Dynamic Lighting light bar found");
             }
             barModes.Picked += delegate(int i) {
                 int m = Choice.LightMode(i), fx = Choice.LightEffect(i);
@@ -2342,7 +2343,7 @@ namespace Ohman {
             if (txtBarEffectZones != null) txtBarEffectZones.Text = bMaskText;
             if (btnBarFxAll != null) btnBarFxAll.Visibility = bMask != null ? Visibility.Visible : Visibility.Collapsed;
             if (hasHw && E.BarColors != null && (!effect || bMask != null)) lightBarView.SetColors(E.BarColors);
-            string fxName = new[] { "static", "breathe", "cycle", "wave" }[Math.Max(0, Math.Min(3, fx))];
+            string fxName = new[] { "static", "breathe", "cycle", "wave", "screen" }[Math.Max(0, Math.Min(4, fx))];
             txtBarStatus.Text = !hasHw ? "no hardware bar detected" : m == 2 ? "windows lighting" : m == 0 ? "bar off" : E.LightBar.Describe + " · " + fxName + (effect && bMask != null ? " · " + bMaskText.ToLowerInvariant() : "");
             lightBarView.Repaint();
             if (E.BarColors != null && E.BarColors.Length > 0 && cur != Page.Keyboard) { barCurColor = E.BarColors[0]; SyncBarSwatch(false); }
@@ -2685,12 +2686,12 @@ namespace Ohman {
                 }
             };
 
-            profileLightFxSeg = new Seg(new[] { "Static", "Breathe", "Cycle", "Wave", "Off" }, null, null, Seg.Kind.Compact);
+            profileLightFxSeg = new Seg(new[] { "Static", "Breathe", "Cycle", "Wave", "Screen", "Off" }, null, null, Seg.Kind.Compact);
             F<Border>("ProfileLightFxHost").Child = profileLightFxSeg;
             profileLightFxSeg.Picked += delegate(int i) {
                 var p = CurrentEditingProfile;
                 if (p != null) {
-                    p.LightEffect = i == 4 ? -1 : i;
+                    p.LightEffect = i == 5 ? -1 : i;
                     ProfileManager.Instance.Save();
                     UpdateProfilesUi();
                 }
@@ -2938,7 +2939,7 @@ namespace Ohman {
                 slProfilePower.Value = p.PowerGain;
                 txtProfilePowerValue.Text = "+" + p.PowerGain + " W";
 
-                int fxIdx = p.LightEffect == -1 ? 4 : Math.Max(0, Math.Min(3, p.LightEffect));
+                int fxIdx = p.LightEffect == -1 ? 5 : Math.Max(0, Math.Min(4, p.LightEffect));
                 profileLightFxSeg.Select(fxIdx, false);
                 txtProfileLightHex.Text = p.LightHex;
                 Rgb rgb;

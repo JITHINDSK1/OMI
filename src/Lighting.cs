@@ -370,7 +370,7 @@ namespace Ohman {
         public string Id = Guid.NewGuid().ToString("N");
         public string Name = "Preset";
         public int Mode = 1;          // 0 Off, 1 OMI, 2 Windows Dynamic Lighting
-        public int Effect = 0;        // 0 Static, 1 Breathe, 2 Cycle, 3 Wave
+        public int Effect = 0;        // 0 Static, 1 Breathe, 2 Cycle, 3 Wave, 4 Screen
         public int Speed = 3;         // 1..5
         public int Level = 100;       // 0..100
         public string Colors = "";    // RRGGBB,RRGGBB,...
@@ -533,7 +533,7 @@ namespace Ohman {
                 } else if (l.StartsWith("}") || l.StartsWith("},")) {
                     if (cur != null && !string.IsNullOrEmpty(cur.Name)) {
                         cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
-                        cur.Effect = Math.Max(0, Math.Min(3, cur.Effect));
+                        cur.Effect = Math.Max(0, Math.Min(4, cur.Effect));
                         cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
                         cur.Level = Math.Max(0, Math.Min(200, cur.Level));
                         list.Add(cur);
@@ -602,7 +602,7 @@ namespace Ohman {
                     else if ((l.StartsWith("}") || l.StartsWith("},")) && cur != null) {
                         if (!string.IsNullOrEmpty(cur.Name)) {
                             cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
-                            cur.Effect = Math.Max(0, Math.Min(3, cur.Effect));
+                            cur.Effect = Math.Max(0, Math.Min(4, cur.Effect));
                             cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
                             cur.Level = Math.Max(0, Math.Min(200, cur.Level));
                             cur.IsBuiltIn = false;
