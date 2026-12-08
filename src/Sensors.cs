@@ -11,6 +11,12 @@ using System.Threading;
 
 namespace Ohman {
 
+    [Flags]
+    internal enum OverlayDemand { None = 0, Shared = 1, RamUsed = 2, CpuClock = 4, CpuPower = 8, GpuClock = 16, Vram = 32, GpuLoad = 64, Fans = 128, VramCapacity = 256, RamTotal = 512, RamLoad = 1024, Frames = 2048,
+        Ram = RamUsed | RamTotal | RamLoad,
+        Optional = Ram | CpuClock | CpuPower | GpuClock | Vram | VramCapacity | GpuLoad
+    }
+
     public sealed class SensorSnapshot {
         public double CpuTemp = double.NaN, CpuLoad = double.NaN, CpuMhz = double.NaN, CpuWatts = double.NaN;
         public string CpuTempSource = "";
@@ -74,6 +80,14 @@ namespace Ohman {
             [FieldOffset(8)] public double doubleValue;
         }
 
+        [DllImport("pdh.dll")] static extern int PdhRemoveCounter(IntPtr counter);
+        volatile OverlayDemand optionalDemand;
+        internal void SetOptionalDemand(OverlayDemand demand) {
+            var removed = optionalDemand & ~demand;
+            optionalDemand = demand;
+            if (removed != OverlayDemand.None) wake.Set();
+        }
+        OverlayDemand registeredDemand;
         IntPtr pdhQuery, hTemp, hTempHi, hMptf, hUtil, hFreq, hPerf, hPkg, hGpuMem, hGpuUtil;
         IntPtr pdhBuf;
         uint pdhBufSz;
@@ -104,6 +118,7 @@ namespace Ohman {
         volatile bool forceGpuRefresh;
         DateTime lastNv = DateTime.MinValue;
         public volatile bool SkipGpu;
+        internal volatile int GpuOverlayInterval;
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
         public bool HasNvidiaGpu { get { return hasNvidiaGpu && nvsmi != null; } }
         public bool IsGpuActive { get { return HasNvidiaGpu && gpuQuiet < 3; } }
@@ -117,7 +132,7 @@ namespace Ohman {
         readonly SensorSnapshot[] snaps = { new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot() };
         int snapIdx;
         SensorSnapshot last = new SensorSnapshot();
-        readonly MEMORYSTATUSEX memStat = new MEMORYSTATUSEX();
+        MEMORYSTATUSEX memStat;
         Thread worker;
         volatile bool stop;
         volatile int intervalMs = 2000;
@@ -151,9 +166,6 @@ namespace Ohman {
                     hTempHi = AddCounter(pdhQuery, @"\Thermal Zone Information(*)\High Precision Temperature");
                     hMptf = AddCounter(pdhQuery, @"\MPTF Information(*)\Temperature");
                     hUtil = AddCounter(pdhQuery, @"\Processor Information(_Total)\% Processor Utility");
-                    hFreq = AddCounter(pdhQuery, @"\Processor Information(_Total)\Processor Frequency");
-                    hPerf = AddCounter(pdhQuery, @"\Processor Information(_Total)\% Processor Performance");
-                    hPkg = AddCounter(pdhQuery, @"\Energy Meter(*)\Power");
                     pdhBufSz = 4096;
                     pdhBuf = Marshal.AllocHGlobal((int)pdhBufSz);
                 }
@@ -173,31 +185,20 @@ namespace Ohman {
                 } catch { }
             }
             try {
-                using (var s = new ManagementObjectSearcher("SELECT Name, AdapterRAM FROM Win32_VideoController"))
+                using (var s = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController"))
                 using (var col = s.Get()) {
                     foreach (ManagementObject mo in col) using (mo) {
                         string gname = mo["Name"] as string ?? "";
                         if (gname.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0) hasNvidiaGpu = true;
-                        try {
-                            object ar = mo["AdapterRAM"];
-                            if (ar != null) {
-                                double mb = Convert.ToDouble(ar, CultureInfo.InvariantCulture) / (1024.0 * 1024.0);
-                                if (mb > 256 && (double.IsNaN(fallbackVramTotalMb) || mb > fallbackVramTotalMb)) fallbackVramTotalMb = Math.Round(mb, 0);
-                            }
-                        } catch { }
                     }
                 }
             } catch { }
             if (nvsmi != null && hasNvidiaGpu) {
-                nvPsi = new ProcessStartInfo(nvsmi, "--query-gpu=temperature.gpu,utilization.gpu,power.draw,clocks.gr,memory.used,memory.total --format=csv,noheader,nounits") {
+                nvPsi = new ProcessStartInfo(nvsmi) {
                     CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
                 };
             } else {
                 nvsmi = null;
-                if (pdhQuery != IntPtr.Zero) {
-                    hGpuMem = AddCounter(pdhQuery, @"\GPU Adapter Memory(*)\Dedicated Usage");
-                    hGpuUtil = AddCounter(pdhQuery, @"\GPU Engine(*)\Utilization Percentage");
-                }
                 Log.Write("nvidia-smi unavailable or no NVIDIA GPU; using generic Windows GPU telemetry");
             }
             if (pdhQuery != IntPtr.Zero) {
@@ -623,6 +624,51 @@ namespace Ohman {
             worker.Start();
         }
 
+        void SetOptionalCounter(ref IntPtr counter, string path, bool enabled) {
+            if (enabled) counter = AddCounter(pdhQuery, path);
+            else if (counter != IntPtr.Zero) { PdhRemoveCounter(counter); counter = IntPtr.Zero; }
+        }
+
+        void UpdateOptionalCounters(OverlayDemand demand) {
+            if (demand == registeredDemand || pdhQuery == IntPtr.Zero) return;
+            var changed = demand ^ registeredDemand;
+            if ((changed & OverlayDemand.CpuClock) != 0) {
+                bool enabled = (demand & OverlayDemand.CpuClock) != 0;
+                SetOptionalCounter(ref hFreq, @"\Processor Information(_Total)\Processor Frequency", enabled);
+                SetOptionalCounter(ref hPerf, @"\Processor Information(_Total)\% Processor Performance", enabled);
+                if (!enabled) cachedBaseFreq = double.NaN;
+            }
+            if ((changed & OverlayDemand.CpuPower) != 0) {
+                SetOptionalCounter(ref hPkg, @"\Energy Meter(*)\Power", (demand & OverlayDemand.CpuPower) != 0);
+                wattsAvg = double.NaN;
+            }
+            if (nvsmi == null && (changed & OverlayDemand.Vram) != 0)
+                SetOptionalCounter(ref hGpuMem, @"\GPU Adapter Memory(*)\Dedicated Usage", (demand & OverlayDemand.Vram) != 0);
+            if (nvsmi == null && (changed & OverlayDemand.VramCapacity) != 0)
+                fallbackVramTotalMb = (demand & OverlayDemand.VramCapacity) != 0 ? ReadAdapterCapacity() : double.NaN;
+            if (nvsmi == null && (changed & OverlayDemand.GpuLoad) != 0)
+                SetOptionalCounter(ref hGpuUtil, @"\GPU Engine(*)\Utilization Percentage", (demand & OverlayDemand.GpuLoad) != 0);
+            registeredDemand = demand;
+        }
+
+        static double ReadAdapterCapacity() {
+            double totalMb = double.NaN;
+            try {
+                var options = new EnumerationOptions { Timeout = TimeSpan.FromMilliseconds(500), ReturnImmediately = true };
+                using (var query = new ManagementObjectSearcher(new ManagementScope(), new ObjectQuery("SELECT AdapterRAM FROM Win32_VideoController"), options))
+                using (var results = query.Get())
+                    foreach (ManagementObject adapter in results) using (adapter) {
+                        object value = adapter["AdapterRAM"];
+                        if (value == null) continue;
+                        uint bytes = Convert.ToUInt32(value, CultureInfo.InvariantCulture);
+                        if (bytes < 256 * 1024 * 1024 || bytes == uint.MaxValue) continue;
+                        double mb = Math.Round(bytes / (1024.0 * 1024.0));
+                        if (double.IsNaN(totalMb) || mb > totalMb) totalMb = mb;
+                    }
+            } catch { }
+            return totalMb;
+        }
+
         void Loop() {
             InitCounters();
             int warm = 3;
@@ -630,6 +676,8 @@ namespace Ohman {
                 wake.Reset();
                 var s = snaps[snapIdx++ & 3];
                 s.Reset();
+                var demand = optionalDemand;
+                UpdateOptionalCounters(demand);
 
                 if (pdhQuery != IntPtr.Zero) {
                     try { PdhCollectQueryData(pdhQuery); } catch { }
@@ -718,7 +766,7 @@ namespace Ohman {
                 }
 
                 // 3. CPU Frequency
-                if (double.IsNaN(cachedBaseFreq)) cachedBaseFreq = ReadScalar(hFreq);
+                if (hFreq != IntPtr.Zero && double.IsNaN(cachedBaseFreq)) cachedBaseFreq = ReadScalar(hFreq);
                 if (!double.IsNaN(cachedBaseFreq) && cachedBaseFreq > 0) {
                     double pct = ReadScalar(hPerf);
                     if (!double.IsNaN(pct) && pct > 1 && pct < 500) s.CpuMhz = cachedBaseFreq * pct / 100.0;
@@ -752,11 +800,12 @@ namespace Ohman {
                     s.OnBattery = bat;
                     s.BatteryPercent = pct;
                 } catch { }
-                ReadRam(s);
+                if ((demand & OverlayDemand.Ram) != 0) ReadRam(s, demand);
+                else memStat = null;
 
                 // 6. GPU / VRAM
-                if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.UtcNow; ReadNvidia(s); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.UtcNow; }
-                else if (nvsmi == null && (hGpuMem != IntPtr.Zero || hGpuUtil != IntPtr.Zero) && !SkipGpu) {
+                if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.UtcNow; ReadNvidia(s, demand); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.UtcNow; }
+                else if (nvsmi == null && (hGpuMem != IntPtr.Zero || hGpuUtil != IntPtr.Zero || (demand & OverlayDemand.VramCapacity) != 0) && !SkipGpu) {
                     if (hGpuMem != IntPtr.Zero && EnsureArrayBuffer(hGpuMem, out count)) {
                         long basePtr = pdhBuf.ToInt64();
                         double bestMem = 0;
@@ -768,8 +817,8 @@ namespace Ohman {
                             if (bytes > bestMem) bestMem = bytes;
                         }
                         if (bestMem > 0) s.VramUsedMb = Math.Round(bestMem / (1024.0 * 1024.0), 0);
-                        if (!double.IsNaN(fallbackVramTotalMb)) s.VramTotalMb = fallbackVramTotalMb;
                     }
+                    s.VramTotalMb = fallbackVramTotalMb;
                     if (hGpuUtil != IntPtr.Zero && EnsureArrayBuffer(hGpuUtil, out count)) {
                         long basePtr = pdhBuf.ToInt64();
                         double utilSum = 0;
@@ -785,6 +834,9 @@ namespace Ohman {
                 }
                 else lock (sync) { s.GpuTemp = last.GpuTemp; s.GpuLoad = last.GpuLoad; s.GpuWatts = last.GpuWatts; s.GpuMhz = last.GpuMhz; s.VramUsedMb = last.VramUsedMb; s.VramTotalMb = last.VramTotalMb; s.GpuRead = last.GpuRead; }
 
+                if ((demand & OverlayDemand.GpuClock) == 0) s.GpuMhz = double.NaN;
+                if ((demand & OverlayDemand.Vram) == 0) s.VramUsedMb = double.NaN;
+                if ((demand & OverlayDemand.VramCapacity) == 0) s.VramTotalMb = double.NaN;
                 if (s.GpuRead != DateTime.MinValue && (DateTime.UtcNow - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
                 lock (sync) last = s;
                 var h = Updated; if (h != null) { try { h(s); } catch { } }
@@ -796,9 +848,15 @@ namespace Ohman {
         bool DueForGpu(SensorSnapshot s) {
             if (forceGpuRefresh) { forceGpuRefresh = false; return true; }
             bool cpuBusy = !double.IsNaN(s.CpuLoad) && s.CpuLoad > 25;
-            double want = gpuQuiet >= 3 && !cpuBusy ? GpuIdleMs : Math.Max(4000, intervalMs * 2);
+            int want = GpuPollInterval(gpuQuiet, cpuBusy, intervalMs, GpuOverlayInterval);
             return (DateTime.UtcNow - lastNv).TotalMilliseconds >= want;
         }
+        internal static int GpuPollInterval(int quietSamples, bool cpuBusy, int baseline, int overlayInterval) {
+            if (quietSamples >= 3 && !cpuBusy) return GpuIdleMs;
+            int normal = Math.Max(4000, baseline * 2);
+            return quietSamples < 3 && overlayInterval > 0 ? Math.Min(normal, Math.Max(1000, overlayInterval)) : normal;
+        }
+
         void NoteGpuActivity(SensorSnapshot s) {
             bool busy = (!double.IsNaN(s.GpuLoad) && s.GpuLoad > 1) || (!double.IsNaN(s.GpuWatts) && s.GpuWatts >= 12);
             if (busy) gpuQuiet = 0;
@@ -832,34 +890,45 @@ namespace Ohman {
         [return: MarshalAs(UnmanagedType.Bool)]
         static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
-        void ReadRam(SensorSnapshot s) {
-            try {
-                if (GlobalMemoryStatusEx(memStat)) {
-                    s.RamPercent = memStat.dwMemoryLoad;
-                    s.RamTotalGb = Math.Round((double)memStat.ullTotalPhys / (1024 * 1024 * 1024), 1);
-                    double used = (double)(memStat.ullTotalPhys - memStat.ullAvailPhys) / (1024 * 1024 * 1024);
-                    s.RamUsedGb = Math.Round(used, 1);
-                }
-            } catch { }
+        void ReadRam(SensorSnapshot s, OverlayDemand demand) {
+            if (memStat == null) memStat = new MEMORYSTATUSEX();
+            if (!GlobalMemoryStatusEx(memStat)) return;
+            const double bytesPerGb = 1024.0 * 1024.0 * 1024.0;
+            if ((demand & OverlayDemand.RamLoad) != 0) s.RamPercent = memStat.dwMemoryLoad;
+            if ((demand & OverlayDemand.RamTotal) != 0) s.RamTotalGb = Math.Round(memStat.ullTotalPhys / bytesPerGb, 1);
+            if ((demand & OverlayDemand.RamUsed) != 0 && memStat.ullAvailPhys <= memStat.ullTotalPhys)
+                s.RamUsedGb = Math.Round((memStat.ullTotalPhys - memStat.ullAvailPhys) / bytesPerGb, 1);
         }
 
-        void ReadNvidia(SensorSnapshot s) {
+        const string NvBaseFields = "temperature.gpu,utilization.gpu,power.draw";
+        const string NvCsv = " --format=csv,noheader,nounits";
+
+        void ReadNvidia(SensorSnapshot s, OverlayDemand demand) {
+            bool clock = (demand & OverlayDemand.GpuClock) != 0;
+            bool memory = (demand & OverlayDemand.Vram) != 0;
+            bool capacity = (demand & OverlayDemand.VramCapacity) != 0;
+            nvPsi.Arguments = "--query-gpu=" + NvBaseFields + (clock ? ",clocks.gr" : "")
+                + (memory ? ",memory.used" : "") + (capacity ? ",memory.total" : "") + NvCsv;
             try {
                 using (var p = Process.Start(nvPsi)) {
-                    string line = p.StandardOutput.ReadLine();
+                    var output = p.StandardOutput.ReadToEndAsync();
+                    p.BeginErrorReadLine();
                     if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } nvFail++; return; }
-                    if (string.IsNullOrEmpty(line)) { nvFail++; return; }
+                    if (!output.Wait(100) || string.IsNullOrEmpty(output.Result)) { nvFail++; return; }
+                    string response = output.Result;
+                    int newline = response.IndexOfAny(new[] { '\r', '\n' });
+                    string line = newline < 0 ? response : response.Substring(0, newline);
                     string[] parts = line.Split(',');
-                    if (parts.Length < 4) { nvFail++; return; }
+                    if (parts.Length < 3) { nvFail++; return; }
                     double v;
                     if (double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0 && v < 130) s.GpuTemp = v;
                     if (double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 100) s.GpuLoad = v;
                     if (double.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v < 250) s.GpuWatts = v;
-                    if (double.TryParse(parts[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 100) s.GpuMhz = v;
-                    if (parts.Length >= 6) {
-                        if (double.TryParse(parts[4].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0) s.VramUsedMb = v;
-                        if (double.TryParse(parts[5].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0) s.VramTotalMb = v;
-                    }
+                    if (clock && parts.Length > 3 && double.TryParse(parts[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 100) s.GpuMhz = v;
+                    int memIndex = clock ? 4 : 3;
+                    if (memory && parts.Length > memIndex && double.TryParse(parts[memIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0) s.VramUsedMb = v;
+                    int capIndex = memIndex + (memory ? 1 : 0);
+                    if (capacity && parts.Length > capIndex && double.TryParse(parts[capIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0) s.VramTotalMb = v;
                     nvFail = 0;
                 }
             } catch (Exception ex) { nvFail++; if (nvFail == 5) Log.Write("nvidia-smi disabled: " + ex.Message); }

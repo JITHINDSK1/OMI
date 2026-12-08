@@ -170,7 +170,7 @@ namespace Ohman {
         TextBox txtKeyCmd;
         Ellipse keyDot;
         ToggleButton tgSuppress, tgHotkeys, tgAutostart, tgEcoBattery, tgSyncPower, tgLowHzBattery, tgTrayTemp, tgGuard, tgUpdateAuto;
-        ToggleButton tgOverlayShow, tgOverlayPin;
+        ToggleButton tgOverlayShow, tgOverlayPin, tgOverlayAllStats, tgManualPowerGain;
         TextBlock txtGuardSub, txtMaxCoolSub, txtKeyCmdHint;
         Button btnMinimize, btnMaximize, btnCloseWin;
         Border toast;
@@ -308,7 +308,7 @@ namespace Ohman {
             Wire();
             Position();
             GuardText();
-            if (!E.P.HasPowerGain) powerRow.Visibility = Visibility.Collapsed;
+
             SetAccent(E.ModeIndex, false);
             SetAppIcon(E.ModeIndex);
             Navigate(Page.Home, false);
@@ -502,6 +502,8 @@ namespace Ohman {
             tgUpdateAuto = F<ToggleButton>("TgUpdateAuto");
             tgOverlayShow = F<ToggleButton>("TgOverlayShow");
             tgOverlayPin = F<ToggleButton>("TgOverlayPin");
+            tgOverlayAllStats = F<ToggleButton>("TgOverlayAllStats");
+            tgManualPowerGain = F<ToggleButton>("TgManualPowerGain");
             txtGuardSub = F<TextBlock>("TxtGuardSub");
             txtMaxCoolSub = F<TextBlock>("TxtMaxCoolSub");
             txtKeyCmdHint = F<TextBlock>("TxtKeyCmdHint");
@@ -845,6 +847,22 @@ namespace Ohman {
             OnSwitch(tgUpdateAuto, delegate(bool on) { Bg(delegate { E.SetUpdateOnLaunch(on); }); });
             OnSwitch(tgOverlayShow, b => { E.S.OverlayShow = b; E.S.Save(); UpdateOverlay(); });
             OnSwitch(tgOverlayPin, b => { E.S.OverlayPin = b; E.S.Save(); UpdateOverlay(); });
+            OnSwitch(tgOverlayAllStats, b => {
+                E.S.OverlayAllStats = b;
+                E.S.Save();
+                UpdateOverlay();
+                if (b && string.IsNullOrEmpty(E.S.OverlayProfiles)) new OverlayDesigner(this, E.S, UpdateOverlay).ShowDialog();
+            });
+            F<Button>("BtnOverlayDesigner").Click += delegate { new OverlayDesigner(this, E.S, UpdateOverlay).ShowDialog(); };
+            OnSwitch(tgManualPowerGain, b => {
+                if (b && MessageBox.Show(this,
+                    "HP reports Smart Performance Gain as unavailable on this board. OMI can request up to +15 W on AC. Firmware may reject or ignore the request. Enable the manual slider?",
+                    "Manual Power Gain", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) {
+                    Refresh();
+                    return;
+                }
+                Bg(delegate { E.SetManualPowerGain(b); });
+            });
 
             // The right-hand link is whatever is left to say: the changelog once the title is doing the
             // installing, the release page while there is only news of a build, and the check itself otherwise.
@@ -1029,6 +1047,7 @@ namespace Ohman {
             bool wasKbd = cur == Page.Keyboard;
             var old = pageShown ? pages[(int)cur] : null;
             cur = p;
+            if (CoreHost.Instance != null) CoreHost.Instance.SetPanelTelemetry(p == Page.Home, p == Page.Home || p == Page.Fans);
             pageShown = true;
             var page = pages[(int)p];
             bool live = animate && screenshotPath == null && IsVisible && old != null && old != page;
@@ -3300,8 +3319,13 @@ namespace Ohman {
             syncing = true;
             try {
                 SelectMode(mi, true);
-                slPower.Value = S.TdpOffset;
-                txtPower.Text = "+" + S.TdpOffset + " W";
+                tgManualPowerGain.Visibility = E.CanEnableManualPowerGain ? Visibility.Visible : Visibility.Collapsed;
+                tgManualPowerGain.IsChecked = S.ManualPowerGain;
+                slPower.IsEnabled = E.PowerGainAllowed;
+                slPower.Value = E.PowerGainAvailable ? S.TdpOffset : 0;
+                txtPower.Text = E.PowerGainAvailable ? (E.PowerGainAllowed ? "+" + S.TdpOffset + " W" : "AC required") : "Unavailable";
+                powerRow.ToolTip = E.PowerGainAvailable ? "Requested increase to the shared CPU and GPU power budget."
+                    : "Smart Performance Gain is unavailable with the current firmware settings.";
                 GpuLevel g = E.EffectiveGpu;
                 string gpuName = g == GpuLevel.Max ? "GPU max" : g == GpuLevel.Boost ? "GPU boost" : "GPU base";
                 txtHomeStatus.Text = (E.P.HasGpuPower ? gpuName : E.P.HasPowerGain ? E.CurrentTdp + " W" : "")
@@ -3335,6 +3359,7 @@ namespace Ohman {
                 tgAutostart.IsChecked = autostart;
                 tgOverlayShow.IsChecked = S.OverlayShow;
                 tgOverlayPin.IsChecked = S.OverlayPin;
+                tgOverlayAllStats.IsChecked = S.OverlayAllStats;
                 UpdateOverlay();
                 demoBadge.Visibility = E.Hw.IsDemo && screenshotPath == null ? Visibility.Visible : Visibility.Collapsed;
                 if (emeBadge != null) emeBadge.Visibility = E.IsEme ? Visibility.Visible : Visibility.Collapsed;

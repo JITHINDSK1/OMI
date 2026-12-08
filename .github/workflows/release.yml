@@ -18,6 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
+      - name: Stage verified PresentMon
+        shell: pwsh
+        run: |
+          $root = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.3.1'
+          Invoke-WebRequest "$root/PresentMon-2.3.1-x64.exe" -OutFile 'tools/PresentMon-2.3.1-x64.exe'
+          if ((Get-FileHash 'tools/PresentMon-2.3.1-x64.exe').Hash -ne '364e5d98d4d134bd54dd25c22ed2ca2f4883f8bc3ed6502bee0c151e3436d30c') { throw 'PresentMon checksum mismatch' }
+          Invoke-WebRequest 'https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.3.1/LICENSE.txt' -OutFile 'tools/PresentMon-LICENSE.txt'
+
       - name: Build
         shell: cmd
         env:
@@ -40,6 +48,7 @@ jobs:
           Copy-Item preview dist\OMI-$tag\preview -Recurse
           New-Item -ItemType Directory dist\OMI-$tag\tools | Out-Null
           Copy-Item tools\*.cmd, tools\*.ps1, tools\omenprobe.exe dist\OMI-$tag\tools\
+          Copy-Item tools/PresentMon-LICENSE.txt dist\OMI-$tag\tools\
           Copy-Item docs dist\OMI-$tag\docs -Recurse
           Compress-Archive -Path dist\OMI-$tag -DestinationPath dist\OMI-$tag-win-x64.zip
           Copy-Item OMI.exe dist\OMI.exe

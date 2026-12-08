@@ -94,16 +94,31 @@ namespace Ohman {
         }
     }
 
-    public sealed class OverlayWindow {
+    internal interface IOverlayHud {
+        bool IsVisible { get; }
+        void Show();
+        void Close();
+        void UpdateFans(int[] fans);
+        void ApplyPin(bool pin);
+    }
+
+    internal sealed class OverlayWindow : IOverlayHud {
         readonly Engine E;
         readonly Sensors sensors;
-        readonly IntPtr hostThreadHwnd;
+        readonly OverlayLayout layout;
+        readonly Action<int, int> savePosition;
+        readonly OverlayReadings readings;
+        readonly bool showFanControls;
+        readonly Font metricFont;
 
         IntPtr hwnd, fgHook;
-        bool pinned, isClosing, visible, fanPanelOpen;
+        bool pinned, pinApplied;
+        volatile bool isClosing, visible, fanPanelOpen;
+        int repaintQueued;
+        Bitmap surface;
+        OverlayFrameCapture frames;
         int left = 24, top = 24, width = 186, height = 104;
         readonly object dataSync = new object();
-        string cpuPct = "--%", cpuTemp = "--°C", gpuPct = "--%", gpuTemp = "--°C", fanCompact = "-- RPM";
         string actual1 = "--", actual2 = "--", statusText = "Auto (firmware curve)";
         Color statusColor = Color.FromArgb(148, 163, 184);
         int sl1Val = 18, sl2Val = 18, slMin = 18, slMax = 57;
@@ -112,15 +127,17 @@ namespace Ohman {
         int activeDragMode; // 0 none, 1 move window, 2 slider1, 3 slider2
         int dragStartX, dragStartY, winStartX, winStartY;
 
-        Win32Hud.WndProcDelegate wndProc;
+        static OverlayWindow activeWindow;
+        static readonly Win32Hud.WndProcDelegate wndProc = Dispatch;
+        static IntPtr Dispatch(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam) {
+            var window = activeWindow;
+            return window == null ? Win32Hud.DefWindowProcW(hwnd, msg, wParam, lParam) : window.WndProc(hwnd, msg, wParam, lParam);
+        }
         Win32Hud.WinEventDelegate fgProc;
         static ushort regClass;
 
         const uint WM_APP_REPAINT = Win32Hud.WM_APP + 1;
-        static readonly Font FontUi = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-        static readonly Font FontBold = new Font("Segoe UI", 8.0f, FontStyle.Bold);
-        static readonly Font FontMono = new Font("Consolas", 9.0f, FontStyle.Regular);
-        static readonly Font FontMonoSmall = new Font("Consolas", 8.0f, FontStyle.Regular);
+        readonly Font FontUi, FontBold, FontMonoSmall;
         static readonly Color ColBg = Color.FromArgb(228, 13, 15, 20);
         static readonly Color ColBorder = Color.FromArgb(90, 255, 255, 255);
         static readonly Color ColDim = Color.FromArgb(148, 163, 184);
@@ -131,103 +148,122 @@ namespace Ohman {
 
         public bool IsVisible { get { return visible && hwnd != IntPtr.Zero; } }
 
-        public OverlayWindow(Engine engine, Sensors sensors, IntPtr ownerLoopHwnd = default(IntPtr)) {
+        internal OverlayWindow(Engine engine, Sensors sensors, OverlayLayout layout, Action<int, int> savePosition) {
             E = engine;
             this.sensors = sensors;
-            hostThreadHwnd = ownerLoopHwnd;
-            if (E.S.OverlayX >= 0) left = E.S.OverlayX;
-            if (E.S.OverlayY >= 0) top = E.S.OverlayY;
+            this.layout = layout;
+            this.savePosition = savePosition;
+            readings = new OverlayReadings(layout);
+            showFanControls = layout.FanControls;
+            metricFont = new Font("Segoe UI", layout.FontSize);
+            left = layout.X; top = layout.Y;
             pinned = E.S.OverlayPin;
-            SeedSliders();
-            UpdateStatusText();
-            OnSensors(this.sensors.Current);
-            EnsureWindow();
-            this.sensors.Updated += OnSensors;
-            E.StateChanged += OnEngineState;
+            if (showFanControls) {
+                FontUi = new Font("Segoe UI", 8.5f);
+                FontBold = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+                FontMonoSmall = new Font("Consolas", 8.0f);
+                SeedSliders();
+                UpdateStatusText();
+                E.StateChanged += OnEngineState;
+            }
+            if (readings.UsesSensors) {
+                OnSensors(this.sensors.Current);
+                this.sensors.Updated += OnSensors;
+            }
         }
+
+        internal string FrameCaptureStatus { get { var capture = frames; return capture == null ? null : capture.Status; } }
+
+        internal string ReadValue(string id) { return readings.ReadValue(id); }
+        internal double[] ReadGraph(string id) { return readings.ReadGraph(id); }
 
         void EnsureWindow() {
             if (hwnd != IntPtr.Zero) return;
-            wndProc = WndProc;
+            activeWindow = this;
             IntPtr hInst = Win32Hud.GetModuleHandleW(null);
             if (regClass == 0) {
                 var wc = new Win32Hud.WNDCLASSEXW {
                     cbSize = (uint)Marshal.SizeOf(typeof(Win32Hud.WNDCLASSEXW)),
                     lpfnWndProc = wndProc,
                     hInstance = hInst,
-                    lpszClassName = "OmiNativeOverlay"
+                    lpszClassName = "OmiNativeStatsOverlay"
                 };
                 regClass = Win32Hud.RegisterClassExW(ref wc);
             }
             int ex = Win32Hud.WS_EX_LAYERED | Win32Hud.WS_EX_TOOLWINDOW | Win32Hud.WS_EX_NOACTIVATE | (pinned ? Win32Hud.WS_EX_TOPMOST : 0);
-            hwnd = Win32Hud.CreateWindowExW(ex, "OmiNativeOverlay", "OMI Overlay", Win32Hud.WS_POPUP, left, top, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
-            fgProc = OnForegroundChanged;
-            try { fgHook = Win32Hud.SetWinEventHook(Win32Hud.EVENT_SYSTEM_FOREGROUND, Win32Hud.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, fgProc, 0, 0, Win32Hud.WINEVENT_OUTOFCONTEXT); } catch { }
-            Win32Hud.SetTimer(hwnd, new IntPtr(1), 1000, IntPtr.Zero);
-            ApplyPin(E.S.OverlayPin);
+            hwnd = Win32Hud.CreateWindowExW(ex, "OmiNativeStatsOverlay", "OMI Overlay", Win32Hud.WS_POPUP, left, top, width, height, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+
         }
 
         public void Show() {
             if (hwnd == IntPtr.Zero) EnsureWindow();
+            if (hwnd == IntPtr.Zero) return;
             visible = true;
+            ApplyPin(E.S.OverlayPin);
             Paint();
             Win32Hud.ShowWindow(hwnd, 8); // SW_SHOWNA
+            if ((layout.Demand & OverlayDemand.Frames) != 0 && OverlayFrameCapture.ValidTarget(layout.CaptureProcess)) {
+                if (OverlayFrameCapture.CollectorAvailable) {
+                    frames = new OverlayFrameCapture(layout, readings);
+                    Win32Hud.SetTimer(hwnd, new IntPtr(2), 250, IntPtr.Zero);
+                }
+            }
             DoTopmost();
         }
 
         public void Close() {
             isClosing = true;
             visible = false;
+            readings.Dispose();
+            if (frames != null) { frames.Dispose(); frames = null; }
             try { sensors.Updated -= OnSensors; } catch { }
             try { E.StateChanged -= OnEngineState; } catch { }
             if (fgHook != IntPtr.Zero) { try { Win32Hud.UnhookWinEvent(fgHook); } catch { } fgHook = IntPtr.Zero; fgProc = null; }
             if (hwnd != IntPtr.Zero) {
+                Win32Hud.KillTimer(hwnd, new IntPtr(2));
                 try { Win32Hud.KillTimer(hwnd, new IntPtr(1)); } catch { }
                 try { Win32Hud.DestroyWindow(hwnd); } catch { }
                 hwnd = IntPtr.Zero;
             }
+            if (activeWindow == this) activeWindow = null;
+            metricFont.Dispose();
+            if (surface != null) { surface.Dispose(); surface = null; }
+            if (showFanControls) { FontUi.Dispose(); FontBold.Dispose(); FontMonoSmall.Dispose(); }
         }
 
         public void UpdateFans(int[] f) {
             if (f == null || f.Length == 0 || isClosing) return;
-            bool dual = (E.FanCount != 1) && f.Length > 1;
-            string s1 = FmtActual(f[0]);
-            string s2 = dual ? FmtActual(f[1]) : null;
-            string unit = E.P.RpmPerLevel > 0 ? " RPM" : "% top";
-            lock (dataSync) {
-                fanCompact = s2 != null ? s1 + " / " + s2 + " RPM" : s1 + " RPM";
-                actual1 = s1 + unit;
-                actual2 = (s2 ?? "--") + unit;
+            bool dual = E.FanCount != 1 && f.Length > 1;
+            bool changed = readings.SampleFans(f[0], dual ? f[1] : -1, FanText);
+            if (showFanControls && fanPanelOpen) {
+                lock (dataSync) {
+                    actual1 = FanText(f[0]);
+                    actual2 = FanText(dual ? f[1] : -1);
+                }
             }
-            RequestRepaint();
+            if (changed || fanPanelOpen) RequestRepaint();
         }
 
-        string FmtActual(int level) {
-            if (level < 0) return "--";
-            return E.P.RpmPerLevel > 0 ? (level * E.P.RpmPerLevel).ToString() : E.Percent(level).TrimEnd('%');
+        string FanText(int level) {
+            if (level < 0) return "N/A";
+            return E.P.RpmPerLevel > 0 ? (level * E.P.RpmPerLevel) + " RPM" : E.Percent(level);
         }
 
         void OnSensors(SensorSnapshot s) {
-            if (isClosing || s == null) return;
-            lock (dataSync) {
-                cpuPct = (!double.IsNaN(s.CpuLoad) && s.CpuLoad >= 0 ? ((int)Math.Round(s.CpuLoad)).ToString() : "--") + "%";
-                cpuTemp = (!double.IsNaN(s.CpuTemp) ? ((int)Math.Round(s.CpuTemp)).ToString() : "--") + "\u00b0C";
-                gpuPct = (!double.IsNaN(s.GpuLoad) && s.GpuLoad >= 0 ? ((int)Math.Round(s.GpuLoad)).ToString() : "--") + "%";
-                gpuTemp = (!double.IsNaN(s.GpuTemp) ? ((int)Math.Round(s.GpuTemp)).ToString() : "--") + "\u00b0C";
-            }
-            RequestRepaint();
+            if (!isClosing && s != null && readings.Sample(s)) RequestRepaint();
         }
 
         void OnEngineState() {
-            if (isClosing) return;
+            if (isClosing || !fanPanelOpen) return;
             UpdateStatusText();
-            if ((E.GuardActive || E.Emergency71Active) && !fanPanelOpen) fanPanelOpen = true;
             SeedSliders();
             RequestRepaint();
         }
 
         void RequestRepaint() {
-            if (hwnd != IntPtr.Zero && visible && !isClosing) Win32Hud.PostMessageW(hwnd, WM_APP_REPAINT, IntPtr.Zero, IntPtr.Zero);
+            IntPtr target = hwnd;
+            if (target == IntPtr.Zero || !visible || isClosing || Interlocked.Exchange(ref repaintQueued, 1) != 0) return;
+            if (!Win32Hud.PostMessageW(target, WM_APP_REPAINT, IntPtr.Zero, IntPtr.Zero)) Interlocked.Exchange(ref repaintQueued, 0);
         }
 
         void SeedSliders() {
@@ -257,10 +293,22 @@ namespace Ohman {
         }
 
         public void ApplyPin(bool pin) {
+            if (hwnd == IntPtr.Zero || isClosing || (pinApplied && pinned == pin)) return;
             pinned = pin;
-            if (hwnd != IntPtr.Zero && !isClosing)
-                Win32Hud.SetWindowPos(hwnd, pin ? Win32Hud.HWND_TOPMOST : Win32Hud.HWND_NOTOPMOST, 0, 0, 0, 0, Win32Hud.SWP_NOMOVE | Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOACTIVATE);
+            pinApplied = true;
+            if (pin && fgProc == null) {
+                fgProc = OnForegroundChanged;
+                fgHook = Win32Hud.SetWinEventHook(Win32Hud.EVENT_SYSTEM_FOREGROUND, Win32Hud.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, fgProc, 0, 0, Win32Hud.WINEVENT_OUTOFCONTEXT);
+                Win32Hud.SetTimer(hwnd, new IntPtr(1), 1000, IntPtr.Zero);
+            } else if (!pin && fgProc != null) {
+                if (fgHook != IntPtr.Zero) Win32Hud.UnhookWinEvent(fgHook);
+                fgHook = IntPtr.Zero; fgProc = null;
+                Win32Hud.KillTimer(hwnd, new IntPtr(1));
+            }
+            Win32Hud.SetWindowPos(hwnd, pin ? Win32Hud.HWND_TOPMOST : Win32Hud.HWND_NOTOPMOST, 0, 0, 0, 0,
+                Win32Hud.SWP_NOMOVE | Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOACTIVATE);
         }
+
         void DoTopmost() {
             if (pinned && hwnd != IntPtr.Zero && !isClosing)
                 Win32Hud.SetWindowPos(hwnd, Win32Hud.HWND_TOPMOST, 0, 0, 0, 0, Win32Hud.SWP_NOMOVE | Win32Hud.SWP_NOSIZE | Win32Hud.SWP_NOACTIVATE);
@@ -282,12 +330,19 @@ namespace Ohman {
         void Paint() {
             if (hwnd == IntPtr.Zero || !visible) return;
             bool dualFan = E.FanCount != 1;
-            int w = 186;
-            int h = fanPanelOpen ? (dualFan ? 248 : 196) + (E.S.ModeIndex == 0 ? 22 : 0) : 92;
+            int w = Math.Max(230, layout.FontSize * 20);
+            int rowHeight = layout.FontSize * 2 + 4;
+            const int graphHeight = 24;
+            int headerHeight = 12 + readings.Count * rowHeight + (showFanControls ? 24 : 0);
+            for (int i = 0; i < readings.Count; i++) if (readings.HasGraph(i)) headerHeight += graphHeight;
+            int h = headerHeight + (fanPanelOpen ? (dualFan ? 156 : 104) + (E.S.ModeIndex == 0 ? 22 : 0) : 0);
             width = w; height = h;
 
-            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
-            using (var g = Graphics.FromImage(bmp)) {
+            if (surface == null || surface.Width != w || surface.Height != h) {
+                if (surface != null) surface.Dispose();
+                surface = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            }
+            using (var g = Graphics.FromImage(surface)) {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
                 g.Clear(Color.Transparent);
@@ -299,10 +354,9 @@ namespace Ohman {
                     g.DrawPath(borderPen, bgPath);
                 }
 
-                string cPct, cTmp, gPct, gTmp, fCmp, stTxt, a1, a2;
+                string stTxt, a1, a2;
                 Color stCol;
                 lock (dataSync) {
-                    cPct = cpuPct; cTmp = cpuTemp; gPct = gpuPct; gTmp = gpuTemp; fCmp = fanCompact;
                     stTxt = statusText; stCol = statusColor; a1 = actual1; a2 = actual2;
                 }
                 using (var dimBrush = new SolidBrush(ColDim))
@@ -313,23 +367,26 @@ namespace Ohman {
                 using (var trackBrush = new SolidBrush(Color.FromArgb(80, 255, 255, 255)))
                 using (var sfRight = new StringFormat { Alignment = StringAlignment.Far })
                 using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
-                    g.DrawString("CPU", FontUi, dimBrush, 10, 8);
-                    g.DrawString(cPct, FontMono, whiteBrush, new RectangleF(44, 7, 46, 18), sfRight);
-                    g.DrawString(cTmp, FontMono, whiteBrush, new RectangleF(94, 7, 80, 18), sfRight);
+                    int rowY = 6;
+                    for (int i = 0; i < readings.Count; i++) {
+                        var metric = readings.MetricAt(i);
+                        g.DrawString(metric.Name, metricFont, dimBrush, 10, rowY);
+                        g.DrawString(readings.ValueAt(i), metricFont, whiteBrush, new RectangleF(10, rowY, w - 20, rowHeight), sfRight);
+                        rowY += rowHeight;
+                        if (readings.HasGraph(i)) {
+                            DrawSparkline(g, readings.ReadGraph(metric.Id), rowY, w - 20, graphHeight - 4);
+                            rowY += graphHeight;
+                        }
+                    }
 
-                    g.DrawString("GPU", FontUi, dimBrush, 10, 28);
-                    g.DrawString(gPct, FontMono, whiteBrush, new RectangleF(44, 27, 46, 18), sfRight);
-                    g.DrawString(gTmp, FontMono, whiteBrush, new RectangleF(94, 27, 80, 18), sfRight);
-
-                    g.DrawString("FAN", FontUi, dimBrush, 10, 48);
-                    g.DrawString(fCmp, FontMono, whiteBrush, new RectangleF(44, 47, 130, 18), sfRight);
-
-                    rcToggle = new Rectangle(10, 68, w - 20, 18);
-                    using (var tp = Win32Hud.RoundedRect(rcToggle.X, rcToggle.Y, rcToggle.Width, rcToggle.Height, 3f)) g.FillPath(btnBrush, tp);
-                    g.DrawString(fanPanelOpen ? "FAN CONTROLS \u25b4" : "FAN CONTROLS \u25be", FontBold, whiteBrush, rcToggle, sfCenter);
+                    if (showFanControls) {
+                        rcToggle = new Rectangle(10, headerHeight - 24, w - 20, 18);
+                        using (var tp = Win32Hud.RoundedRect(rcToggle.X, rcToggle.Y, rcToggle.Width, rcToggle.Height, 3f)) g.FillPath(btnBrush, tp);
+                        g.DrawString(fanPanelOpen ? "FAN CONTROLS ▲" : "FAN CONTROLS ▼", FontBold, whiteBrush, rcToggle, sfCenter);
+                    }
 
                     if (fanPanelOpen) {
-                        int y = 92;
+                        int y = headerHeight;
                         using (var sp = new Pen(ColSep, 1f)) g.DrawLine(sp, 10, y, w - 10, y);
                         y += 5;
                         g.DrawString(stTxt, FontUi, statBrush, new RectangleF(10, y, w - 20, 16), sfCenter);
@@ -359,7 +416,19 @@ namespace Ohman {
                         rcSl1 = rcSl2 = rcApply = rcAuto = rc5700 = Rectangle.Empty;
                     }
                 }
-                Win32Hud.BlitLayered(hwnd, bmp, left, top, 255);
+                Win32Hud.BlitLayered(hwnd, surface, left, top, (byte)(255 * layout.Opacity / 100));
+            }
+        }
+
+        static void DrawSparkline(Graphics graphics, double[] values, int top, int width, int height) {
+            if (values == null || values.Length < 2) return;
+            float step = width / (float)(values.Length - 1);
+            using (var pen = new Pen(ColAccent, 1.5f)) {
+                for (int i = 1; i < values.Length; i++) {
+                    if (double.IsNaN(values[i - 1]) || double.IsNaN(values[i])) continue;
+                    graphics.DrawLine(pen, 10 + (i - 1) * step, top + height * (float)(1 - values[i - 1]),
+                        10 + i * step, top + height * (float)(1 - values[i]));
+                }
             }
         }
 
@@ -409,8 +478,16 @@ namespace Ohman {
 
         IntPtr WndProc(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam) {
             if (msg == Win32Hud.WM_MOUSEACTIVATE) return new IntPtr(Win32Hud.MA_NOACTIVATE);
-            if (msg == WM_APP_REPAINT) { Paint(); return IntPtr.Zero; }
-            if (msg == Win32Hud.WM_TIMER) { EnsureTopmostIfNeeded(); return IntPtr.Zero; }
+            if (msg == WM_APP_REPAINT) { Interlocked.Exchange(ref repaintQueued, 0); Paint(); return IntPtr.Zero; }
+            if (msg == Win32Hud.WM_TIMER) {
+                if (wParam.ToInt32() == 1) EnsureTopmostIfNeeded();
+                else if (wParam.ToInt32() == 2) {
+                    bool ended = frames == null || frames.IsFinished;
+                    if (ended) Win32Hud.KillTimer(hwnd, new IntPtr(2));
+                    if (readings.ReadFrameChanges(ended)) Paint();
+                }
+                return IntPtr.Zero;
+            }
             if (msg == Win32Hud.WM_WINDOWPOSCHANGING && pinned && !isClosing) {
                 try {
                     var wp = (Win32Hud.WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(Win32Hud.WINDOWPOS));
@@ -424,12 +501,12 @@ namespace Ohman {
             if (msg == Win32Hud.WM_LBUTTONDOWN) {
                 int mx = (short)(lParam.ToInt64() & 0xFFFF);
                 int my = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
-                if (rcToggle.Contains(mx, my)) { fanPanelOpen = !fanPanelOpen; Paint(); return IntPtr.Zero; }
-                if (rcApply.Contains(mx, my)) { OnApply(); return IntPtr.Zero; }
-                if (rcAuto.Contains(mx, my)) { OnAuto(); return IntPtr.Zero; }
-                if (rc5700.Contains(mx, my)) { On5700Rpm(); return IntPtr.Zero; }
-                if (rcSl1.Contains(mx, my)) { activeDragMode = 2; Win32Hud.SetCapture(h); SetSliderFromX(rcSl1, mx, ref sl1Val); return IntPtr.Zero; }
-                if (rcSl2.Contains(mx, my)) { activeDragMode = 3; Win32Hud.SetCapture(h); SetSliderFromX(rcSl2, mx, ref sl2Val); return IntPtr.Zero; }
+                if (rcToggle.Contains(mx, my)) { fanPanelOpen = !fanPanelOpen; if (fanPanelOpen) { SeedSliders(); UpdateStatusText(); } Paint(); return IntPtr.Zero; }
+                if (fanPanelOpen && rcApply.Contains(mx, my)) { OnApply(); return IntPtr.Zero; }
+                if (fanPanelOpen && rcAuto.Contains(mx, my)) { OnAuto(); return IntPtr.Zero; }
+                if (fanPanelOpen && rc5700.Contains(mx, my)) { On5700Rpm(); return IntPtr.Zero; }
+                if (fanPanelOpen && rcSl1.Contains(mx, my)) { activeDragMode = 2; Win32Hud.SetCapture(h); SetSliderFromX(rcSl1, mx, ref sl1Val); return IntPtr.Zero; }
+                if (fanPanelOpen && rcSl2.Contains(mx, my)) { activeDragMode = 3; Win32Hud.SetCapture(h); SetSliderFromX(rcSl2, mx, ref sl2Val); return IntPtr.Zero; }
                 Win32Hud.POINT pt;
                 if (Win32Hud.GetCursorPos(out pt)) {
                     activeDragMode = 1;
@@ -451,7 +528,7 @@ namespace Ohman {
                 return IntPtr.Zero;
             }
             if (msg == Win32Hud.WM_LBUTTONUP && activeDragMode != 0) {
-                if (activeDragMode == 1) { E.S.OverlayX = left; E.S.OverlayY = top; E.S.Save(); DoTopmost(); }
+                if (activeDragMode == 1) { savePosition(left, top); DoTopmost(); }
                 activeDragMode = 0;
                 Win32Hud.ReleaseCapture();
                 return IntPtr.Zero;

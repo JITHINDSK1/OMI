@@ -104,6 +104,8 @@ namespace Ohman {
             engine.Init();
             var sensors = new Sensors();
             engine.BindSensors(sensors);
+            if (shot != null && !settings && (StartPage.Length == 0 || StartPage == "home"))
+                sensors.SetOptionalDemand(OverlayDemand.Optional);
             sensors.Start();
 
             AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) {

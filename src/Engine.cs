@@ -101,6 +101,9 @@ namespace Ohman {
         public string LatestVersion = "";           // newest release tag GitHub reported
         public int WinX = -1, WinY = -1;
         public bool OverlayShow = false, OverlayPin = false;
+        public volatile bool OverlayAllStats;
+        internal volatile string OverlayProfiles = "";
+        public bool ManualPowerGain;
         public int OverlayX = -1, OverlayY = -1;
         public bool StartHidden = false;
         public string Name = "";                    // display name shown in the window/tray (empty = "OMI")
@@ -210,6 +213,9 @@ namespace Ohman {
                         case "LatestVersion": s.LatestVersion = v.Length > 24 ? v.Substring(0, 24) : v; break;
                         case "WinX": if (TryInt(v, out n)) s.WinX = n; break;
                         case "WinY": if (TryInt(v, out n)) s.WinY = n; break;
+                        case "OverlayAllStats": if (bool.TryParse(v, out b)) s.OverlayAllStats = b; break;
+                        case "OverlayProfiles": if (v.Length <= 65536) s.OverlayProfiles = v; break;
+                        case "ManualPowerGain": if (bool.TryParse(v, out b)) s.ManualPowerGain = b; break;
                         case "OverlayShow": if (bool.TryParse(v, out b)) s.OverlayShow = b; break;
                         case "OverlayPin": if (bool.TryParse(v, out b)) s.OverlayPin = b; break;
                         case "OverlayX": if (TryInt(v, out n)) s.OverlayX = n; break;
@@ -313,6 +319,9 @@ namespace Ohman {
                 sb.AppendLine("FanBeforeMax=" + FanBeforeMax);
                 sb.AppendLine("WinX=" + WinX);
                 sb.AppendLine("WinY=" + WinY);
+                sb.AppendLine("OverlayAllStats=" + OverlayAllStats);
+                if (OverlayProfiles.Length != 0) sb.AppendLine("OverlayProfiles=" + OverlayProfiles);
+                sb.AppendLine("ManualPowerGain=" + ManualPowerGain);
                 sb.AppendLine("OverlayShow=" + OverlayShow);
                 sb.AppendLine("OverlayPin=" + OverlayPin);
                 sb.AppendLine("OverlayX=" + OverlayX);
@@ -803,7 +812,7 @@ namespace Ohman {
         /// to be in, so it is the right number to leave behind. Never writes lower than what is already set.</summary>
         void RestoreOemDefaultsCore(bool quiet) {
             Try(delegate { Hw.SetMode(P.ModeBalanced, OnBattery); }, "Restore OEM mode");
-            if (P.HasPowerGain && BaseTdp > 0) Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore OEM TDP");
+            if (PowerGainAvailable && BaseTdp > 0) Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore OEM TDP");
             if (P.HasGpuPower) Try(delegate { Hw.SetGpuPower(P.GpuBase[0] != 0, P.GpuBase[1] != 0, P.GpuBase[3]); }, "Restore OEM GPU power");
             MaxFan(false, "Max fan off");
             int cur = Math.Max(curLevel1, curLevel2);
@@ -1296,17 +1305,37 @@ namespace Ohman {
             if (Math.Abs(pct - Math.Round(pct)) < 0.05) return ((int)Math.Round(pct)) + "%";
             return pct.ToString("0.##") + "%";
         }
+        public bool CanEnableManualPowerGain {
+            get { return BiosOk && !ReadOnly && Info.Valid && BaseTdp > 0 && string.Equals(Board, "8D26", StringComparison.OrdinalIgnoreCase); }
+        }
+        public bool PowerGainAvailable {
+            get { return BiosOk && !ReadOnly && (P.HasPowerGain || (S.ManualPowerGain && CanEnableManualPowerGain)); }
+        }
         public bool PowerGainAllowed {
             get {
-                if (!P.HasPowerGain || OnBattery) return false;
+                if (!PowerGainAvailable || OnBattery) return false;
                 if (Info.Valid && Info.AdapterWatts > 0 && Info.AdapterWatts < 90) return false;
                 return true;
             }
         }
-        void ApplyPowerCore() {
-            if (!P.HasPowerGain) return;
+        bool ApplyPowerCore() {
+            if (!PowerGainAvailable) return false;
             int targetW = PowerGainAllowed ? CurrentTdp : BaseTdp;
-            Try(delegate { Hw.SetConcurrentTdp(targetW); }, "Set power");
+            return Try(delegate { Hw.SetConcurrentTdp(targetW); }, "Set power gain");
+        }
+
+        public void SetManualPowerGain(bool enabled) {
+            if (!CanEnableManualPowerGain || S.ManualPowerGain == enabled) return;
+            lock (applySync) {
+                if (!enabled && S.TdpOffset > 0 && !Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore base power")) {
+                    Changed();
+                    return;
+                }
+                S.TdpOffset = 0;
+                S.ManualPowerGain = enabled;
+                S.Save();
+            }
+            Changed();
         }
         void ApplyGpuCore() {
             if (!P.HasGpuPower) return;
@@ -1375,10 +1404,17 @@ namespace Ohman {
         public void ToggleMaxFan() { SetFan(S.Fan == FanMode.Max ? fanBeforeMax : FanMode.Max, S.Fan1, S.Fan2, false); }
 
         public void SetTdpOffset(int off, bool announce) {
-            S.TdpOffset = Math.Max(0, Math.Min(MaxOffset, off));
-            S.Save();
-            lock (applySync) ApplyPowerCore();
-            if (announce) Say("Power gain +" + S.TdpOffset + " W · " + CurrentTdp + " W budget");
+            lock (applySync) {
+                if (PowerGainAllowed || (PowerGainAvailable && P.HasPowerGain)) {
+                    int previous = S.TdpOffset;
+                    S.TdpOffset = Math.Max(0, Math.Min(MaxOffset, off));
+                    if (!ApplyPowerCore()) S.TdpOffset = previous;
+                    else {
+                        S.Save();
+                        if (announce) Say("Power gain request +" + S.TdpOffset + " W · " + CurrentTdp + " W budget");
+                    }
+                }
+            }
             Changed();
         }
 

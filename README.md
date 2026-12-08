@@ -99,7 +99,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 | `MissingSensorTimeoutSec` | `30 s` | Engages fail-safe max fan if a previously working CPU/active-GPU sensor drops out |
 
 ### 3. Pinned Telemetry Overlay & Anti-Cheat Caveat
-- Enable **Show performance overlay** and **Pin overlay** in Settings for live CPU, GPU, and fan RPM readouts with expandable fan sliders.
+- **Show performance overlay** opens the compact CPU, GPU and fan HUD. **All Stats overlay** replaces it with the metrics chosen under **Configure All Stats**. You can switch back to the compact HUD at any time.
 - Uses `WS_EX_TOOLWINDOW` + `WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE` blocking so Windows never shows it in `Alt+Tab` and clicking/dragging never steals focus.
 - **Anti-Cheat Caveat:** While OMI does not inject DLLs into game processes, aggressive kernel-level anti-cheats (e.g. Riot Vanguard, Easy Anti-Cheat, BattlEye) may inspect or restrict `Topmost` overlays (`OverlayWindow`) or global low-level keyboard hooks (`WH_KEYBOARD_LL`). Disable the overlay and keyboard remapping/lock before launching competitive anti-cheat titles if required.
 
