@@ -10,6 +10,10 @@
   &nbsp;
   <a href="https://github.com/JITHINDSK1/OMI"><img alt="GitHub Repo" src="https://img.shields.io/badge/GitHub-Repository-238636?style=for-the-badge&logo=github"></a>
   &nbsp;
+  <a href="docs/laptops.md"><img alt="Supported Laptops" src="https://img.shields.io/badge/100%20Boards%20Tracked-Laptops-3F8CFF?style=for-the-badge"></a>
+  &nbsp;
+  <a href="docs/research.md"><img alt="Firmware Research" src="https://img.shields.io/badge/Firmware%20Specs-hpqBIntM-1F6FEB?style=for-the-badge"></a>
+  &nbsp;
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=for-the-badge&logo=windows">
   &nbsp;
   <img alt="Framework" src="https://img.shields.io/badge/.NET%20Framework-4.8%20(Native)-512BD4?style=for-the-badge">
@@ -59,7 +63,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
 - **Per-Key & Chassis Light Bar RGB**: Customize individual keys, rows, or 4-zone keyboards plus OMEN MAX / chassis Light Bars (`Keyboard | Light Bar | Remap Keys`) with per-zone / per-LED effect masks (`Breathe`, `Cycle`, `Wave` on selected regions while others hold static colours), 200% brightness overdrive (`Rgb.Boost`), 9 built-in Light Bar presets, gradient editors, savable custom presets, Windows Dynamic Lighting handoff, and one-click reset.
-- **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` at `~1.8 MB` avg (`< 5 MB`) background, `~4.2 MB` avg (`< 10 MB`) with overlay on, and `~7.3 MB` avg (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive 2–3 s background / `PollMs` foreground telemetry.
+- **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` (`v2.3.3`) at `~2.9 MB` (`< 5 MB`) background, `< 10 MB` with overlay enabled, and `~8.2 MB` (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive `PollMs` telemetry.
 
 ---
 
@@ -177,16 +181,34 @@ cmd /c build.cmd; Start-Process -FilePath ".\OMI.exe" -Verb RunAs
 
 ---
 
-## 💻 Supported Hardware & Tested Matrix
+## 🛡️ Battle-Tested Firmware Layer, 100 Tracked Boards & Sensor Tracking
 
-OMI **uses the same undocumented WMI interface (`root\wmi:hpqBIntM`) as OMEN Gaming Hub**. Compatibility is strictly scoped as follows:
+OMI is built upon **[OhMan](https://github.com/P4R1H/Ohman)** (`P4R1H/Ohman`), inheriting its reverse-engineered HP BIOS control layer, hardware safety guards, and community-verified board tables rather than relying on fragile trial-and-error register writes.
 
-| Category | Boards / Models | Status & Behavior |
+### Why It's Battle-Tested
+- **Reverse-Engineered Against OMEN Gaming Hub (`docs/research.md`)**: Every BIOS mailbox opcode in `root\wmi:hpqBIntM` — performance modes (`0x1A`), max fan (`0x27`), manual fan levels (`0x2E`), fan count (`0x10`), fan tables (`0x2F`), system-design capabilities (`0x28`), concurrent power budget (`0x29`), GPU power (`0x22`), graphics MUX switching (`0x52`), and 4-zone lighting (`0x20009`) — plus OMEN key events (`hpqBEvnt`) was verified byte-for-byte against OGH background logs, decompiled OGH SDKs, and the Linux kernel `hp-wmi` driver.
+- **No Risky Direct EC Register Poking**: OMI communicates strictly through HP's sanctioned BIOS mailbox and HID `LampArray` (`0x59`) interfaces without installing third-party kernel drivers or writing raw embedded-controller registers (avoiding EC corruption on 2025+ OMEN MAX platforms where EC register maps differ).
+- **120 s Firmware Keep-Alive & Fail-Safe Thermal Guard (`Engine.cs`, `Hardware.cs`, `Platform.cs`)**: Firmware expires user fan states after ~120 seconds and briefly reverts to the last written level; OMI refreshes `0x10` continuously, rejects unsafe mid-stall speeds (`1..17` below ~1,800 RPM while preserving firmware `0` zero-RPM stops), runs an independent 10-second Thermal Guard (`CpuHot 90°C`, `GpuHot 86°C`, `ChassisHot 56°C`, unconditional ceilings `95°C`/`88°C`, `Quiet` emergency step-up at `85°C`, fan-stall & `30 s` missing-sensor fail-safes), and detects unclean exits (`CleanExit`) to park hardware back on BIOS auto control.
+
+### Supported Hardware Matrix (100 Unique Tracked Boards)
+Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/laptops.md`](docs/laptops.md) cover **100 unique HP baseboard IDs** across OMEN, OMEN Transcend, OMEN MAX, HyperX OMEN, and Victus lineups:
+
+| Category | Boards / Models | How It Is Tracked & Driven |
 | :--- | :--- | :--- |
-| **Directly Verified** | `8C58` (HP OMEN Transcend 14, 14-fb0xxx), `8D26` (HP OMEN 16, 16-ap0xxx) | Full mode, fan, `+15 W` power gain, GPU power (`0x22`), and lighting support verified on hardware. |
-| **Owner-Reported** | `8748`, `8EEC`, `8DCF`, `88D2`, `88EE`, `8BAB`, `8A26`, `8BCD`, `8BAD`, `8787`, `8E10`, `8BBE`, `8A4C` | Reported working by owners; uses firmware-reported capabilities (`0x28`/`0x2F`). |
-| **OMEN / Victus Family** | Boards in `Families.Omen`, `Families.Victus`, `Families.VictusS` (`src/Platform.cs`) | Adaptive probing of `0x28`, `0x2F`, `0x21`, and mode bytes. |
-| **Unknown / Unlisted Boards** | Any other HP board | **Read-only monitoring by default.** Requires explicit, logged user opt-in before firmware writes are permitted. |
+| **Reference-Verified Profile (`Platforms.Known`)** | `8C58` (HP OMEN Transcend 14, `14-fb0xxx`) | Verified byte-for-byte against OMEN Gaming Hub `1101.2608` logs (`+15 W` gain, `0x22` GPU power, `0x2E` curves, 4-zone RGB, `hpqBEvnt`). |
+| **Owner-Confirmed Boards (`OwnerReported`, 13 boards)** | `8748`, `8EEC`, `8DCF`, `88D2`, `88EE`, `8BAB`, `8A26`, `8BCD`, `8BAD`, `8787`, `8E10`, `8BBE`, `8A4C` | Confirmed by laptop owners across OMEN 15/16/17, HyperX OMEN 15, and Victus 15/16 using [`docs/laptops.md`](docs/laptops.md#verifying-your-laptop); driven with verified firmware policy & stricter guard behavior. |
+| **Linux `hp-wmi` & OMEN / Victus Families (100 unique IDs total)** | **90** `Families.Omen` + **4** `Families.Victus` + **7** `Families.VictusS` boards (2018–2026 OMEN 15/16/17, Transcend 14/16, OMEN MAX `8D41`/`8D87`, Victus 15/16) | Auto-matched by baseboard ID (`Win32_BaseBoard.Product`) plus `Win32_ComputerSystem.Model` & `SystemFamily`. Reads `0x28` system-design bytes, `0x2D` fan counts, and `0x2F` fan tables dynamically, falling back safely across policy versions (`v0` / `v1` / `v2+`) and Victus mode bytes (`0x00`/`0x01`/`0x03`). |
+| **Unlisted OMEN / Victus vs. Unknown HP Boards** | Any unlisted OMEN/Victus model vs. non-family HP board | **Unlisted OMEN/Victus:** automatically profiled via `Platforms.Generic()` from live firmware answers. **Non-family / unknown boards:** **read-only monitoring by default** (`ReadOnly = true`), requiring explicit opt-in (`AllowUnverifiedWrites`) before any firmware write is sent. |
+
+### How Telemetry & Sensors Are Tracked (`src/Sensors.cs`)
+Every sensor reading uses zero-driver Windows APIs and multi-stage fallbacks so OMI never freezes on a stub ACPI reading or drops temperature monitoring silently:
+1. **Live User-Space Die Monitors (zero kernel drivers bundled):** If already running, reads shared memory/WMI from **HWiNFO** (`Global\HWiNFO_SENS_SM2`), **Core Temp** (`CoreTempMappingObjectEx` / `CoreTempMappingObject`), **LibreHardwareMonitor** (`root\LibreHardwareMonitor`), or **OpenHardwareMonitor** (`root\OpenHardwareMonitor`) with atomic snapshot retries.
+2. **Native Windows PDH & Intel MPTF:** Queries `\Thermal Zone Information(*)\Temperature` and `\MPTF Information(*)\Temperature` via `pdh.dll` without allocating .NET `PerformanceCounter` objects, detecting flatlined ACPI stubs automatically (`pdhFlatTicks`).
+3. **ACPI / WMI & HP Firmware Multi-Index Fallback:** Falls back cleanly through `root\cimv2` MPTF counters, `MSAcpi_ThermalZoneTemperature`, HP `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`, and multi-index HP BIOS `0x23` (`{1, 0, 2, 3, 4, 5}`) via `Engine.BiosTempFallback` — preventing OMEN MAX (`16-ah0000`) and similar boards from sticking at a static `~28°C` Windows ACPI stub.
+4. **GPU, Power, Memory & Fans:** Tracks NVIDIA thermals/clocks/wattage via `nvidia-smi.exe` (auto-discovered in `System32`, `NVSMI`, and `DriverStore\FileRepository`) with generic Windows PDH `\GPU Engine(*)` & `\GPU Adapter Memory(*)` fallbacks, CPU utilization via `GetSystemTimes`, RAM via `GlobalMemoryStatusEx`, and live RPM readbacks via `0x2D`.
+
+> [!TIP]
+> **Help Verify Your Laptop (5 Minutes):** Run `tools\support-info.cmd` (or `OMI.exe --lamps` for per-key RGB / Light Bar `LampArray` discovery) and open a [Verify my laptop](.github/ISSUE_TEMPLATE/verify-laptop.yml) issue so your board ID is promoted to `OwnerReported` in [`src/Platform.cs`](src/Platform.cs).
 
 ---
 
