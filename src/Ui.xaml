@@ -1444,14 +1444,17 @@
 
             <TextBlock x:Name="SecDisplay" Text="DISPLAY" Margin="0,26,0,6"/>
             <Border x:Name="GfxRow" Visibility="Collapsed" BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
-                  <TextBlock Text="Graphics" Style="{StaticResource Row}"/>
-                  <TextBlock x:Name="TxtGfxSub" Text="Takes effect after a restart" Style="{StaticResource RowSub}"/>
-                </StackPanel>
-                <Border x:Name="GfxSegHost" Grid.Column="1" VerticalAlignment="Center"/>
-              </Grid>
+              <StackPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
+                    <TextBlock Text="Graphics / MUX Switch" Style="{StaticResource Row}"/>
+                    <TextBlock x:Name="TxtGfxSub" Text="Takes effect after a restart" Style="{StaticResource RowSub}"/>
+                  </StackPanel>
+                  <Border x:Name="GfxSegHost" Grid.Column="1" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock Style="{StaticResource Hint}" FontSize="11" Margin="0,6,0,0" Text="MUX modes offered by your BIOS: Hybrid (iGPU+dGPU), Discrete (direct MUX to dGPU), Advanced Optimus (auto-shown when hardware supports it), and iGPU only."/>
+              </StackPanel>
             </Border>
             <Border x:Name="HzRow" Visibility="Collapsed" BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">
               <Grid>
@@ -1568,7 +1571,7 @@
                 <TextBlock Text="OMI" Style="{StaticResource Title}" FontSize="15"/>
                 <TextBlock Text="Hardware Control &amp; Management" Style="{StaticResource RowSub}" Margin="10,0,0,0" VerticalAlignment="Center"/>
               </StackPanel>
-              <TextBlock x:Name="TxtAboutVersion" Style="{StaticResource Mono}" FontSize="11.5" Foreground="{StaticResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Center" Text="Version 2.3.4"/>
+              <TextBlock x:Name="TxtAboutVersion" Style="{StaticResource Mono}" FontSize="11.5" Foreground="{StaticResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Center" Text="Version 2.3.5"/>
             </Grid>
             <TextBlock Margin="0,10,0,0" FontSize="12.5" Foreground="{StaticResource SegText}">
               <Run Text="Created &amp; maintained by "/>

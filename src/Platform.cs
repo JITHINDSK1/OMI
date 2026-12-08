@@ -137,16 +137,17 @@ namespace Ohman {
         public static readonly string[] Omen = { "84DA", "84DB", "84DC", "8572", "8573", "8574", "8575", "8576", "8600", "8601", "8602", "8603", "8604", "8605", "8606", "8607", "860A",
             "8746", "8747", "8748", "8749", "874A", "8786", "8787", "8788", "878A", "878B", "878C", "87B5", "87B6", "87B7", "87B8", "886B", "886C", "88C8", "88CB", "88D1", "88D2", "88EE", "88F4", "88F5",
             "88F6", "88F7", "88FD", "88FE", "88FF", "8900", "8901", "8902", "8912", "8917", "8918", "8949", "894A", "89EB", "8A15", "8A26", "8A42", "8A43", "8A4C", "8BAD", "8C58", "8E10", "8E41", "8EEC",
-            // hp_wmi_feature_boards[] & recent 2024-2026 OMEN/MAX/Transcend platforms
-            "8A44", "8A4D", "8BA9", "8BAA", "8BAB", "8BB3", "8BB4", "8BC2", "8BCA", "8BCD", "8C76", "8C77", "8C78", "8C96", "8C97", "8C98", "8D26", "8D41", "8D42", "8D87", "8D88", "8DCF", "8DD6", "8DD7", "8E35" };
+            // hp_wmi_feature_boards[] & verified 2023-2026 OMEN/MAX/Transcend/HyperX platforms
+            "8A44", "8A4D", "8BA9", "8BAA", "8BAB", "8BAC", "8BB3", "8BB4", "8BC2", "8BCA", "8BCD", "8C76", "8C77", "8C78", "8C96", "8C97", "8C98", "8D24", "8D26", "8D2F", "8D3F", "8D40", "8D41", "8D42", "8D87", "8D88", "8DD6", "8DD7", "8E35", "8E71", "8EDD", "8F21" };
         public static readonly string[] OmenForceV0 = { "8607", "8746", "8747", "8748", "8749", "874A" };   // report v1 but want v0 bytes
-        public static readonly string[] Victus = { "88F8", "8A25", "8A26", "8DCD" };                        // 0x00 default, 0x01 performance, 0x03 quiet
-        public static readonly string[] VictusS = { "8A3D", "8B2F", "8BBE", "8BD4", "8BD5", "8C99", "8C9C" };   // 0x00 default, 0x01 performance
+        public static readonly string[] Victus = { "88D9", "88DA", "88EB", "88F8", "88F9", "8A17", "8A25", "8A26", "8A3E", "8A3F", "8BB1", "8C2F", "8C30", "8C3F", "8C40", "8D07", "8DCD", "8DCF", "8DD0", "8DD2", "8E5C", "8E5E", "8E5F" }; // 0x00 default, 0x01 performance, 0x03 quiet
+        public static readonly string[] VictusS = { "8A3D", "8B2F", "8BBE", "8BD4", "8BD5", "8C99", "8C9C", "8C9D" };   // 0x00 default, 0x01 performance
         public static bool In(string[] list, string board) { foreach (var b in list) if (string.Equals(b, board, StringComparison.OrdinalIgnoreCase)) return true; return false; }
         public static bool IsOmenOrVictusModel(string model) {
             if (string.IsNullOrEmpty(model)) return false;
             return model.IndexOf("OMEN", StringComparison.OrdinalIgnoreCase) >= 0
                 || model.IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0
+                || model.IndexOf("HyperX", StringComparison.OrdinalIgnoreCase) >= 0
                 || model.IndexOf("Pavilion Gaming", StringComparison.OrdinalIgnoreCase) >= 0;
         }
     }

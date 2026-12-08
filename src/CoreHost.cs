@@ -354,7 +354,7 @@ namespace Ohman {
                 actions[id] = delegate { ThreadPool.QueueUserWorkItem(delegate { E.SetRefreshRate(h); }); };
             }
             var gfxModes = new List<int>();
-            foreach (int m in new[] { 0, 1, 3 }) if (E.GpuModeOffered(m)) gfxModes.Add(m);
+            foreach (int m in new[] { 0, 1, 2, 3 }) if (E.GpuModeOffered(m)) gfxModes.Add(m);
             if (gfxModes.Count >= 2) {
                 if (hzList.Length > 0) AppendMenuW(scrSub, MF_SEPARATOR, UIntPtr.Zero, null);
                 int curGfx = E.GpuModePending >= 0 ? E.GpuModePending : E.GpuMode;
@@ -515,7 +515,7 @@ namespace Ohman {
             if (hwnd != IntPtr.Zero) {
                 if (uiActive) Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_FANS), 2000, IntPtr.Zero);
                 else Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS));
-                Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 450 : 400), IntPtr.Zero);
+                Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 1500 : 1200), IntPtr.Zero);
             }
         }
         void ReadFansAsync() {

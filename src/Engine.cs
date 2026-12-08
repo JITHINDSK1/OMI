@@ -356,7 +356,7 @@ namespace Ohman {
         public bool Generic;                                // true = profile built at run time from the firmware (unverified model)
         public int GpuMode = -1;                            // graphics mode the firmware reports (0 Hybrid, 1 Discrete, 2 Optimus, 3 iGPU only), -1 unknown
         public int GpuModePending = -1;                     // mode written this session, live after a restart
-        public static readonly string[] GpuModeNames = { "Hybrid", "Discrete", "Optimus", "iGPU only" };
+        public static readonly string[] GpuModeNames = { "Hybrid", "Discrete", "Advanced Optimus", "iGPU only" };
         /// <summary>Modes the firmware offers (system-design byte 7): 1 iGPU only, 2 Hybrid, 4 Discrete, 8 Advanced Optimus.</summary>
         bool graphicsReadable;
         public bool GpuModeOffered(int mode) {

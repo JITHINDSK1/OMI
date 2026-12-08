@@ -1000,6 +1000,7 @@ namespace Ohman {
         /// <summary>Write a graphics mode and offer the restart it needs; shared by the Settings page and the tray.</summary>
         void SwitchGraphics(int m) {
             if (CoreHost.Instance != null) CoreHost.Instance.SwitchGraphicsNative(m);
+            else E.SetGpuMode(m);
             Refresh();
         }
 
@@ -3104,15 +3105,26 @@ namespace Ohman {
             F<Border>("HzSegHost").Child = hzSeg;
             hzSeg.Picked += delegate(int i) { int h = (int)hzSeg.Tags[i]; Bg(delegate { E.SetRefreshRate(h); }); };
         }
-        /// <summary>Graphics modes the firmware offers, as a segment; a change is written at once and needs a restart to take effect.</summary>
+        /// <summary>Graphics / MUX modes the firmware offers (0x28 byte 7 mask), including Advanced Optimus (bit 8) automatically when supported.</summary>
         void BuildGraphicsModes() {
             if (!E.BiosOk && !E.Hw.IsDemo) return;
-            int[] order = { 0, 1, 3 };                                       // Hybrid, Discrete (the MUX), iGPU only
+            int[] order = { 0, 1, 2, 3 };                                    // Hybrid, Discrete (MUX), Advanced Optimus, iGPU only
+            string[] modeTips = {
+                "Routes dGPU frames through iGPU for battery life; discrete GPU wakes automatically on load (restart required)",
+                "Hardware MUX connects the display straight to the discrete GPU for lowest latency and highest FPS (restart required)",
+                "Enables hardware Advanced Optimus dynamic MUX switching without rebooting between apps (restart required)",
+                "Disables the discrete GPU to maximize battery runtime; pauses dGPU polling (restart required)"
+            };
             var names = new List<string>();
+            var tips = new List<string>();
             var tags = new List<object>();
-            foreach (int mode in order) if (E.GpuModeOffered(mode)) { names.Add(Engine.GpuModeNames[mode]); tags.Add(mode); }
+            foreach (int mode in order) if (E.GpuModeOffered(mode)) {
+                names.Add(Engine.GpuModeNames[mode]);
+                tips.Add(modeTips[mode]);
+                tags.Add(mode);
+            }
             if (names.Count < 2) return;
-            gfxSeg = new Seg(names.ToArray(), null, tags.ToArray(), Seg.Kind.Row);
+            gfxSeg = new Seg(names.ToArray(), tips.ToArray(), tags.ToArray(), Seg.Kind.Row);
             F<Border>("GfxSegHost").Child = gfxSeg;
             gfxRow.Visibility = Visibility.Visible;
             gfxSeg.Picked += delegate(int i) { SwitchGraphics((int)gfxSeg.Tags[i]); };
@@ -3311,7 +3323,9 @@ namespace Ohman {
                 if (hzSeg != null) for (int i = 0; i < hzSeg.Count; i++) if ((int)hzSeg.Tags[i] == hzNow) hzSeg.Select(i, IsVisible && cur == Page.Settings);
                 int gfx = E.GpuModePending >= 0 ? E.GpuModePending : E.GpuMode;
                 if (gfxSeg != null) for (int i = 0; i < gfxSeg.Count; i++) if ((int)gfxSeg.Tags[i] == gfx) gfxSeg.Select(i, IsVisible && cur == Page.Settings);
-                txtGfxSub.Text = E.GpuModePending >= 0 && E.GpuModePending != E.GpuMode ? Engine.GpuModeNames[E.GpuModePending] + " after the next restart" : "Takes effect after a restart";
+                txtGfxSub.Text = E.GpuModePending >= 0 && E.GpuModePending != E.GpuMode
+                    ? Engine.GpuModeNames[E.GpuModePending] + " queued · restart required to apply MUX change"
+                    : (E.GpuModeOffered(2) ? "Advanced Optimus detected in BIOS · takes effect after a restart" : "Takes effect after a restart");
                 UpdateKeyStatus();
                 UpdateUpdateRow();
                 tgSuppress.IsChecked = S.SuppressOgh;

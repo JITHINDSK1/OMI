@@ -10,7 +10,7 @@
   &nbsp;
   <a href="https://github.com/JITHINDSK1/OMI"><img alt="GitHub Repo" src="https://img.shields.io/badge/GitHub-Repository-238636?style=for-the-badge&logo=github"></a>
   &nbsp;
-  <a href="docs/laptops.md"><img alt="Supported Laptops" src="https://img.shields.io/badge/119%20Boards%20Tracked-Laptops-3F8CFF?style=for-the-badge"></a>
+  <a href="docs/laptops.md"><img alt="Supported Laptops" src="https://img.shields.io/badge/127%20Boards%20Tracked-Laptops-3F8CFF?style=for-the-badge"></a>
   &nbsp;
   <a href="docs/research.md"><img alt="Firmware Research" src="https://img.shields.io/badge/Firmware%20Specs-hpqBIntM-1F6FEB?style=for-the-badge"></a>
   &nbsp;
@@ -139,8 +139,9 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Zero-Friction Process Picker**:
   - Select active apps and operations directly from a live running process picker dialog—**no browsing through File Explorer required**.
 
-### 8. Compatibility, Sensors & Self-Update
-- **Multi-Source OMEN & Victus Compatibility**: Auto-detects boards across `Families.Omen`, `Families.Victus`, and `Families.VictusS` using both `Model` and `SystemFamily`, probes passive `0x2D` fan counts and `0x23` thermal indices, and detects CPU temperatures across PDH `\Thermal Zone Information(*)` + `\MPTF Information(*)`, ACPI/WMI fallbacks, `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`, HP BIOS `0x23` (`0..5`) when Windows ACPI is stuck at a static `~28°C` stub (e.g. OMEN MAX `16-ah0000`), plus zero-driver shared-memory/WMI monitors (**HWiNFO Shared Memory**, **Core Temp**, **LibreHardwareMonitor**, **OpenHardwareMonitor**) if running. Also resolves `DriverStore` `nvidia-smi.exe` and generic PDH GPU load.
+### 8. Graphics / MUX Switching, Sensors & Self-Update
+- **Graphics / MUX Switch & Auto Advanced Optimus**: Reads BIOS `0x28` byte 7 (`Info.GpuModes`) and automatically exposes every hardware-supported graphics mode in **Settings → Graphics / MUX Switch** and the **Tray → Screen** menu (`Hybrid` [bit 2], hardware MUX `Discrete` [bit 4], **`Advanced Optimus`** [bit 8, automatically shown when supported by the laptop], and `iGPU only` [bit 1] which pauses dGPU polling). Switches via legacy BIOS `0x52` and prompts for the required restart.
+- **Multi-Source OMEN & Victus Compatibility**: Auto-detects boards across `Families.Omen` (`97` boards), `Families.Victus` (`23`), and `Families.VictusS` (`8`) using both `Model` (including `HyperX` and `Pavilion Gaming`) and `SystemFamily`, probes passive `0x2D` fan counts and `0x23` thermal indices, and detects CPU temperatures across **HWiNFO** / **Core Temp** / **LibreHardwareMonitor** / **OpenHardwareMonitor**, PDH `\Thermal Zone Information(*)` + `\MPTF Information(*)`, ACPI/WMI fallbacks, `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`, and HP BIOS `0x23` (`0..5`) when Windows ACPI is stuck at a static `~28°C` stub (e.g. OMEN MAX `16-ah0000`). Dead WMI classes short-circuit cleanly (`*Dead` flags) and active `BIOS 0x23` cools down redundant WMI probing.
 - **Zero-Telemetry Self-Update**: Checks `JITHINDSK1/OMI` over HTTPS (`api.github.com` with `github.com/.../releases/latest` fallback), downloads and verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures in-app via **Update now** → **Restart OMI to update** (falling back to the Releases page only if download/signature verification fails).
 
 ### 9. Hotkeys & Shortcuts Summary
@@ -181,7 +182,7 @@ cmd /c build.cmd; Start-Process -FilePath ".\OMI.exe" -Verb RunAs
 
 ---
 
-## 🛡️ Battle-Tested Firmware Layer, 119 Tracked Boards & Sensor Tracking
+## 🛡️ Battle-Tested Firmware Layer, 127 Tracked Boards & Sensor Tracking
 
 OMI is built upon **[OhMan](https://github.com/P4R1H/Ohman)** (`P4R1H/Ohman`), inheriting its reverse-engineered HP BIOS control layer, hardware safety guards, and community-verified board tables rather than relying on fragile trial-and-error register writes.
 
@@ -191,14 +192,14 @@ OMI is built upon **[OhMan](https://github.com/P4R1H/Ohman)** (`P4R1H/Ohman`), i
 - **Desktop & External Peripheral Guards (`Platform.cs`, `Hid.cs`)**: `Platforms.IsDesktop()` checks SMBIOS `Win32_SystemEnclosure.ChassisTypes` and `Model` so HP desktops (e.g. Victus 15L / OMEN 25L–45L) remain safely read-only, while `LampArray.Internal` guards external USB RGB keyboards from being hijacked from Windows Dynamic Lighting.
 - **120 s Firmware Keep-Alive & Fail-Safe Thermal Guard (`Engine.cs`, `Hardware.cs`, `Platform.cs`)**: Firmware expires user fan states after ~120 seconds and briefly reverts to the last written level; OMI refreshes `0x10` continuously, rejects unsafe mid-stall speeds (`1..17` below ~1,800 RPM while preserving firmware `0` zero-RPM stops), runs an independent 10-second Thermal Guard (`CpuHot 90°C`, `GpuHot 86°C`, `ChassisHot 56°C`, unconditional ceilings `95°C`/`88°C`, `Quiet` emergency step-up at `85°C`, fan-stall & `30 s` missing-sensor fail-safes), and detects unclean exits (`CleanExit`) to park hardware back on BIOS auto control.
 
-### Supported Hardware Matrix (119 Unique Tracked Boards)
-Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/laptops.md`](docs/laptops.md) cover **119 unique HP baseboard IDs** across OMEN, OMEN Transcend, OMEN MAX, HyperX OMEN, and Victus lineups:
+### Supported Hardware Matrix (127 Unique Tracked Boards)
+Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/laptops.md`](src/laptops.md) cover **127 unique HP baseboard IDs** across OMEN, OMEN Transcend, OMEN MAX, HyperX OMEN, and Victus lineups:
 
 | Category | Boards / Models | How It Is Tracked & Driven |
 | :--- | :--- | :--- |
 | **Reference-Verified Profile (`Platforms.Known`)** | `8C58` (HP OMEN Transcend 14, `14-fb0xxx`) | Verified byte-for-byte against OMEN Gaming Hub `1101.2608` logs (`+15 W` gain, `0x22` GPU power, `0x2E` curves, 4-zone RGB, `hpqBEvnt`). |
 | **Owner-Confirmed Boards (`OwnerReported`, 53 boards)** | 53 confirmed boards across OMEN 15/16/17, Transcend 14/16 (`8E41`, `8BB3`), OMEN MAX (`8D41`, `8D87`), HyperX OMEN (`8EEC`, `8EDD`), and Victus 15/16 (`8A25`, `8A3D`, `8BC2`, `8BD4`, `8BD5`, `8C99`, `8C9C`, `8E5C`, etc.) | Confirmed by laptop owners using [`docs/laptops.md`](docs/laptops.md#verifying-your-laptop); includes per-board quirks (`ZoneSlotOrder` for `8F21`, `NoConcurrentBoards` for `8BCD`/`8D26`, `WhiteOnly` single-color backlight detection). |
-| **Linux `hp-wmi` & OMEN / Victus Families (119 unique IDs total)** | **90** `Families.Omen` + **4** `Families.Victus` + **7** `Families.VictusS` + **53** `OwnerReported` + verified entries (`8C58`, `8F21`) | Auto-matched by baseboard ID (`Win32_BaseBoard.Product`) plus `Win32_ComputerSystem.Model` & `SystemFamily`. Reads `0x28` system-design bytes, `0x2D` fan counts, and `0x2F` fan tables dynamically across policy versions (`v0` / `v1` / `v2+`) and Victus mode bytes (`0x00`/`0x01`/`0x03`). |
+| **Linux `hp-wmi` & OMEN / Victus Families (127 unique IDs total)** | **97** `Families.Omen` + **23** `Families.Victus` + **8** `Families.VictusS` + **53** `OwnerReported` + verified entries (`8C58`, `8F21`) | Auto-matched by baseboard ID (`Win32_BaseBoard.Product`) plus `Win32_ComputerSystem.Model` (`OMEN`, `Victus`, `HyperX`, `Pavilion Gaming`) & `SystemFamily`. Reads `0x28` system-design bytes, `0x2D` fan counts, and `0x2F` fan tables dynamically across policy versions (`v0` / `v1` / `v2+`) and Victus mode bytes (`0x00`/`0x01`/`0x03`). |
 | **Unlisted OMEN / Victus vs. Unknown HP Boards & Desktops** | Unlisted OMEN/Victus laptops vs. non-family HP boards / desktops | **Unlisted OMEN/Victus laptops:** profiled via `Platforms.Generic()` from live firmware answers. **Desktops (`IsDesktop`) & unknown boards:** **read-only monitoring by default** (`ReadOnly = true`). |
 
 ### How Telemetry & Sensors Are Tracked (`src/Sensors.cs`)

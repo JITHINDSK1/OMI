@@ -94,6 +94,7 @@ namespace Ohman {
         double fallbackVramTotalMb = double.NaN;
         bool hasNvidiaGpu;
         ManagementObjectSearcher wmiTempSearcher, cimTempSearcher, probeTempSearcher;
+        bool wmiTempDead, cimTempDead, mptfWmiDead, probeTempDead;
         int wmiTempFail;
         int wmiTempCooldown;
         string nvsmi;
@@ -106,7 +107,7 @@ namespace Ohman {
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
         public bool HasNvidiaGpu { get { return hasNvidiaGpu && nvsmi != null; } }
         public bool IsGpuActive { get { return HasNvidiaGpu && gpuQuiet < 3; } }
-        public bool IsGpuStale { get { return HasNvidiaGpu && (lastNv == DateTime.MinValue || (DateTime.Now - lastNv).TotalMilliseconds > GpuStaleMs); } }
+        public bool IsGpuStale { get { return HasNvidiaGpu && (lastNv == DateTime.MinValue || (DateTime.UtcNow - lastNv).TotalMilliseconds > GpuStaleMs); } }
         public void RequestGpuRefresh() {
             if (!HasNvidiaGpu || SkipGpu) return;
             forceGpuRefresh = true;
@@ -482,84 +483,92 @@ namespace Ohman {
 
         double ReadThermalWmiFallback() {
             double hotC = double.NaN;
-            if (wmiTempSearcher == null) {
-                try { wmiTempSearcher = new ManagementObjectSearcher("root\\wmi", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"); } catch { }
-            }
-            if (wmiTempSearcher != null) {
-                try {
-                    using (var col = wmiTempSearcher.Get()) {
-                        foreach (ManagementObject mo in col) using (mo) {
-                            object raw = mo["CurrentTemperature"];
-                            if (raw != null) {
-                                double c = (Convert.ToDouble(raw, CultureInfo.InvariantCulture) / 10.0) - 273.15;
-                                if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+            if (!wmiTempDead) {
+                if (wmiTempSearcher == null) {
+                    try { wmiTempSearcher = new ManagementObjectSearcher("root\\wmi", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"); } catch { wmiTempDead = true; }
+                }
+                if (wmiTempSearcher != null) {
+                    try {
+                        using (var col = wmiTempSearcher.Get()) {
+                            foreach (ManagementObject mo in col) using (mo) {
+                                object raw = mo["CurrentTemperature"];
+                                if (raw != null) {
+                                    double c = (Convert.ToDouble(raw, CultureInfo.InvariantCulture) / 10.0) - 273.15;
+                                    if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+                                }
                             }
                         }
-                    }
-                } catch { }
+                    } catch (ManagementException) { wmiTempDead = true; } catch { }
+                }
+                if (!double.IsNaN(hotC)) return hotC;
             }
-            if (!double.IsNaN(hotC)) return hotC;
 
-            if (cimTempSearcher == null) {
-                try { cimTempSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT Temperature, HighPrecisionTemperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"); } catch { }
-            }
-            if (cimTempSearcher != null) {
-                try {
-                    using (var col = cimTempSearcher.Get()) {
-                        foreach (ManagementObject mo in col) using (mo) {
-                            double c = double.NaN;
-                            object hp = mo["HighPrecisionTemperature"];
-                            if (hp != null) {
-                                double rv = Convert.ToDouble(hp, CultureInfo.InvariantCulture);
-                                if (rv > 1000.0) c = (rv / 10.0) - 273.15;
-                                else if (rv > 280.0) c = rv - 273.15;
+            if (!cimTempDead) {
+                if (cimTempSearcher == null) {
+                    try { cimTempSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT Temperature, HighPrecisionTemperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"); } catch { cimTempDead = true; }
+                }
+                if (cimTempSearcher != null) {
+                    try {
+                        using (var col = cimTempSearcher.Get()) {
+                            foreach (ManagementObject mo in col) using (mo) {
+                                double c = double.NaN;
+                                object hp = mo["HighPrecisionTemperature"];
+                                if (hp != null) {
+                                    double rv = Convert.ToDouble(hp, CultureInfo.InvariantCulture);
+                                    if (rv > 1000.0) c = (rv / 10.0) - 273.15;
+                                    else if (rv > 280.0) c = rv - 273.15;
+                                }
+                                if (double.IsNaN(c)) {
+                                    object tp = mo["Temperature"];
+                                    if (tp != null) c = Convert.ToDouble(tp, CultureInfo.InvariantCulture) - 273.15;
+                                }
+                                if (!double.IsNaN(c) && c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
                             }
-                            if (double.IsNaN(c)) {
+                        }
+                    } catch (ManagementException) { cimTempDead = true; } catch { }
+                }
+                if (!double.IsNaN(hotC)) return hotC;
+            }
+
+            if (!mptfWmiDead) {
+                if (mptfWmiSearcher == null) {
+                    try { mptfWmiSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT Temperature FROM Win32_PerfFormattedData_MicrosoftWindowsMPTFCounters_MPTFInformation"); } catch { mptfWmiDead = true; }
+                }
+                if (mptfWmiSearcher != null) {
+                    try {
+                        using (var col = mptfWmiSearcher.Get()) {
+                            foreach (ManagementObject mo in col) using (mo) {
                                 object tp = mo["Temperature"];
-                                if (tp != null) c = Convert.ToDouble(tp, CultureInfo.InvariantCulture) - 273.15;
+                                if (tp != null) {
+                                    double rv = Convert.ToDouble(tp, CultureInfo.InvariantCulture);
+                                    double c = rv > 1000.0 ? (rv / 10.0) - 273.15 : rv - 273.15;
+                                    if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+                                }
                             }
-                            if (!double.IsNaN(c) && c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
                         }
-                    }
-                } catch { }
+                    } catch (ManagementException) { mptfWmiDead = true; } catch { }
+                }
+                if (!double.IsNaN(hotC)) return hotC;
             }
-            if (!double.IsNaN(hotC)) return hotC;
 
-            if (mptfWmiSearcher == null) {
-                try { mptfWmiSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT Temperature FROM Win32_PerfFormattedData_MicrosoftWindowsMPTFCounters_MPTFInformation"); } catch { }
-            }
-            if (mptfWmiSearcher != null) {
-                try {
-                    using (var col = mptfWmiSearcher.Get()) {
-                        foreach (ManagementObject mo in col) using (mo) {
-                            object tp = mo["Temperature"];
-                            if (tp != null) {
-                                double rv = Convert.ToDouble(tp, CultureInfo.InvariantCulture);
-                                double c = rv > 1000.0 ? (rv / 10.0) - 273.15 : rv - 273.15;
-                                if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+            if (!probeTempDead) {
+                if (probeTempSearcher == null) {
+                    try { probeTempSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT CurrentReading FROM Win32_TemperatureProbe"); } catch { probeTempDead = true; }
+                }
+                if (probeTempSearcher != null) {
+                    try {
+                        using (var col = probeTempSearcher.Get()) {
+                            foreach (ManagementObject mo in col) using (mo) {
+                                object cr = mo["CurrentReading"];
+                                if (cr != null) {
+                                    double rv = Convert.ToDouble(cr, CultureInfo.InvariantCulture);
+                                    double c = rv > 2000.0 ? (rv / 10.0) - 273.15 : rv > 200.0 ? rv - 273.15 : rv;
+                                    if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
+                                }
                             }
                         }
-                    }
-                } catch { }
-            }
-            if (!double.IsNaN(hotC)) return hotC;
-
-            if (probeTempSearcher == null) {
-                try { probeTempSearcher = new ManagementObjectSearcher("root\\cimv2", "SELECT CurrentReading FROM Win32_TemperatureProbe"); } catch { }
-            }
-            if (probeTempSearcher != null) {
-                try {
-                    using (var col = probeTempSearcher.Get()) {
-                        foreach (ManagementObject mo in col) using (mo) {
-                            object cr = mo["CurrentReading"];
-                            if (cr != null) {
-                                double rv = Convert.ToDouble(cr, CultureInfo.InvariantCulture);
-                                double c = rv > 2000.0 ? (rv / 10.0) - 273.15 : rv > 200.0 ? rv - 273.15 : rv;
-                                if (c >= 10.0 && c <= 124.0 && (double.IsNaN(hotC) || c > hotC)) hotC = c;
-                            }
-                        }
-                    }
-                } catch { }
+                    } catch (ManagementException) { probeTempDead = true; } catch { }
+                }
             }
             return hotC;
         }
@@ -692,6 +701,7 @@ namespace Ohman {
                                     if (double.IsNaN(bestC) || biosC > bestC + 0.5) {
                                         bestC = biosC;
                                         src = "BIOS 0x23";
+                                        if (wmiTempCooldown < 15) wmiTempCooldown = 15;
                                     }
                                 }
                             } catch { }
@@ -745,7 +755,7 @@ namespace Ohman {
                 ReadRam(s);
 
                 // 6. GPU / VRAM
-                if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.Now; ReadNvidia(s); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.Now; }
+                if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.UtcNow; ReadNvidia(s); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.UtcNow; }
                 else if (nvsmi == null && (hGpuMem != IntPtr.Zero || hGpuUtil != IntPtr.Zero) && !SkipGpu) {
                     if (hGpuMem != IntPtr.Zero && EnsureArrayBuffer(hGpuMem, out count)) {
                         long basePtr = pdhBuf.ToInt64();
@@ -775,7 +785,7 @@ namespace Ohman {
                 }
                 else lock (sync) { s.GpuTemp = last.GpuTemp; s.GpuLoad = last.GpuLoad; s.GpuWatts = last.GpuWatts; s.GpuMhz = last.GpuMhz; s.VramUsedMb = last.VramUsedMb; s.VramTotalMb = last.VramTotalMb; s.GpuRead = last.GpuRead; }
 
-                if (s.GpuRead != DateTime.MinValue && (DateTime.Now - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
+                if (s.GpuRead != DateTime.MinValue && (DateTime.UtcNow - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
                 lock (sync) last = s;
                 var h = Updated; if (h != null) { try { h(s); } catch { } }
                 wake.WaitOne(warm > 0 ? Math.Min(1000, intervalMs) : intervalMs);
@@ -787,7 +797,7 @@ namespace Ohman {
             if (forceGpuRefresh) { forceGpuRefresh = false; return true; }
             bool cpuBusy = !double.IsNaN(s.CpuLoad) && s.CpuLoad > 25;
             double want = gpuQuiet >= 3 && !cpuBusy ? GpuIdleMs : Math.Max(4000, intervalMs * 2);
-            return (DateTime.Now - lastNv).TotalMilliseconds >= want;
+            return (DateTime.UtcNow - lastNv).TotalMilliseconds >= want;
         }
         void NoteGpuActivity(SensorSnapshot s) {
             bool busy = (!double.IsNaN(s.GpuLoad) && s.GpuLoad > 1) || (!double.IsNaN(s.GpuWatts) && s.GpuWatts >= 12);

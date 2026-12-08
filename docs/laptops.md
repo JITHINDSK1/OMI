@@ -81,7 +81,7 @@ reuses a board across several SKUs.
 | Victus 16 S / R (2023–2024) | `8B2F`, `8BBE` ✓, `8BD4` ✓, `8BD5` ✓, `8C99` ✓, `8C9C` ✓, `8C9D` ✓ | from `hp-wmi`, no quiet mode |
 | Victus 15 and 16, other models | `88D9`, `88DA`, `88EB` ✓, `88EE` ✓, `88F9` ✓, `8A17` ✓, `8A26` ✓, `8A3E`, `8A3F` ✓, `8BB1` ✓, `8C2F` ✓, `8C30`, `8C3F`, `8C40` ✓, `8D07`, `8DCD` ✓, `8DCF` ✓, `8DD0` ✓, `8DD2` ✓, `8E5C` ✓, `8E5E`, `8E5F` ✓ | from the firmware |
 
-> **✓ = Owner-confirmed board** (`53` boards in `OwnerReported` plus reference-verified `8C58` in `Platforms.Known`, totaling `119` unique tracked baseboard IDs in `src/Platform.cs`). Desktops (e.g., Victus 15L / OMEN desktop chassis) stay read-only via `Platforms.IsDesktop()`.
+> **✓ = Owner-confirmed board** (`53` boards in `OwnerReported` plus reference-verified `8C58` in `Platforms.Known`, totaling `127` unique tracked baseboard IDs in `src/Platform.cs`). Desktops (e.g., Victus 15L / OMEN desktop chassis) stay read-only via `Platforms.IsDesktop()`.
 
 "from the firmware" is the same path every unlisted OMEN takes: Ohman asks the board which firmware generation
 it is and drives it with that generation's bytes. It works, and nobody has yet confirmed on a Victus 15 that
