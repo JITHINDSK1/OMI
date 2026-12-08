@@ -4,13 +4,39 @@ This document audits every subsystem in OMI (`src/`) that reads sensors or modif
 
 ---
 
+## v2.4.2 release audit
+
+Reviewed the [v2.4.2 release](https://github.com/JITHINDSK1/OMI/releases/tag/v2.4.2) at commit `e3643cc` on December 8, 2026. The review covers the two overlay modes, telemetry lifetimes, the direct Power Gain control, and the published Windows artifacts.
+
+### Verification results
+
+| Check | Result | Coverage |
+| :--- | :--- | :--- |
+| Board compatibility | **Passed in simulation** | 127 unique board IDs, including 53 owner-reported entries. Tests exercised firmware-data fallback, legacy policy, desktop exclusion, adapter and battery gates, board-specific lighting slot mappings, and the +15 W Power Gain cap. |
+| Native overlay lifecycle | **Passed on Windows** | 20 create/close cycles without GDI handle growth. Switching between Compact and All Stats destroys the previous window, and turning off the overlay closes the active window. WPF search, metric selection, removal, and blank profiles also passed. |
+| Telemetry and frame statistics | **Passed in synthetic tests** | Only selected rows contribute subscriptions. Disabled rows have no graph history. Frame statistics use timestamped presents. PresentMon starts only when All Stats has a frame metric, a configured process, and an available collector. Live ETW capture was outside this rerun. |
+| Windows release artifacts | **Hashes matched** | The installer, app executable, and x64 ZIP matched the release SHA-256 manifest. Both executables reported version 2.4.2 and included a signature from `CN=JITHINDSK1`. The audit host returned `UnknownError` for Authenticode verification, so local trust was not established. |
+| Bundled frame collector | **Hash and license verified** | The PresentMon executable embedded in the released OMI binary matched the pinned upstream SHA-256. Its license was present as an embedded resource. |
+
+### Open findings
+
+| Priority | Finding | Evidence and effect |
+| :--- | :--- | :--- |
+| Medium | Profiles can skip Power Gain even when the main slider is available. | [Profile application](../src/Profile.cs#L251) checks the platform's standard capability flag. [The engine](../src/Engine.cs#L1305) also allows the direct slider on 8D26 with a valid firmware base. Applying a profile on that board can therefore leave the previous offset in effect. |
+| Medium | Repeated NVIDIA telemetry failures require an app restart to retry. | [The sensor loop](../src/Sensors.cs#L807) skips NVIDIA queries after five failures, and [the failure count](../src/Sensors.cs#L932) resets only after a successful query. This behavior also exists in v2.3.5. |
+| Low | OEM restore can log a requested power budget as restored after a skipped or failed write. | [The restore path](../src/Engine.cs#L812) makes a conditional firmware request and [prints a summary](../src/Engine.cs#L824) regardless of the individual result. The summary does not establish that the BIOS applied the budget. |
+
+On 8D26, the direct slider requests up to +15 W when firmware provides a valid base and the AC power gate passes. The request and test results establish code behavior. Actual wattage changes, per-board firmware acceptance, live in-game frame capture, and GPU sleep behavior require on-device verification.
+
+---
+
 ## 1. Safety & Overclocking Audit (What OMI Does and Does Not Touch)
 
 | Area | Status in Current Code | Exact Mechanism & Limits |
 | :--- | :--- | :--- |
 | **CPU Overclocking / Undervolting** | **Not implemented (None)** | OMI does **not** alter CPU multipliers, BCLK, core voltages, V/F curves, PBO/CO, or AMD SMU/Intel MSR registers. No `WinRing0`, `RyzenAdj`, or third-party kernel drivers are used. |
 | **GPU Core / Memory Overclocking** | **Not implemented (None)** | OMI does **not** touch GPU core/memory clock offsets, fanless VBIOS flashes, or NVAPI overclocking. |
-| **CPU / Concurrent Power Limits (`0x29`)** | **OEM BIOS-bounded (`+0` to `+15 W`)** | Uses HP's sanctioned BIOS WMI method `hpqBIntM` opcode `OP_CPU_POWER_SET (0x29)` via `SetConcurrentTdp(watts)` (`src/Hardware.cs`). Sends `{ 0xFF, 0xFF, 0xFF, watts }`, leaving PL1/PL2/PL4 untouched (`0xFF`) and adjusting only HP's Smart Performance Gain concurrent CPU+GPU budget (`BaseTdp` to `BaseTdp + TdpGainMax`, clamped to `0..15` in `Engine.cs`, `Profile.cs`, and `Platform.cs`). |
+| **CPU / Concurrent Power Limits (`0x29`)** | **OEM BIOS-bounded (`+0` to `+15 W`)** | Uses HP's BIOS WMI interface `hpqBIntM` opcode `OP_CPU_POWER_SET (0x29)` via `SetConcurrentTdp(watts)` (`src/Hardware.cs`). Sends `{ 0xFF, 0xFF, 0xFF, watts }`, leaving PL1/PL2/PL4 untouched (`0xFF`) and adjusting only HP's Smart Performance Gain concurrent CPU+GPU budget (`BaseTdp` to `BaseTdp + TdpGainMax`, clamped to `0..15` in `Engine.cs`, `Profile.cs`, and `Platform.cs`). |
 | **GPU Power / Dynamic Boost (`0x21`/`0x22`)** | **OEM BIOS presets only** | Uses `OP_GPU_POWER_SET (0x22)` (`{ cTGP, PPAB, DState, PeakTemp }`) with HP's stock 3 levels (`GpuBase`, `GpuBoost`, `GpuMax`, e.g. `{0,0,1,75}`, `{0,1,1,87}`, `{1,1,1,87}`), only when `0x21` responds. |
 | **Windows Power Mode Overlay** | **Standard OS power overlay** | `SetWinPowerOverlay` (`src/Engine.cs`) mirrors the active OMI mode into the standard Windows power-mode overlay when `SyncWinPower` is enabled. Does not force hidden OS power-plan hacks or unlock hidden processor throttle bypasses. |
 | **Fan Control (`0x2E`/`0x27`) & Thermal Guard** | **HP BIOS WMI with thermal safety** | Uses `OP_FAN_LEVEL_SET (0x2E)` and `OP_MAX_FAN_SET (0x27)` with keep-alive `OP_FAN_COUNT (0x10)`. Thermal Guard (`GuardTick` in `src/Engine.cs`) enforces emergency/max fan on high CPU/chassis temperatures or stalled fans, while allowing explicit user fan overrides (`userFanOverrideUntil` 60 s release window) and full fan range up to firmware ceiling (`>= 62` in Turbo6200 / Heat Wipe or firmware table ceiling). |
@@ -53,7 +79,7 @@ Observed directly on the test machine (`AMD Ryzen AI 7 350 w/ Radeon 860M`, AMD 
   * Adapter limit: `230 W` (`0xE6`)
   * `DefaultPl4`: `0 W` (individual PL1/PL2/PL4 bytes left `0xFF` on `0x29`)
   * `DefaultConcurrentTdp`: `45 W` (`0x2D`)
-  * Smart Performance Gain range: `45 W` (`+0 W`) to `60 W` (`+15 W` HP cap)
+  * OMI request range for that base: `45 W` (`+0 W`) to `60 W` (`+15 W`). The base came from firmware. The upper value is the app limit and was not measured on this board.
 * **Windows Power Plan (`powercfg`)**: `Balanced` (`381b4222-f694-41f0-9685-ff5bb260df2e`), `PROCTHROTTLEMAX = 100%`, `PROCTHROTTLEMIN = 5%`.
 
 ---
