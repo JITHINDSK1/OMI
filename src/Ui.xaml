@@ -1483,7 +1483,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
                   <TextBlock Text="Show performance overlay" Style="{StaticResource Row}"/>
-                  <TextBlock Text="Small window with CPU and GPU sensors" Style="{StaticResource RowSub}"/>
+                  <TextBlock Text="Show only the metrics selected in Overlay Settings" Style="{StaticResource RowSub}"/>
                 </StackPanel>
                 <ToggleButton x:Name="TgOverlayShow" Grid.Column="1" Style="{StaticResource Switch}"/>
               </Grid>
@@ -1498,6 +1498,8 @@
                 <ToggleButton x:Name="TgOverlayPin" Grid.Column="1" Style="{StaticResource Switch}"/>
               </Grid>
             </Border>
+
+            <Button x:Name="BtnOverlayDesigner" Content="Overlay Settings" HorizontalAlignment="Left" Padding="12,6" Margin="0,0,0,8"/>
 
             <TextBlock x:Name="SecApp" Text="APP" Margin="0,26,0,6"/>
             <Border BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">

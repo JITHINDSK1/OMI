@@ -1,6 +1,6 @@
 # OMI — AI & Developer Handoff Reference
 
-**Current Timeline:** Tag `v2.3.5` (2026-12-08) · Version `2.3.5` · Branch `main`  
+**Current Timeline:** v2.4.0 development build based on v2.3.5.
 **Language / Compiler:** C# 5 syntax compatible with Windows in-box `.NET Framework 4.8` `csc.exe` (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).  
 **External NuGet Packages:** **None (0)** consumed by OMI. (Four reusable libraries are published from `packages/` to GitHub Packages: `Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, `Omi.Lighting`.)
 
@@ -53,7 +53,7 @@
 All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespace Ohman`.
 
 ### Core Entry & Hardware Layer
-* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.3.5"`, `Publisher="JITHINDSK1"`).
+* **`Meta.cs`**: Assembly metadata (`AppName="OMI"`, `Version="2.4.0"`, `Publisher="JITHINDSK1"`).
 * **`Program.cs`**: Entry point (`Main`, WPF-free until `--screenshot` or user opens the window), single-instance named mutex + IPC show/exit events, CLI switches (`--demo`, `--probe`, `--hidden`, `--set`, `--lamps`, `--make-ico`, `--updated`), elevation check (`Bios` vs `DemoHardware`), `AppDomain.UnhandledException` cleanup hook (`engine.Park(true)`). Calls `Engine.Init()`, `Sensors.Start()`, and `CoreHost.Run(...)` (or `WpfLauncher.RunScreenshot(...)`).
 * **`Hardware.cs`**:
   * `DataPaths`: Resolves storage directory (`%ProgramData%\OMI` with admin-only write ACLs when elevated under `%ProgramFiles%\OMI`, else `BaseDirectory` or `%LOCALAPPDATA%\OMI`) and migrates legacy `%LOCALAPPDATA%\Programs\OMI` / `Ohman` files.
@@ -72,7 +72,10 @@ All files in `src/` (except `src\Setup.cs`, namespace `OmiSetup`) share `namespa
 
 ### Pure-Win32 Daemon & UI Layer
 * **`CoreHost.cs`**: Pure Win32 daemon host keeping background RAM `< 5 MB` (`preview\OMI.exe --demo --hidden`: `Avg 0.78 MB`, `Max 3.49 MB` at `>= 1.5s`) and overlay RAM `< 10 MB` (`OverlayShow=True`: `Avg 1.85 MB`, `Max 4.98 MB` at `>= 1.5s`) by keeping WPF (`PresentationFramework`, `PresentationCore`, `WindowsBase`, `wpfgfx_v0400`) completely unloaded until `ShowPanel()`. Owns `IconMark`, `Shell_NotifyIconW` tray icon, `CreatePopupMenu` context menu, `RegisterHotKey`, `WH_KEYBOARD_LL` hook (`Ctrl+Alt+K` + 10-min auto-unlock lock, in-memory remaps, hotkeys), `WM_POWERBROADCAST` / `WM_QUERYENDSESSION`, `TIMER_WS_TRIM` (`250 ms` hidden / `350 ms` open OS working-set soft cap: `2 MB` background, `5 MB` overlay, `14 MB` UI open), and `IUiHost` lazy STA WPF launcher interface.
-* **`OverlayWindow.cs`**: Pure Win32 `UpdateLayeredWindow` + `System.Drawing` layered telemetry HUD (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) with compact + expanded interactive fan sliders, `WM_MOUSEACTIVATE -> MA_NOACTIVATE`, drag/pin support, and click-through `NativeOsd` toast banners (zero WPF).
+* **`OverlayWindow.cs`**: Win32 layered HUD, optional fan controls, native dragging and pinning, and the click-through OSD. The HUD owns its bitmap, fonts and subscription lifetime. Keep WPF types out of this file.
+* **`OverlayMetrics.cs`**: Metric catalog, per-profile configuration codec and throttled readings. Catalog access is metadata-only. Per-row graph history is allocated on explicit demand.
+* **`OverlayFrameCapture.cs`**: Optional pinned PresentMon collector and timestamp-based, bounded statistics. Frame selection and a target executable are required before capture can start.
+* **`OverlayDesigner.cs`**: WPF window created by Overlay Settings. It previews the native HUD's existing readings, and it never opens hardware providers. See [v2.4.0 development notes](docs/changes-v2.4.0.md) for the compatibility matrix and verification commands.
 * **`Theme.cs`**: Color tokens (Silk Blend palette `#16130E` / `#0C1617` / `#63959C`), cached brushes, font loader (`IBM Plex Sans/Mono` from embedded resources), and `Choice` tables (`FanModes`, `KeyActions`, `Light`).
 * **`Controls.cs`**: Custom WPF controls (`Seg`, `LinkSeg`, `LightBarView`, legacy `Osd`).
 * **`Curve.cs`**: Interactive 7-point `CurveView` control for CPU/GPU custom fan curves.

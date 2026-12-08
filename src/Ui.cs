@@ -843,6 +843,7 @@ namespace Ohman {
                 Bg(delegate { E.SetGuard(on); });
             });
             OnSwitch(tgUpdateAuto, delegate(bool on) { Bg(delegate { E.SetUpdateOnLaunch(on); }); });
+            F<Button>("BtnOverlayDesigner").Click += delegate { new OverlayDesigner(this, E.S, UpdateOverlay).ShowDialog(); };
             OnSwitch(tgOverlayShow, b => { E.S.OverlayShow = b; E.S.Save(); UpdateOverlay(); });
             OnSwitch(tgOverlayPin, b => { E.S.OverlayPin = b; E.S.Save(); UpdateOverlay(); });
 
@@ -1029,6 +1030,7 @@ namespace Ohman {
             bool wasKbd = cur == Page.Keyboard;
             var old = pageShown ? pages[(int)cur] : null;
             cur = p;
+            if (CoreHost.Instance != null) CoreHost.Instance.SetPanelTelemetry(p == Page.Home, p == Page.Home || p == Page.Fans);
             pageShown = true;
             var page = pages[(int)p];
             bool live = animate && screenshotPath == null && IsVisible && old != null && old != page;

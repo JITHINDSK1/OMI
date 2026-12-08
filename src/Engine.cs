@@ -101,6 +101,7 @@ namespace Ohman {
         public string LatestVersion = "";           // newest release tag GitHub reported
         public int WinX = -1, WinY = -1;
         public bool OverlayShow = false, OverlayPin = false;
+        internal volatile string OverlayProfiles = "";
         public int OverlayX = -1, OverlayY = -1;
         public bool StartHidden = false;
         public string Name = "";                    // display name shown in the window/tray (empty = "OMI")
@@ -210,6 +211,7 @@ namespace Ohman {
                         case "LatestVersion": s.LatestVersion = v.Length > 24 ? v.Substring(0, 24) : v; break;
                         case "WinX": if (TryInt(v, out n)) s.WinX = n; break;
                         case "WinY": if (TryInt(v, out n)) s.WinY = n; break;
+                        case "OverlayProfiles": if (v.Length <= 65536) s.OverlayProfiles = v; break;
                         case "OverlayShow": if (bool.TryParse(v, out b)) s.OverlayShow = b; break;
                         case "OverlayPin": if (bool.TryParse(v, out b)) s.OverlayPin = b; break;
                         case "OverlayX": if (TryInt(v, out n)) s.OverlayX = n; break;
@@ -313,6 +315,7 @@ namespace Ohman {
                 sb.AppendLine("FanBeforeMax=" + FanBeforeMax);
                 sb.AppendLine("WinX=" + WinX);
                 sb.AppendLine("WinY=" + WinY);
+                if (OverlayProfiles.Length != 0) sb.AppendLine("OverlayProfiles=" + OverlayProfiles);
                 sb.AppendLine("OverlayShow=" + OverlayShow);
                 sb.AppendLine("OverlayPin=" + OverlayPin);
                 sb.AppendLine("OverlayX=" + OverlayX);

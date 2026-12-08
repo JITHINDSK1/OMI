@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <LangVersion>5</LangVersion>
     <PackageId>Omi.Lighting</PackageId>
-    <Version>2.3.5</Version>
+    <Version>2.4.0</Version>
     <Authors>JITHINDSK1</Authors>
     <Description>4-zone HP BIOS (0x20009), driverless Win32 HID LampArray (0x59) per-key and chassis light-bar RGB, and Windows Dynamic Lighting library extracted from OMI.</Description>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
