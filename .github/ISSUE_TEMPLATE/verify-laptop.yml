@@ -7,13 +7,13 @@ body:
     attributes:
       value: |
         Thank you — this is the most useful thing anyone can contribute.
-        The checklist is in [docs/laptops.md](https://github.com/P4R1H/Ohman/blob/main/docs/laptops.md#verifying-your-laptop).
+        The checklist is in [docs/laptops.md](https://github.com/JITHINDSK1/OMI/blob/main/docs/laptops.md#verifying-your-laptop).
         Run `tools\support-info.cmd` first; it writes `tools\support-info.txt` with no personal data in it.
   - type: input
     id: model
     attributes:
       label: Model
-      description: As printed on the machine, or from Settings in Ohman
+      description: As printed on the machine, or from Settings in OMI
       placeholder: HP OMEN 16-wf0xxx (2023)
     validations:
       required: true
@@ -21,15 +21,15 @@ body:
     id: board
     attributes:
       label: Board id
-      description: Settings in Ohman, top right, or `(Get-CimInstance Win32_BaseBoard).Product` in PowerShell
+      description: Settings in OMI, top right, or `(Get-CimInstance Win32_BaseBoard).Product` in PowerShell
       placeholder: 8BAA
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Ohman version
-      placeholder: v2.0
+      label: OMI version
+      placeholder: v2.3.2
     validations:
       required: true
   - type: checkboxes
@@ -48,7 +48,7 @@ body:
         - label: Graphics switching worked, or I did not test it
         - label: The keyboard zones in the app match the zones on my keyboard
         - label: Static, Breathe, Cycle and Wave all did something
-        - label: After exiting Ohman the fans went back to normal within two minutes
+        - label: After exiting OMI the fans went back to normal within two minutes
   - type: textarea
     id: notes
     attributes:

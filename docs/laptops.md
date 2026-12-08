@@ -128,7 +128,7 @@ Then run:
 tools\support-info.cmd
 ```
 
-and open a [Verify my laptop](https://github.com/P4R1H/Ohman/issues/new?template=verify-laptop.yml) issue
+and open a [Verify my laptop](https://github.com/JITHINDSK1/OMI/issues/new?template=verify-laptop.yml) issue
 with `tools\support-info.txt` attached and a line per step above. The file contains the model, board id, BIOS
 version, the firmware's system-design bytes, the fan table and the OMEN key event id. No personal data, no
 serial numbers.
@@ -141,7 +141,7 @@ keyboard's own HID lighting interface instead. That part is written against a pu
 nothing:
 
 ```
-Ohman.exe --lamps
+OMI.exe --lamps
 ```
 
 and open an issue with what it prints. It reports how many lamps your keyboard has, where each one is, and
@@ -149,7 +149,7 @@ which key each one lights. That is everything needed to confirm the feature work
 
 ## If a control is wrong on your model
 
-Open a [New laptop support](https://github.com/P4R1H/Ohman/issues/new?template=new-laptop-support.yml) issue
+Open a [New laptop support](https://github.com/JITHINDSK1/OMI/issues/new?template=new-laptop-support.yml) issue
 with the same file, what OMEN Gaming Hub shows for the same control, and, if you can get it, OGH's own
 background log from a session where you clicked every mode:
 

@@ -31,4 +31,4 @@ and inspect `preview\omi.log`.
 
 Use the **Bug report** template (or **Settings → Report Issue** / `tools\support-info.cmd`) and attach `omi.log` (`%ProgramData%\OMI\omi.log` when installed under `%ProgramFiles%\OMI`, or `preview\omi.log` for demo runs — no personal data in it). If fans or temperatures did anything surprising, note when: the log shows whether Thermal Guard engaged.
 
-See [AI_HANDOFF.md](AI_HANDOFF.md), [AUDIT_FINDINGS.md](AUDIT_FINDINGS.md), and [docs/AUDIT_AND_CHANGES.md](docs/AUDIT_AND_CHANGES.md) for the full architecture map and safety rules.
+See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations, [SECURITY.md](SECURITY.md) for private security/hardware-safety reporting, and [AI_HANDOFF.md](AI_HANDOFF.md), [AUDIT_FINDINGS.md](AUDIT_FINDINGS.md), and [docs/AUDIT_AND_CHANGES.md](docs/AUDIT_AND_CHANGES.md) for the full architecture map and safety rules.

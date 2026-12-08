@@ -59,7 +59,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
 - **Per-Key & Chassis Light Bar RGB**: Customize individual keys, rows, or 4-zone keyboards plus OMEN MAX / chassis Light Bars (`Keyboard | Light Bar | Remap Keys`) with 9 built-in Light Bar presets, gradient editors, savable custom presets, Windows Dynamic Lighting handoff, and one-click reset.
-- **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` at `~1.2 MB` avg (`< 5 MB`) background, `~4.6 MB` avg (`< 10 MB`) with overlay on, and `~10.8 MB` avg (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive 2–3 s background / `PollMs` foreground telemetry.
+- **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` at `~1.8 MB` avg (`< 5 MB`) background, `~4.2 MB` avg (`< 10 MB`) with overlay on, and `~7.3 MB` avg (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive 2–3 s background / `PollMs` foreground telemetry.
 
 ---
 
@@ -253,6 +253,8 @@ If you find OMI useful, consider leaving a ⭐ on the repository. Feedback, bug 
 ## 📄 Contributing, License & Trademarks
 
 - **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a laptop support issue or pull request.
+- **Code of Conduct**: See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- **Security Policy**: See [SECURITY.md](SECURITY.md) to report vulnerabilities privately via GitHub Security Advisories.
 - **Code License**: Licensed under [GPL-3.0-or-later](LICENSE).
 - **NuGet Packages (GitHub Packages)**: Reusable libraries ([Omi.HpBios](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.HpBios), [Omi.Sensors](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.Sensors), [Omi.Display](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.Display), [Omi.Lighting](https://github.com/users/JITHINDSK1/packages/nuget/package/Omi.Lighting)) under `packages/` are published via `.github/workflows/packages.yml`.
 - **Architecture & AI Handoff**: See [AI_HANDOFF.md](AI_HANDOFF.md) for the complete file map, dependency graph, build pipeline, and GitHub Packages evaluation.

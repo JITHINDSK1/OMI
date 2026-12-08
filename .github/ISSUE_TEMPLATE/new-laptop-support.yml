@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Ohman already runs on every OMEN and Victus; this is for making it *exact* on yours.
+        OMI already runs on every OMEN and Victus; this is for making it *exact* on yours.
         Run `tools\support-info.cmd` first (press the OMEN key when it asks). No personal data goes in that file.
   - type: input
     id: model

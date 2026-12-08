@@ -1,13 +1,13 @@
 name: Bug report
-description: Something in Ohman does not work
+description: Something in OMI does not work
 labels: ["bug"]
 body:
   - type: input
     id: version
     attributes:
-      label: Ohman version
-      description: Settings, bottom of the page, or the file properties of Ohman.exe
-      placeholder: v2.0
+      label: OMI version
+      description: Settings, bottom of the page, or the file properties of OMI.exe
+      placeholder: v2.3.2
     validations:
       required: true
   - type: input
@@ -28,8 +28,8 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: ohman.log
-      description: The file sits beside Ohman.exe; Settings has a Log link that opens it. The last hundred lines are usually enough.
+      label: omi.log
+      description: Saved under %ProgramData%\OMI\omi.log (when installed) or beside OMI.exe; Settings has a Log link that opens it. The last hundred lines are usually enough.
       render: text
   - type: checkboxes
     id: checks
@@ -37,4 +37,4 @@ body:
       label: Checks
       options:
         - label: OMEN Gaming Hub is not running at the same time
-        - label: I am running Ohman as administrator (the title bar does not say DEMO)
+        - label: I am running OMI as administrator (the title bar does not say DEMO)
