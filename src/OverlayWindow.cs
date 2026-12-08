@@ -164,6 +164,8 @@ namespace Ohman {
             }
         }
 
+        internal string FrameCaptureStatus { get { var capture = frames; return capture == null ? null : capture.Status; } }
+
         internal string ReadValue(string id) { return readings.ReadValue(id); }
         internal double[] ReadGraph(string id) { return readings.ReadGraph(id); }
 
@@ -193,7 +195,7 @@ namespace Ohman {
             Paint();
             Win32Hud.ShowWindow(hwnd, 8); // SW_SHOWNA
             if ((layout.Demand & OverlayDemand.Frames) != 0 && OverlayFrameCapture.ValidTarget(layout.CaptureProcess)) {
-                if (System.IO.File.Exists(OverlayFrameCapture.ExecutablePath)) {
+                if (OverlayFrameCapture.CollectorAvailable) {
                     frames = new OverlayFrameCapture(layout, readings);
                     Win32Hud.SetTimer(hwnd, new IntPtr(2), 250, IntPtr.Zero);
                 }

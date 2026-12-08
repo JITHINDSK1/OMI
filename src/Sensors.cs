@@ -118,6 +118,7 @@ namespace Ohman {
         volatile bool forceGpuRefresh;
         DateTime lastNv = DateTime.MinValue;
         public volatile bool SkipGpu;
+        internal volatile int GpuOverlayInterval;
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
         public bool HasNvidiaGpu { get { return hasNvidiaGpu && nvsmi != null; } }
         public bool IsGpuActive { get { return HasNvidiaGpu && gpuQuiet < 3; } }
@@ -847,9 +848,15 @@ namespace Ohman {
         bool DueForGpu(SensorSnapshot s) {
             if (forceGpuRefresh) { forceGpuRefresh = false; return true; }
             bool cpuBusy = !double.IsNaN(s.CpuLoad) && s.CpuLoad > 25;
-            double want = gpuQuiet >= 3 && !cpuBusy ? GpuIdleMs : Math.Max(4000, intervalMs * 2);
+            int want = GpuPollInterval(gpuQuiet, cpuBusy, intervalMs, GpuOverlayInterval);
             return (DateTime.UtcNow - lastNv).TotalMilliseconds >= want;
         }
+        internal static int GpuPollInterval(int quietSamples, bool cpuBusy, int baseline, int overlayInterval) {
+            if (quietSamples >= 3 && !cpuBusy) return GpuIdleMs;
+            int normal = Math.Max(4000, baseline * 2);
+            return quietSamples < 3 && overlayInterval > 0 ? Math.Min(normal, Math.Max(1000, overlayInterval)) : normal;
+        }
+
         void NoteGpuActivity(SensorSnapshot s) {
             bool busy = (!double.IsNaN(s.GpuLoad) && s.GpuLoad > 1) || (!double.IsNaN(s.GpuWatts) && s.GpuWatts >= 12);
             if (busy) gpuQuiet = 0;

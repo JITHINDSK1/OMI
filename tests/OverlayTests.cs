@@ -44,8 +44,8 @@ namespace Ohman {
             }
         }
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        static extern IntPtr FindWindow(string cls, string title);
+        [DllImport("user32.dll")]
+        static extern bool IsWindow(IntPtr window);
         [DllImport("user32.dll")]
         static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
         [DllImport("user32.dll")]
@@ -56,19 +56,20 @@ namespace Ohman {
             var layout = new OverlayLayout();
             layout.Items.Add(new OverlayItem(OverlayMetric.Find("ram.used")));
             var sensors = new Sensors();
+            var handleField = typeof(OverlayWindow).GetField("hwnd", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             using (var current = System.Diagnostics.Process.GetCurrentProcess()) {
                 uint before = 0;
                 for (int i = 0; i < 20; i++) {
                     var window = new OverlayWindow(engine, sensors, layout, delegate { });
                     window.Show();
+                    IntPtr hwnd = (IntPtr)handleField.GetValue(window);
                     try {
                         Require(window.IsVisible, "The native overlay can be recreated repeatedly.");
-                        IntPtr hwnd = FindWindow("OmiNativeOverlay", "OMI Overlay");
                         uint pid;
                         GetWindowThreadProcessId(hwnd, out pid);
                         Require(pid == (uint)current.Id, "The test process owns the overlay window.");
                     } finally { window.Close(); }
-                    Require(FindWindow("OmiNativeOverlay", "OMI Overlay") == IntPtr.Zero, "Closing releases the native overlay window.");
+                    Require(!IsWindow(hwnd), "Closing releases the native overlay window.");
                     uint after = GetGuiResources(current.Handle, 0);
                     if (i == 0) before = after;
                     else Require(after <= before, "Repeated close does not leak GDI handles.");
@@ -129,6 +130,15 @@ namespace Ohman {
         public static int Main(string[] args) {
             if (args.Length == 1 && args[0] == "--native") { TestNativeWindows(); TestDesigner(); }
             TestFrames();
+            Require(Sensors.GpuPollInterval(0, false, 2000, 0) == 4000, "Disabled GPU metric preserves the normal polling interval.");
+            Require(Sensors.GpuPollInterval(0, false, 1000, 500) == 1000, "Active GPU temperature can refresh once a second.");
+            Require(Sensors.GpuPollInterval(3, false, 1000, 500) == 30000, "An idle GPU keeps the long polling interval.");
+            Require(Sensors.GpuPollInterval(3, true, 1000, 500) == 4000, "CPU load alone does not accelerate an idle GPU.");
+            var temperatures = new OverlayLayout();
+            temperatures.Items.Add(new OverlayItem(OverlayMetric.Find("gpu.temp")));
+            Require(temperatures.TemperatureInterval("gpu.temp") == 500, "New temperature rows default to 500 ms.");
+            temperatures.Items[0].Enabled = false;
+            Require(temperatures.TemperatureInterval("gpu.temp") == 0, "Disabling temperature no longer requests faster hardware polling.");
             System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             var profiles = OverlayLayouts.Parse("");
             Require(profiles.Active.Demand == OverlayDemand.None, "A fresh overlay has no subscriptions.");

@@ -464,6 +464,9 @@ namespace Ohman {
         // ---------- Overlay & OSD ----------
         string appliedOverlayProfiles;
         volatile OverlayDemand overlayDemand;
+        int overlayCpuTempInterval, overlayGpuTempInterval;
+        internal string FrameCaptureStatus { get { var window = overlay; return window == null ? null : window.FrameCaptureStatus; } }
+
         internal string ReadOverlayValue(string id) {
             var window = overlay;
             return window == null ? null : window.ReadValue(id);
@@ -481,6 +484,7 @@ namespace Ohman {
             if (!E.S.OverlayShow || appliedOverlayProfiles != config) {
                 if (overlay != null) { overlay.Close(); overlay = null; }
                 overlayDemand = OverlayDemand.None;
+                overlayCpuTempInterval = overlayGpuTempInterval = 0;
             }
             if (E.S.OverlayShow && overlay == null && appliedOverlayProfiles != config) {
                 var profiles = OverlayLayouts.Parse(config);
@@ -497,6 +501,8 @@ namespace Ohman {
                     overlay.Show();
                     if (overlay.IsVisible) {
                         overlayDemand = layout.Demand;
+                        overlayCpuTempInterval = layout.TemperatureInterval("cpu.temp");
+                        overlayGpuTempInterval = layout.TemperatureInterval("gpu.temp");
                         if ((overlayDemand & OverlayDemand.Fans) != 0) ReadFansAsync();
                     } else {
                         overlay.Close();
@@ -558,6 +564,10 @@ namespace Ohman {
             int ms = uiActive ? E.S.PollMs
                    : onBattery ? Math.Max(3000, E.S.PollMs)
                    :             Math.Max(2000, E.S.PollMs);
+            // An FPS-only or blank overlay leaves hardware polling at its baseline cadence.
+            if (overlayCpuTempInterval > 0) ms = Math.Min(ms, overlayCpuTempInterval);
+            if (!Sensors.SkipGpu && overlayGpuTempInterval > 0) ms = Math.Min(ms, Math.Max(1000, overlayGpuTempInterval));
+            Sensors.GpuOverlayInterval = overlayGpuTempInterval;
             Sensors.SetInterval(ms);
             if (hwnd != IntPtr.Zero) {
                 bool fansNeeded = NeedsFanReadout;

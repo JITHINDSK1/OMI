@@ -99,7 +99,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 | `MissingSensorTimeoutSec` | `30 s` | Engages fail-safe max fan if a previously working CPU/active-GPU sensor drops out |
 
 ### 3. Pinned Telemetry Overlay & Anti-Cheat Caveat
-- Open **Settings > Overlay Settings > Add Metric** to build a blank layout from the searchable catalog. Enable **Show performance overlay** when ready, and choose **Pin overlay** to keep it on top. Profiles retain their own row order, visibility, refresh intervals, graphs, appearance and window position. See the [v2.4.0 development notes](docs/changes-v2.4.0.md) for data sources and optional frame capture setup.
+- Open **Settings > Overlay Settings > Add Metric** to build a blank layout from the searchable catalog. Enable **Show performance overlay** when ready, and choose **Pin overlay** to keep it on top. Profiles retain their own row order, visibility, refresh intervals, graphs, appearance and window position. See the [v2.4.0 development notes](docs/changes-v2.4.0.md) for data sources. The Windows installer bundles the optional frame collector. To show FPS, enable Presented FPS and use **Pick a running game** in Overlay Settings.
 - Uses `WS_EX_TOOLWINDOW` + `WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE` blocking so Windows never shows it in `Alt+Tab` and clicking/dragging never steals focus.
 - **Anti-Cheat Caveat:** While OMI does not inject DLLs into game processes, aggressive kernel-level anti-cheats (e.g. Riot Vanguard, Easy Anti-Cheat, BattlEye) may inspect or restrict `Topmost` overlays (`OverlayWindow`) or global low-level keyboard hooks (`WH_KEYBOARD_LL`). Disable the overlay and keyboard remapping/lock before launching competitive anti-cheat titles if required.
 

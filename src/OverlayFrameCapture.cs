@@ -144,6 +144,7 @@ namespace Ohman {
         readonly bool fpsEnabled, countEnabled, needsOrder;
         readonly int historySeconds;
         volatile bool finished;
+        internal volatile string Status = "Starting frame capture…";
         internal bool IsFinished { get { return finished; } }
         Process process;
         IntPtr captureJob;
@@ -156,6 +157,42 @@ namespace Ohman {
 
         internal static string ExecutablePath {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OMI", ExecutableName); }
+        }
+
+        internal static bool CollectorAvailable {
+            get {
+                if (File.Exists(ExecutablePath)) return true;
+                var assembly = typeof(OverlayFrameCapture).Assembly;
+                return InstalledAssembly(assembly, ExecutablePath) && assembly.GetManifestResourceInfo("OMI.PresentMon") != null;
+            }
+        }
+
+        static bool InstalledAssembly(System.Reflection.Assembly assembly, string path) {
+            return string.Equals(Path.GetDirectoryName(assembly.Location), Path.GetDirectoryName(path), StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool VerifiedCollector(Stream stream) {
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").Equals(Sha256, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void PrepareCollector(string path) {
+            if (File.Exists(path)) return;
+            var assembly = typeof(OverlayFrameCapture).Assembly;
+            if (!InstalledAssembly(assembly, path)) return;
+            using (var resource = assembly.GetManifestResourceStream("OMI.PresentMon"))
+            using (var license = assembly.GetManifestResourceStream("OMI.PresentMonLicense")) {
+                if (resource == null || license == null || !VerifiedCollector(resource)) return;
+                resource.Position = 0;
+                string staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try {
+                    using (var output = new FileStream(Path.Combine(Path.GetDirectoryName(path), "PresentMon-LICENSE.txt"), FileMode.Create, FileAccess.Write))
+                        license.CopyTo(output);
+                    using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write))
+                        resource.CopyTo(output);
+                    File.Move(staged, path);
+                } finally { if (File.Exists(staged)) File.Delete(staged); }
+            }
         }
 
         internal OverlayFrameCapture(OverlayLayout layout, OverlayReadings readings) {
@@ -174,11 +211,11 @@ namespace Ohman {
             try {
                 string path = ExecutablePath;
                 string dir = Path.GetDirectoryName(path);
+                PrepareCollector(path);
                 // Keep the verified executable open without write/delete sharing until CreateProcess returns.
-                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                using (var sha = SHA256.Create()) {
-                    string digest = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "");
-                    if (!digest.Equals(Sha256, StringComparison.OrdinalIgnoreCase)) {
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                    if (!VerifiedCollector(file)) {
+                        Status = "PresentMon failed checksum verification.";
                         Log.Write("overlay frame capture: unexpected PresentMon checksum");
                         return;
                     }
@@ -194,27 +231,39 @@ namespace Ohman {
                         process = child;
                         captureJob = CreateKillOnCloseJob(child);
                         if (captureJob == IntPtr.Zero) {
+                            Status = "Windows could not attach the capture process to its cleanup job.";
                             Log.Write("overlay frame capture: could not assign the collector to a cleanup job");
                             return;
                         }
                     }
                 }
                 if (child == null) return;
+                Status = "Waiting for presents from " + target + "…";
                 child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
-                    if (!string.IsNullOrWhiteSpace(args.Data)) Log.Write("overlay frame capture: " + args.Data);
+                    if (string.IsNullOrWhiteSpace(args.Data)) return;
+                    if (args.Data.IndexOf("access denied", StringComparison.OrdinalIgnoreCase) >= 0) Status = "Windows denied ETW capture. Start the installed OMI app with administrator privileges.";
+                    else if (args.Data.StartsWith("error:", StringComparison.OrdinalIgnoreCase)) Status = args.Data.Trim();
+                    Log.Write("overlay frame capture: " + args.Data);
                 };
                 child.BeginErrorReadLine();
                 var csv = new PresentCsv();
                 var stats = new PresentStatistics(fpsEnabled, countEnabled, historySeconds, needsOrder);
+                string receiving = "Receiving presents from " + target;
                 string line;
                 while ((line = child.StandardOutput.ReadLine()) != null) {
                     string stream;
                     double time, duration;
                     if (csv.TryRead(line, out stream, out time, out duration) && stats.Push(stream, time, duration))
+                    {
+                        Status = receiving;
                         readings.SampleFrame(stats);
+                    }
                 }
             } catch (Exception error) {
-                lock (gate) if (!disposed) Log.Write("overlay frame capture unavailable: " + error.Message);
+                lock (gate) if (!disposed) {
+                    Status = "Frame capture unavailable: " + error.Message;
+                    Log.Write("overlay frame capture unavailable: " + error.Message);
+                }
             } finally {
                 lock (gate) {
                     process = null;

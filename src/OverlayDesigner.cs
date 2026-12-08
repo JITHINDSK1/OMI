@@ -95,6 +95,7 @@ namespace Ohman {
             capturePanel.Children.Add(Label("Frame capture target (.exe name)"));
             capturePanel.Children.Add(captureTarget);
             capturePanel.Children.Add(Button("Set capture target", SaveCaptureTarget));
+            capturePanel.Children.Add(Button("Pick a running game", PickCaptureTarget));
             captureTarget.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) SaveCaptureTarget(); };
             capturePanel.Children.Add(captureStatus);
             capturePanel.Children.Add(NumberSetting("Rolling window (seconds)", 1, 60,
@@ -136,6 +137,39 @@ namespace Ohman {
             profiles.SelectionChanged += delegate { reset(); };
             reset();
             return panel;
+        }
+
+        void PickCaptureTarget() {
+            var names = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            NativeProc.ReadProcessNames(names);
+            var sorted = new System.Collections.Generic.List<string>(names);
+            sorted.Sort(StringComparer.OrdinalIgnoreCase);
+            var picker = new Window { Owner = this, Title = "Running games and apps", Width = 440, Height = 450, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            var panel = new DockPanel { Margin = new Thickness(14) };
+            var matches = new ListBox();
+            var filter = new TextBox();
+            Action refresh = delegate {
+                matches.Items.Clear();
+                foreach (string name in sorted)
+                    if (name.IndexOf(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0)
+                        matches.Items.Add(name + ".exe");
+                if (matches.Items.Count > 0) matches.SelectedIndex = 0;
+            };
+            Action choose = delegate {
+                if (matches.SelectedItem == null) return;
+                captureTarget.Text = (string)matches.SelectedItem;
+                picker.DialogResult = true;
+            };
+            filter.TextChanged += delegate { refresh(); };
+            matches.MouseDoubleClick += delegate { choose(); };
+            DockPanel.SetDock(filter, Dock.Top); panel.Children.Add(filter);
+            var select = Button("Use selected app", choose);
+            select.IsDefault = true;
+            DockPanel.SetDock(select, Dock.Bottom); panel.Children.Add(select);
+            panel.Children.Add(matches); picker.Content = panel;
+            picker.Loaded += delegate { filter.Focus(); };
+            refresh();
+            if (picker.ShowDialog() == true) SaveCaptureTarget();
         }
 
         void SaveCaptureTarget() {
@@ -330,9 +364,11 @@ namespace Ohman {
             capturePanel.Visibility = hasFrames ? Visibility.Visible : Visibility.Collapsed;
             if (hasFrames) {
                 captureTarget.Text = layouts.Active.CaptureProcess;
-                captureStatus.Text = System.IO.File.Exists(OverlayFrameCapture.ExecutablePath)
-                    ? "Frame capture runs only when a frame metric and the overlay are enabled."
-                    : "Frame metrics require PresentMon 2.3.1 x64 in the OMI Program Files folder.";
+                captureStatus.Text = !OverlayFrameCapture.ValidTarget(layouts.Active.CaptureProcess)
+                    ? "Choose a running game or enter its executable name."
+                    : OverlayFrameCapture.CollectorAvailable
+                        ? "Frame capture runs when this overlay and a frame metric are enabled."
+                        : "The Windows installer includes the frame collector. Install OMI to enable capture.";
             }
             previewRows.Children.Clear();
             preview.Opacity = layouts.Active.Opacity / 100.0;
@@ -358,6 +394,8 @@ namespace Ohman {
 
         void RefreshValues() {
             var host = CoreHost.Instance;
+            if (capturePanel.Visibility == Visibility.Visible && host != null && host.FrameCaptureStatus != null)
+                captureStatus.Text = host.FrameCaptureStatus;
             foreach (FrameworkElement element in previewRows.Children) {
                 var metric = element.Tag as OverlayMetric;
                 if (metric == null) continue;

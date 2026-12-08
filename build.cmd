@@ -24,7 +24,9 @@ if errorlevel 1 exit /b 1
 if /i "%~1"=="preview" (echo Built preview\OMI.exe & exit /b 0)
 
 :: 3. the real thing + the probe tool
-"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /warn:1 /out:OMI.exe /win32manifest:app.manifest %ICO% %RES% %REFS% %SRC%
+set FRAME_RES=
+if exist tools\PresentMon-2.3.1-x64.exe if exist tools\PresentMon-LICENSE.txt set FRAME_RES=/resource:tools\PresentMon-2.3.1-x64.exe,OMI.PresentMon /resource:tools\PresentMon-LICENSE.txt,OMI.PresentMonLicense
+"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /warn:1 /out:OMI.exe /win32manifest:app.manifest %ICO% %RES% %FRAME_RES% %REFS% %SRC%
 if errorlevel 1 exit /b 1
 "%CSC%" /nologo /target:exe /platform:x64 /optimize+ /warn:1 /out:tools\omenprobe.exe /r:System.Management.dll tools\omenprobe.cs src\Meta.cs
 if errorlevel 1 exit /b 1

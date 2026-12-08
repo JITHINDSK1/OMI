@@ -52,9 +52,9 @@ namespace Ohman {
     internal sealed class OverlayItem {
         internal readonly OverlayMetric Metric;
         internal bool Enabled = true;
-        internal int Interval = 2000;
+        internal int Interval;
         internal bool Sparkline;
-        internal OverlayItem(OverlayMetric metric) { Metric = metric; }
+        internal OverlayItem(OverlayMetric metric) { Metric = metric; Interval = metric.Id == "cpu.temp" || metric.Id == "gpu.temp" ? 500 : 2000; }
     }
 
     internal sealed class OverlayLayout {
@@ -64,6 +64,11 @@ namespace Ohman {
         internal string CaptureProcess = "";
         internal int FrameWindowSeconds = 10;
         internal readonly List<OverlayItem> Items = new List<OverlayItem>();
+        internal int TemperatureInterval(string metric) {
+            foreach (var item in Items) if (item.Enabled && item.Metric.Id == metric) return item.Interval;
+            return 0;
+        }
+
         internal OverlayDemand Demand {
             get {
                 OverlayDemand demand = FanControls ? OverlayDemand.Fans : OverlayDemand.None;
@@ -229,6 +234,9 @@ namespace Ohman {
                     else if (row.Metric.Id == "battery.source") value = snapshot.OnBattery ? "Battery" : "AC";
                     else {
                         double data = row.Metric.Read(snapshot);
+                        if (row.Metric.Id == "gpu.temp" && snapshot.GpuRead != DateTime.MinValue
+                            && (DateTime.UtcNow - snapshot.GpuRead).TotalMilliseconds > Math.Max(3000, row.Interval * 2))
+                            data = double.NaN;
                         value = row.Metric.Format(data);
                         if (row.Graph != null) { row.Graph.Add(data); changed = true; }
                     }

@@ -308,7 +308,7 @@ namespace Ohman {
             Wire();
             Position();
             GuardText();
-            if (!E.P.HasPowerGain) powerRow.Visibility = Visibility.Collapsed;
+
             SetAccent(E.ModeIndex, false);
             SetAppIcon(E.ModeIndex);
             Navigate(Page.Home, false);
@@ -3302,8 +3302,12 @@ namespace Ohman {
             syncing = true;
             try {
                 SelectMode(mi, true);
-                slPower.Value = S.TdpOffset;
-                txtPower.Text = "+" + S.TdpOffset + " W";
+                bool powerSupported = E.BiosOk && !E.ReadOnly && E.P.HasPowerGain;
+                slPower.IsEnabled = powerSupported;
+                slPower.Value = powerSupported ? S.TdpOffset : 0;
+                txtPower.Text = powerSupported ? "+" + S.TdpOffset + " W" : "Unavailable";
+                powerRow.ToolTip = powerSupported ? "Smart Performance Gain adjusts the shared CPU and GPU power budget."
+                    : "This board or firmware does not expose Smart Performance Gain to OMI.";
                 GpuLevel g = E.EffectiveGpu;
                 string gpuName = g == GpuLevel.Max ? "GPU max" : g == GpuLevel.Boost ? "GPU boost" : "GPU base";
                 txtHomeStatus.Text = (E.P.HasGpuPower ? gpuName : E.P.HasPowerGain ? E.CurrentTdp + " W" : "")
