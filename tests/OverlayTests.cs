@@ -187,6 +187,7 @@ namespace Ohman {
         [STAThread]
         public static int Main(string[] args) {
             if (args.Length == 1 && args[0] == "--native") { TestNativeWindows(); TestModeSwitch(); TestDesigner(); }
+            BoardCompatibilityTests.Run();
             TestFrames();
             TestDirectPowerGain();
             Require(Sensors.GpuPollInterval(0, false, 2000, 0) == 4000, "Disabled GPU metric preserves the normal polling interval.");

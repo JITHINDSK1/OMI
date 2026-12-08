@@ -14,7 +14,7 @@ try {
         if ($line -match '^set (REFS|SRC)=(.*)$') { $build[$Matches[1]] = $Matches[2] }
     }
     $refs = $build.REFS.Replace('%WPF%', $wpf).Replace('"', '').Split(' ')
-    & $csc /nologo /warn:1 /target:exe /platform:x64 /main:Ohman.OverlayTests "/out:$exe" $refs $build.SRC.Split(' ') tests\OverlayTests.cs
+    & $csc /nologo /warn:1 /target:exe /platform:x64 /main:Ohman.OverlayTests "/out:$exe" $refs $build.SRC.Split(' ') tests\OverlayTests.cs tests\BoardCompatibilityTests.cs
     if ($LASTEXITCODE -ne 0) { throw "Overlay test build failed ($LASTEXITCODE)." }
     if ($Native) { & $exe --native } else { & $exe }
     if ($LASTEXITCODE -ne 0) { throw "Overlay tests failed ($LASTEXITCODE)." }
