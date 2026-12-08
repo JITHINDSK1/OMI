@@ -363,6 +363,7 @@ namespace Ohman {
         public int Level = 100;       // 0..100
         public string Colors = "";    // RRGGBB,RRGGBB,...
         public string PerKeyColors = "";
+        public string EffectZones = ""; // CSV of 0-based active zone/segment indices for effects; "" = all
         public bool IsBuiltIn;
         public string PreviewHex = "#00E5FF";
 
@@ -376,6 +377,7 @@ namespace Ohman {
                 Level = Level,
                 Colors = Colors,
                 PerKeyColors = PerKeyColors,
+                EffectZones = EffectZones,
                 IsBuiltIn = false,
                 PreviewHex = PreviewHex
             };
@@ -496,6 +498,7 @@ namespace Ohman {
                     sb.AppendLine("    \"Level\": " + p.Level + ",");
                     sb.AppendLine("    \"Colors\": \"" + EscapeJson(p.Colors) + "\",");
                     sb.AppendLine("    \"PerKeyColors\": \"" + EscapeJson(p.PerKeyColors) + "\",");
+                    sb.AppendLine("    \"EffectZones\": \"" + EscapeJson(p.EffectZones) + "\",");
                     sb.AppendLine("    \"PreviewHex\": \"" + EscapeJson(p.PreviewHex) + "\"");
                     sb.Append("  }");
                     if (i < userOnly.Count - 1) sb.AppendLine(",");
@@ -533,6 +536,7 @@ namespace Ohman {
                     else if (l.StartsWith("\"Level\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Level = v; }
                     else if (l.StartsWith("\"Colors\":", StringComparison.OrdinalIgnoreCase)) cur.Colors = GetJsonVal(l);
                     else if (l.StartsWith("\"PerKeyColors\":", StringComparison.OrdinalIgnoreCase)) cur.PerKeyColors = GetJsonVal(l);
+                    else if (l.StartsWith("\"EffectZones\":", StringComparison.OrdinalIgnoreCase)) cur.EffectZones = GetJsonVal(l);
                     else if (l.StartsWith("\"PreviewHex\":", StringComparison.OrdinalIgnoreCase)) cur.PreviewHex = GetJsonVal(l);
                 }
             }
@@ -607,6 +611,7 @@ namespace Ohman {
                         else if (string.Equals(key, "Speed", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out v)) cur.Speed = v;
                         else if (string.Equals(key, "Level", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out v)) cur.Level = v;
                         else if (string.Equals(key, "Colors", StringComparison.OrdinalIgnoreCase)) cur.Colors = val;
+                        else if (string.Equals(key, "EffectZones", StringComparison.OrdinalIgnoreCase)) cur.EffectZones = val;
                         else if (string.Equals(key, "PreviewHex", StringComparison.OrdinalIgnoreCase)) cur.PreviewHex = val;
                     }
                 }
@@ -630,6 +635,7 @@ namespace Ohman {
                     sb.AppendLine("    \"Speed\": " + p.Speed + ",");
                     sb.AppendLine("    \"Level\": " + p.Level + ",");
                     sb.AppendLine("    \"Colors\": \"" + Esc(p.Colors) + "\",");
+                    sb.AppendLine("    \"EffectZones\": \"" + Esc(p.EffectZones) + "\",");
                     sb.AppendLine("    \"PreviewHex\": \"" + Esc(p.PreviewHex) + "\"");
                     sb.Append("  }");
                     if (i < userOnly.Count - 1) sb.AppendLine(","); else sb.AppendLine();

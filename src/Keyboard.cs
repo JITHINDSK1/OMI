@@ -155,6 +155,7 @@ namespace Ohman {
         public double Gap = 5, RowPitch = 39;                     // px between keys; vertical pitch per key row
         public readonly HashSet<int> Selected = new HashSet<int>();   // key indices being edited
         public readonly HashSet<int> Hover = new HashSet<int>();      // key indices in the group under the pointer
+        public readonly HashSet<int> EffectZones = new HashSet<int>(); // active effect zone IDs (empty = all)
         public readonly Dictionary<int, Rgb> KeyColors = new Dictionary<int, Rgb>(); // per-key custom color overrides
         public event Action<KeyDef> KeyClicked;
         public event Action<KeyDef> KeyHovered;                   // null when the pointer leaves the board
@@ -165,7 +166,8 @@ namespace Ohman {
         static Typeface face;
         static readonly Dictionary<uint, SolidColorBrush> Brushes_ = new Dictionary<uint, SolidColorBrush>();
         static readonly Color OffCap = Color.FromRgb(0x1F, 0x1C, 0x1A), OffLegend = Color.FromRgb(0x84, 0x7F, 0x7B),
-            WinLegend = Color.FromRgb(0xA2, 0x9D, 0x99), MiniOff = Color.FromRgb(0x2B, 0x28, 0x26), Card = Color.FromRgb(0x16, 0x13, 0x11);
+            WinLegend = Color.FromRgb(0xA2, 0x9D, 0x99), MiniOff = Color.FromRgb(0x2B, 0x28, 0x26), Card = Color.FromRgb(0x16, 0x13, 0x11),
+            EffectDot = Color.FromRgb(0x00, 0xE5, 0xFF);
         static readonly Pen SelPen = FreezePen(new Pen(B(Color.FromRgb(0xFC, 0xFA, 0xF9)), 2)),
             HovPen = FreezePen(new Pen(B(WithA(Colors.White, 0.5)), 2)),
             KeyEdgePen = FreezePen(new Pen(B(WithA(Colors.Black, 0.22)), 1));
@@ -228,10 +230,13 @@ namespace Ohman {
             return Color.FromRgb((byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
         }
         Color ZoneColor(KeyDef k) {
-            Rgb custom;
-            if (KeyColors.TryGetValue(k.Index, out custom)) return ToColor(custom);
+            bool zoneAnimated = !Smooth || EffectZones.Count == 0 || EffectZones.Contains(k.Zone);
+            if (!zoneAnimated || !Smooth) {
+                Rgb custom;
+                if (KeyColors.TryGetValue(k.Index, out custom)) return ToColor(custom);
+            }
             if (shown.Length == 0) return OffCap;
-            if (Smooth && shown.Length > 1) return SmoothColor(k);
+            if (Smooth && shown.Length > 1 && EffectZones.Count == 0) return SmoothColor(k);
             return ToColor(shown[Math.Min(shown.Length - 1, Math.Max(0, k.Zone))]);
         }
         /// <summary>The colour a key shows when the zones are blended: the two nearest zone centres, mixed by how far
@@ -285,6 +290,9 @@ namespace Ohman {
                 if (sel) dc.DrawRoundedRectangle(null, SelPen, new Rect(r.X + 1, r.Y + 1, Math.Max(0, r.Width - 2), Math.Max(0, r.Height - 2)), radius, radius);
                 else if (hov) dc.DrawRoundedRectangle(null, HovPen, new Rect(r.X + 1, r.Y + 1, Math.Max(0, r.Width - 2), Math.Max(0, r.Height - 2)), radius, radius);
                 else dc.DrawRoundedRectangle(null, KeyEdgePen, new Rect(r.X + 0.5, r.Y + 0.5, Math.Max(0, r.Width - 1), Math.Max(0, r.Height - 1)), radius, radius);
+                if (lit && Smooth && EffectZones.Count > 0 && EffectZones.Contains(k.Zone) && r.Width >= 14) {
+                    dc.DrawEllipse(B(EffectDot), null, new Point(r.Right - 4.5, r.Top + 4.5), 2.1, 2.1);
+                }
                 string label = k.Label.Trim();
                 if (label.Length > 0 && r.Width >= 14) {
                     var ft = new FormattedText(label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, 10, B(legend), 1.0);

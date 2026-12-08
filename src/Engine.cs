@@ -109,6 +109,7 @@ namespace Ohman {
         public int LightLevel = 100;                // brightness 0..200 (101..200 = LED overdrive boost via RGB channel push)
         public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave (software effects, ~8 frames/s)
         public int LightSpeed = 3;                  // 1..5
+        public string LightEffectZones = "";        // CSV of 0-based zone/lamp indices participating in effects; "" = all
         public int RefreshHz = 0;                   // chosen panel refresh rate (0 = leave Windows alone)
         public bool LowHzOnBattery = false;         // lowest refresh rate on battery, back to RefreshHz (or the highest) on AC
         public bool TrayTemp = true;                // CPU temperature drawn on the tray icon
@@ -120,6 +121,7 @@ namespace Ohman {
         public int BarLevel = 100;                  // 0..100
         public int BarEffect = 0;                   // 0 static, 1 breathe, 2 cycle, 3 wave
         public int BarSpeed = 3;                    // 1..5
+        public string BarEffectZones = "";          // CSV of 0-based LED indices participating in effects; "" = all
         public bool PerKeyReset = false;            // the one-time clear of the all-white per-key array
         public int FanBeforeMax = 0;                // FanMode that Max interrupted; survives a restart
         public bool InfoDismissed = false;          // the first-on-this-board note, closed by the user
@@ -202,6 +204,7 @@ namespace Ohman {
                         case "BarLevel": if (TryInt(v, out n)) s.BarLevel = Math.Max(0, Math.Min(200, n)); break;
                         case "BarEffect": if (TryInt(v, out n)) s.BarEffect = Math.Max(0, Math.Min(3, n)); break;
                         case "BarSpeed": if (TryInt(v, out n)) s.BarSpeed = Math.Max(1, Math.Min(5, n)); break;
+                        case "BarEffectZones": s.BarEffectZones = v; break;
                         case "PerKeyReset": if (bool.TryParse(v, out b)) s.PerKeyReset = b; break;
                         case "FanBeforeMax": if (TryInt(v, out n)) s.FanBeforeMax = Math.Max(0, Math.Min(3, n)); break;
                         case "LatestVersion": s.LatestVersion = v.Length > 24 ? v.Substring(0, 24) : v; break;
@@ -218,6 +221,7 @@ namespace Ohman {
                         case "LightLevel": if (TryInt(v, out n)) s.LightLevel = Math.Max(0, Math.Min(200, n)); break;
                         case "LightEffect": if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(3, n)); break;
                         case "LightSpeed": if (TryInt(v, out n)) s.LightSpeed = Math.Max(1, Math.Min(5, n)); break;
+                        case "LightEffectZones": s.LightEffectZones = v; break;
                         case "RefreshHz": if (TryInt(v, out n)) s.RefreshHz = Math.Max(0, Math.Min(500, n)); break;
                         case "LowHzOnBattery": if (bool.TryParse(v, out b)) s.LowHzOnBattery = b; break;
                         case "TrayTemp": if (bool.TryParse(v, out b)) s.TrayTemp = b; break;
@@ -277,6 +281,7 @@ namespace Ohman {
                 sb.AppendLine("LightLevel=" + LightLevel);
                 sb.AppendLine("LightEffect=" + LightEffect);
                 sb.AppendLine("LightSpeed=" + LightSpeed);
+                sb.AppendLine("LightEffectZones=" + LightEffectZones);
                 sb.AppendLine("RefreshHz=" + RefreshHz);
                 sb.AppendLine("LowHzOnBattery=" + LowHzOnBattery);
                 sb.AppendLine("TrayTemp=" + TrayTemp);
@@ -303,6 +308,7 @@ namespace Ohman {
                 sb.AppendLine("BarLevel=" + BarLevel);
                 sb.AppendLine("BarEffect=" + BarEffect);
                 sb.AppendLine("BarSpeed=" + BarSpeed);
+                sb.AppendLine("BarEffectZones=" + BarEffectZones);
                 sb.AppendLine("PerKeyReset=" + PerKeyReset);
                 sb.AppendLine("FanBeforeMax=" + FanBeforeMax);
                 sb.AppendLine("WinX=" + WinX);
@@ -1799,6 +1805,7 @@ namespace Ohman {
                 LightColors = ParseColors(S.LightColors, Light.Zones);
                 if (LightColors == null) { LightColors = fw; S.LightColors = JoinColors(fw); }    // first run: keep what the keyboard shows now
                 if (S.Light < 0) S.Light = (WinLighting.Present && WinLighting.HasControl) ? 2 : ((Light.GetBacklight() & BiosLighting.ON_FLAG) != 0 ? 1 : 0);
+                RebuildLightMask();
                 Log.Write("lighting: " + Light.Describe + ", mode " + S.Light + ", effect " + S.LightEffect + ", level " + S.LightLevel + (WinLighting.Present ? ", Windows Dynamic Lighting present" + (WinLighting.HasControl ? " (in control)" : "") : ""));
             } catch (Exception ex) { Log.Write("lighting init: " + ex.Message); Light = null; }
             InitBarLight();
@@ -1820,6 +1827,7 @@ namespace Ohman {
                 BarColors = ParseBarColors(S.BarColors, LightBar.Zones, def);
                 if (string.IsNullOrEmpty(S.BarColors)) S.BarColors = JoinColors(BarColors);
                 if (S.BarLight < 0) S.BarLight = (WinLighting.PresentBar && WinLighting.HasBarControl) ? 2 : 1;
+                RebuildBarMask();
                 Log.Write("light bar: " + LightBar.Describe + ", mode " + S.BarLight + ", effect " + S.BarEffect + ", level " + S.BarLevel);
             } catch (Exception ex) { Log.Write("light bar init: " + ex.Message); LightBar = null; }
         }
@@ -1861,6 +1869,74 @@ namespace Ohman {
             return r;
         }
         public static string JoinColors(Rgb[] c) { var s = new List<string>(); foreach (var x in c) s.Add(x.Hex); return string.Join(",", s.ToArray()); }
+        bool[] lightEffectMask;
+        int lightEffectMaskCount;
+        bool[] barEffectMask;
+        int barEffectMaskCount;
+
+        public static int[] ParseZoneIndices(string csv, int count) {
+            if (count <= 0 || string.IsNullOrEmpty(csv)) return null;
+            var set = new List<int>();
+            var parts = csv.Split(',');
+            foreach (string raw in parts) {
+                int idx;
+                if (int.TryParse(raw.Trim(), out idx) && idx >= 0 && idx < count && !set.Contains(idx)) set.Add(idx);
+            }
+            if (set.Count == 0 || set.Count >= count) return null;
+            set.Sort();
+            return set.ToArray();
+        }
+        public static string FormatZoneIndices(int[] zones, int count) {
+            if (count <= 0 || zones == null || zones.Length == 0) return "";
+            var set = new List<int>();
+            foreach (int z in zones) if (z >= 0 && z < count && !set.Contains(z)) set.Add(z);
+            if (set.Count == 0 || set.Count >= count) return "";
+            set.Sort();
+            var s = new string[set.Count];
+            for (int i = 0; i < set.Count; i++) s[i] = set[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return string.Join(",", s);
+        }
+        static bool[] BuildZoneMask(string csv, int count, out int activeCount, out string normalized) {
+            activeCount = count;
+            normalized = "";
+            var idx = ParseZoneIndices(csv, count);
+            if (idx == null) return null;
+            var mask = new bool[count];
+            for (int i = 0; i < idx.Length; i++) mask[idx[i]] = true;
+            activeCount = idx.Length;
+            normalized = FormatZoneIndices(idx, count);
+            return mask;
+        }
+        void RebuildLightMask() {
+            int n = Light != null ? Light.Zones : 0;
+            string norm;
+            lightEffectMask = BuildZoneMask(S.LightEffectZones, n, out lightEffectMaskCount, out norm);
+            S.LightEffectZones = norm;
+        }
+        void RebuildBarMask() {
+            int n = LightBar != null ? LightBar.Zones : 0;
+            string norm;
+            barEffectMask = BuildZoneMask(S.BarEffectZones, n, out barEffectMaskCount, out norm);
+            S.BarEffectZones = norm;
+        }
+        public int[] GetLightEffectZones() { return ParseZoneIndices(S.LightEffectZones, Light != null ? Light.Zones : 0); }
+        public int[] GetBarEffectZones() { return ParseZoneIndices(S.BarEffectZones, LightBar != null ? LightBar.Zones : 0); }
+        public void SetLightEffectZones(int[] zones) {
+            int n = Light != null ? Light.Zones : 0;
+            S.LightEffectZones = FormatZoneIndices(zones, n);
+            RebuildLightMask();
+            S.Save();
+            lock (applySync) { if (S.Light == 1) ApplyLightCore(); }
+            Changed();
+        }
+        public void SetBarEffectZones(int[] segs) {
+            int n = LightBar != null ? LightBar.Zones : 0;
+            S.BarEffectZones = FormatZoneIndices(segs, n);
+            RebuildBarMask();
+            S.Save();
+            lock (applySync) { if (S.BarLight == 1) ApplyBarCore(); }
+            Changed();
+        }
         static Rgb[] ScaledAt(Rgb[] c, int level) {
             var r = new Rgb[c.Length];
             double f = Math.Max(0.05, level / 100.0);
@@ -1991,10 +2067,13 @@ namespace Ohman {
 
         /// <summary>Colour of zone i at a given phase for an effect. Shared with the editor's preview.</summary>
         public static Rgb EffectFrame(int effect, double phase, Rgb[] baseColors, int i) {
+            return EffectFrame(effect, phase, baseColors, i, i, baseColors != null ? baseColors.Length : 1);
+        }
+        public static Rgb EffectFrame(int effect, double phase, Rgb[] baseColors, int i, int wavePos, int waveTotal) {
             switch (effect) {
                 case 1: return baseColors[i].Scale(0.15 + 0.85 * (0.5 + 0.5 * Math.Sin(phase * 1.6)));                 // breathe
-                case 2: return Rgb.FromHue(phase * 25);                                                                  // cycle: every zone through the spectrum
-                case 3: return Rgb.FromHue(phase * 25 + i * (360.0 / Math.Max(1, baseColors.Length)));                   // wave: zones offset
+                case 2: return Rgb.FromHue(phase * 25);                                                                  // cycle: active zones through the spectrum
+                case 3: return Rgb.FromHue(phase * 25 + wavePos * (360.0 / Math.Max(1, waveTotal)));                   // wave: active zones offset
                 default: return baseColors[i];
             }
         }
@@ -2004,16 +2083,25 @@ namespace Ohman {
         int fxFailures, barFailures;
         Rgb[] fxFrame = new Rgb[0], fxScaled = new Rgb[0];
         Rgb[] barFrame = new Rgb[0], barScaled = new Rgb[0];
-        void StartEffect() { fxFailures = 0; barFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 120, 120); else fx.Change(120, 120); }
+        void StartEffect() { fxFailures = 0; barFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 20, 120); else fx.Change(20, 120); }
         void StopEffect() { if (fx != null) fx.Change(Timeout.Infinite, Timeout.Infinite); }
-        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
+        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, bool[] activeMask, int activeCount, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
             if (dev == null || baseCols == null || baseCols.Length == 0) return;
             int len = baseCols.Length;
             if (frameBuf.Length != len) { frameBuf = new Rgb[len]; scaledBuf = new Rgb[len]; }
             phase += 0.12 * SpeedFactor(speed);
             double f = Math.Max(0.05, level / 100.0);
+            bool filtered = activeMask != null && activeMask.Length == len && activeCount > 0 && activeCount < len;
+            int waveTotal = filtered ? activeCount : len;
+            int wavePos = 0;
             for (int i = 0; i < len; i++) {
-                var col = EffectFrame(effect, phase, baseCols, i);
+                Rgb col;
+                if (filtered && !activeMask[i]) {
+                    col = baseCols[i];
+                } else {
+                    col = EffectFrame(effect, phase, baseCols, i, wavePos, waveTotal);
+                    wavePos++;
+                }
                 frameBuf[i] = col;
                 scaledBuf[i] = col.Boost(f);
             }
@@ -2026,8 +2114,8 @@ namespace Ohman {
             if (!kbdOn && !barOn) return;
             if (!Monitor.TryEnter(applySync, 50)) return;
             try {
-                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, ref fxPhase, ref fxFrame, ref fxScaled, ref fxFailures, FrameChanged, "lighting");
-                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, ref barPhase, ref barFrame, ref barScaled, ref barFailures, BarFrameChanged, "lightbar");
+                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, lightEffectMask, lightEffectMaskCount, ref fxPhase, ref fxFrame, ref fxScaled, ref fxFailures, FrameChanged, "lighting");
+                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, barEffectMask, barEffectMaskCount, ref barPhase, ref barFrame, ref barScaled, ref barFailures, BarFrameChanged, "lightbar");
                 if ((!kbdOn || fxFailures >= 5) && (!barOn || barFailures >= 5)) StopEffect();
             } finally { Monitor.Exit(applySync); }
         }

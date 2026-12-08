@@ -126,6 +126,7 @@ namespace Ohman {
         Seg granSeg;
         Border kbdHost, hexChip;
         TextBlock txtKbdStatus, txtKeySel, txtSpeed, txtLevel, txtLevel2, txtKbdInfo, btnWinLighting;
+        TextBlock txtEffectZones, btnFxUseSel, btnFxAddSel, btnFxExclSel, btnFxAll;
         FrameworkElement selectRow, colorEditor, effectEditor, kbdInfo, levelInline;
         Slider slSpeed, slLevel, slLevel2;
         TextBox txtHex;
@@ -146,6 +147,7 @@ namespace Ohman {
         Seg barGranSeg;
         Border barViewHost, barHexChip, btnSaveBarPreset, pnlSaveBarForm, btnConfirmSaveBar, btnCancelSaveBar;
         TextBlock txtBarStatus, txtBarSel, txtBarSpeed, txtBarLevel, txtBarLevel2, txtBarInfo, btnBarWinLighting, btnSyncBarKbd, btnBarGrad;
+        TextBlock txtBarEffectZones, btnBarFxUseSel, btnBarFxAddSel, btnBarFxExclSel, btnBarFxAll;
         FrameworkElement barSelectRow, barColorEditor, barEffectEditor, barInfo, barLevelInline;
         Slider slBarSpeed, slBarLevel, slBarLevel2;
         TextBox txtBarHex, txtBarPresetName;
@@ -466,6 +468,11 @@ namespace Ohman {
             txtLevel2 = F<TextBlock>("TxtLevel2");
             txtKbdInfo = F<TextBlock>("TxtKbdInfo");
             btnWinLighting = F<TextBlock>("BtnWinLighting");
+            txtEffectZones = F<TextBlock>("TxtEffectZones");
+            btnFxUseSel = F<TextBlock>("BtnFxUseSel");
+            btnFxAddSel = F<TextBlock>("BtnFxAddSel");
+            btnFxExclSel = F<TextBlock>("BtnFxExclSel");
+            btnFxAll = F<TextBlock>("BtnFxAll");
             btnSaveLightPreset = F<Border>("BtnSaveLightPreset");
             pnlSavePresetForm = F<Border>("PnlSavePresetForm");
             btnConfirmSavePreset = F<Border>("BtnConfirmSavePreset");
@@ -1247,7 +1254,7 @@ namespace Ohman {
                 if (k != null) foreach (int i in Group(k)) kbdBig.Hover.Add(i);
                 kbdBig.Repaint();
             };
-            kbdModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "The zone colours pulse", "Every zone through the spectrum together", "The spectrum travels across the zones", "Hand the keyboard to Windows Dynamic Lighting" });
+            kbdModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Chosen zones pulse their colour", "Chosen zones cycle through the spectrum together", "Spectrum travels across active zones", "Hand the keyboard to Windows Dynamic Lighting" });
             F<Border>("KbdModeHost").Child = kbdModes;
             if (E.Light.Inert)
                 for (int i = 1; i <= 4; i++) kbdModes.SetEnabled(i, false, "This keyboard offers no lighting interface OMI can drive; see the note below");
@@ -1303,6 +1310,27 @@ namespace Ohman {
                 if (!syncing) { speedDebounce.Stop(); speedDebounce.Start(); }
             };
             btnWinLighting.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo("ms-settings:personalization-lighting") { UseShellExecute = true }); } catch (Exception ex) { ShowToast("Cannot open Windows settings: " + ex.Message, true); } };
+            btnFxUseSel.MouseLeftButtonUp += delegate {
+                int[] sel = SelectedZones();
+                if (sel.Length == 0) { ShowToast("Click keys or zones on the keyboard map first", true); return; }
+                ApplyKbdEffectMask(sel);
+            };
+            btnFxAddSel.MouseLeftButtonUp += delegate {
+                int[] sel = SelectedZones();
+                if (sel.Length == 0) { ShowToast("Click keys or zones on the keyboard map first", true); return; }
+                int[] curMask = E.GetLightEffectZones();
+                if (curMask == null) { ShowToast("All zones are already in this effect — use Only selected or - Exclude", false); return; }
+                ApplyKbdEffectMask(UnionIndices(curMask, sel));
+            };
+            btnFxExclSel.MouseLeftButtonUp += delegate {
+                int[] sel = SelectedZones();
+                if (sel.Length == 0) { ShowToast("Click keys or zones on the keyboard map first", true); return; }
+                int total = E.Light != null ? E.Light.Zones : 4;
+                int[] rem = ExcludeIndices(E.GetLightEffectZones(), sel, total);
+                if (rem.Length == 0) { ShowToast("At least one zone must stay active in the effect", true); return; }
+                ApplyKbdEffectMask(rem);
+            };
+            btnFxAll.MouseLeftButtonUp += delegate { ApplyKbdEffectMask(null); };
             // the drawings show the frames the keyboard actually received; the Home glyph only while the pointer is over the row
             if (!frameCallbackWired) {
                 frameCallbackWired = true;
@@ -1366,6 +1394,7 @@ namespace Ohman {
                 Level = E.S.LightLevel,
                 Colors = E.S.LightColors,
                 PerKeyColors = E.S.PerKeyColors,
+                EffectZones = E.S.LightEffectZones,
                 IsBuiltIn = false,
                 PreviewHex = primaryColor
             };
@@ -1391,6 +1420,7 @@ namespace Ohman {
             E.S.LightEffect = p.Effect;
             E.S.LightSpeed = p.Speed;
             E.S.LightLevel = p.Level;
+            E.S.LightEffectZones = p.EffectZones ?? "";
 
             if (!string.IsNullOrEmpty(p.Colors)) {
                 int zones = E.Light != null ? Math.Max(1, E.Light.Zones) : 4;
@@ -1453,6 +1483,8 @@ namespace Ohman {
                         E.SetLightColor(new[] { z }, E.LightColors[z]);
                     }
                 }
+                int kZones = E.Light != null ? E.Light.Zones : 4;
+                E.SetLightEffectZones(Engine.ParseZoneIndices(p.EffectZones, kZones));
                 E.S.Save();
             });
 
@@ -1509,6 +1541,8 @@ namespace Ohman {
                 bool isCurrent = (E.S.Light == preset.Mode && E.S.LightEffect == preset.Effect);
                 if (preset.Mode == 1 && preset.Effect == 0 && !string.IsNullOrEmpty(preset.Colors) && !string.IsNullOrEmpty(E.S.LightColors)) {
                     isCurrent = isCurrent && string.Equals(preset.Colors, E.S.LightColors, StringComparison.OrdinalIgnoreCase);
+                } else if (preset.Mode == 1 && preset.Effect != 0) {
+                    isCurrent = isCurrent && string.Equals(preset.EffectZones ?? "", E.S.LightEffectZones ?? "", StringComparison.OrdinalIgnoreCase);
                 }
                 pnlLightPresets.Children.Add(MakePresetChip(preset, isCurrent, delegate { ApplyLightPreset(preset); }, delegate { DeleteLightPreset(preset); }));
             }
@@ -1624,12 +1658,11 @@ namespace Ohman {
             // that works there. Keeping the editor on screen would just discard everything the user picked.
             bool inert = E.Light.Inert;
             if (inert) m = S.Light == 2 ? 2 : 0;
-            bool lit = m == 1, pick = lit && (fx == 0 || fx == 1), effect = lit && fx != 0;
+            bool lit = m == 1, pick = lit, effect = lit && fx != 0;
             kbdModes.Select(Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
             selectRow.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
             colorEditor.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
-            // Breathe is the one mode that is both a colour and an effect, so it gets both blocks. Its brightness
-            // then comes from the effect row, and the inline one would be a second copy of the same slider.
+            // Breathe combines static colours and animation; Cycle/Wave allow painting static colours for any excluded zones.
             effectEditor.Visibility = effect ? Visibility.Visible : Visibility.Collapsed;
             effectEditor.Margin = new Thickness(0, pick ? 18 : 0, 0, 0);
             levelInline.Visibility = pick && !effect ? Visibility.Visible : Visibility.Collapsed;
@@ -1650,10 +1683,17 @@ namespace Ohman {
             kbdMini.WindowsOwned = m == 2;
             kbdMini.Smooth = effect;
             kbdBig.Level = kbdMini.Level = S.LightLevel / 100.0;
+            int[] kMask = E.GetLightEffectZones();
+            kbdBig.EffectZones.Clear();
+            kbdMini.EffectZones.Clear();
+            if (kMask != null) foreach (int z in kMask) { kbdBig.EffectZones.Add(z); kbdMini.EffectZones.Add(z); }
+            string kMaskText = FormatKbdMaskSummary(kMask);
+            if (txtEffectZones != null) txtEffectZones.Text = kMaskText;
+            if (btnFxAll != null) btnFxAll.Visibility = kMask != null ? Visibility.Visible : Visibility.Collapsed;
             if (!pick) { kbdBig.Selected.Clear(); kbdBig.Hover.Clear(); }
+            if (lit && effect && kMask != null) kbdBig.SetColors(E.LightColors, false);
             string fxName = new[] { "static", "breathe", "cycle", "wave" }[Math.Max(0, Math.Min(3, fx))];
-            // breathe runs in the firmware too, but it breathes the colours you picked, so it is not "colour fixed"
-            txtKbdStatus.Text = inert && m != 2 ? "per-key · no interface we can drive" : m == 2 ? "windows lighting" : m == 0 ? "backlight off" : fx >= 2 ? "firmware effect · colour fixed" : E.Light.Describe + " · " + fxName;
+            txtKbdStatus.Text = inert && m != 2 ? "per-key · no interface we can drive" : m == 2 ? "windows lighting" : m == 0 ? "backlight off" : E.Light.Describe + " · " + fxName + (effect && kMask != null ? " · " + kMaskText.ToLowerInvariant() : "");
             UpdateSelectionText();
             miniNeedsFrame = true;
             kbdBig.Repaint();
@@ -1894,6 +1934,11 @@ namespace Ohman {
             btnBarWinLighting = F<TextBlock>("BtnBarWinLighting");
             btnSyncBarKbd = F<TextBlock>("BtnSyncBarKbd");
             btnBarGrad = F<TextBlock>("BtnBarGrad");
+            txtBarEffectZones = F<TextBlock>("TxtBarEffectZones");
+            btnBarFxUseSel = F<TextBlock>("BtnBarFxUseSel");
+            btnBarFxAddSel = F<TextBlock>("BtnBarFxAddSel");
+            btnBarFxExclSel = F<TextBlock>("BtnBarFxExclSel");
+            btnBarFxAll = F<TextBlock>("BtnBarFxAll");
             barSelectRow = F<FrameworkElement>("BarSelectRow");
             barColorEditor = F<FrameworkElement>("BarColorEditor");
             barEffectEditor = F<FrameworkElement>("BarEffectEditor");
@@ -1922,7 +1967,7 @@ namespace Ohman {
                 if (E.BarColors != null && idx < E.BarColors.Length) { barCurColor = E.BarColors[idx]; SyncBarSwatch(false); }
             };
 
-            barModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Light bar pulses", "All LEDs cycle spectrum", "Spectrum wave across the bar", "Hand light bar to Windows Dynamic Lighting" });
+            barModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Light bar pulses", "Selected or all LEDs cycle spectrum", "Spectrum wave across active LEDs", "Hand light bar to Windows Dynamic Lighting" });
             F<Border>("BarModeHost").Child = barModes;
             if (E.LightBar == null) {
                 for (int i = 0; i <= 4; i++) barModes.SetEnabled(i, false, "No programmable HID chassis light bar detected on this laptop");
@@ -1962,6 +2007,26 @@ namespace Ohman {
                 Bg(delegate { E.SetBarGradient(left, right); });
                 ShowToast("Applied smooth left-to-right gradient", false);
             };
+            btnBarFxUseSel.MouseLeftButtonUp += delegate {
+                int[] sel = BarMaskSelection(segCount);
+                if (sel.Length == 0) { ShowToast("Select light bar LEDs or Left / Center / Right first", true); return; }
+                ApplyBarEffectMask(sel, segCount);
+            };
+            btnBarFxAddSel.MouseLeftButtonUp += delegate {
+                int[] sel = BarMaskSelection(segCount);
+                if (sel.Length == 0) { ShowToast("Select light bar LEDs or Left / Center / Right first", true); return; }
+                int[] curMask = E.GetBarEffectZones();
+                if (curMask == null) { ShowToast("All LEDs are already in this effect — use Only selected or - Exclude", false); return; }
+                ApplyBarEffectMask(UnionIndices(curMask, sel), segCount);
+            };
+            btnBarFxExclSel.MouseLeftButtonUp += delegate {
+                int[] sel = BarMaskSelection(segCount);
+                if (sel.Length == 0) { ShowToast("Select light bar LEDs or Left / Center / Right first", true); return; }
+                int[] rem = ExcludeIndices(E.GetBarEffectZones(), sel, segCount);
+                if (rem.Length == 0) { ShowToast("At least one LED must stay active in the effect", true); return; }
+                ApplyBarEffectMask(rem, segCount);
+            };
+            btnBarFxAll.MouseLeftButtonUp += delegate { ApplyBarEffectMask(null, segCount); };
 
             barHueBar = new StripPicker { Cells = 36 }; F<Border>("BarHueHost").Child = barHueBar;
             barShadeBar = new StripPicker { Cells = 30, Shade = true }; F<Border>("BarShadeHost").Child = barShadeBar;
@@ -2030,6 +2095,67 @@ namespace Ohman {
             };
         }
 
+        static int[] UnionIndices(int[] a, int[] b) {
+            var list = new List<int>();
+            if (a != null) foreach (int x in a) if (!list.Contains(x)) list.Add(x);
+            if (b != null) foreach (int x in b) if (!list.Contains(x)) list.Add(x);
+            list.Sort();
+            return list.ToArray();
+        }
+        static int[] ExcludeIndices(int[] curMask, int[] remove, int total) {
+            var remSet = new HashSet<int>();
+            if (remove != null) foreach (int x in remove) remSet.Add(x);
+            var list = new List<int>();
+            if (curMask == null) {
+                for (int i = 0; i < total; i++) if (!remSet.Contains(i)) list.Add(i);
+            } else {
+                foreach (int x in curMask) if (!remSet.Contains(x)) list.Add(x);
+            }
+            list.Sort();
+            return list.ToArray();
+        }
+        string FormatKbdMaskSummary(int[] mask) {
+            if (mask == null) return "All zones";
+            int total = E.Light != null ? E.Light.Zones : 4;
+            if (total == 4) {
+                var names = new List<string>();
+                foreach (int zz in KeyboardLayouts.DisplayOrder(4)) if (Array.IndexOf(mask, zz) >= 0) names.Add(KeyboardLayouts.ZoneName(4, zz));
+                return names.Count > 0 ? string.Join(" + ", names.ToArray()) : "All zones";
+            }
+            return mask.Length + " / " + total + (mask.Length == 1 ? " key" : " keys");
+        }
+        void ApplyKbdEffectMask(int[] mask) {
+            if (E.Light == null) return;
+            E.S.LightEffectZones = Engine.FormatZoneIndices(mask, E.Light.Zones);
+            ApplyEditorState();
+            RenderLightPresets();
+            Bg(delegate { E.SetLightEffectZones(mask); });
+            ShowToast("Effect zones: " + FormatKbdMaskSummary(E.GetLightEffectZones()), false);
+        }
+        static string FormatBarMaskSummary(int[] mask, int n) {
+            if (mask == null) return "All LEDs";
+            return mask.Length + " / " + Math.Max(1, n) + " LEDs";
+        }
+        int[] BarMaskSelection(int n) {
+            if (lightBarView != null && lightBarView.Selected.Count > 0) {
+                var list = new List<int>(lightBarView.Selected);
+                list.Sort();
+                return list.ToArray();
+            }
+            if (barGran == "All") {
+                var all = new int[n];
+                for (int i = 0; i < n; i++) all[i] = i;
+                return all;
+            }
+            return new int[0];
+        }
+        void ApplyBarEffectMask(int[] mask, int n) {
+            E.S.BarEffectZones = Engine.FormatZoneIndices(mask, n);
+            ApplyBarEditorState();
+            RenderBarPresets();
+            Bg(delegate { E.SetBarEffectZones(mask); });
+            ShowToast("Light bar effect LEDs: " + FormatBarMaskSummary(E.GetBarEffectZones(), n), false);
+        }
         List<int> BarGroup(int clicked, int n) {
             var list = new List<int>();
             int third = Math.Max(1, n / 3);
@@ -2096,6 +2222,8 @@ namespace Ohman {
                     Rgb first;
                     if (targetCols.Length > 0 && Rgb.TryParse(preset.Colors.Split(',')[0].Trim(), out first))
                         isCurrent = isCurrent && targetCols[0].R == first.R && targetCols[0].G == first.G && targetCols[0].B == first.B;
+                } else if (preset.Mode == 1 && preset.Effect != 0) {
+                    isCurrent = isCurrent && string.Equals(preset.EffectZones ?? "", E.S.BarEffectZones ?? "", StringComparison.OrdinalIgnoreCase);
                 }
                 pnlBarPresets.Children.Add(MakePresetChip(preset, isCurrent, delegate { ApplyBarPreset(preset); }, delegate { DeleteBarPreset(preset); }));
             }
@@ -2113,6 +2241,7 @@ namespace Ohman {
                 Speed = E.S.BarSpeed,
                 Level = E.S.BarLevel,
                 Colors = E.S.BarColors,
+                EffectZones = E.S.BarEffectZones,
                 IsBuiltIn = false,
                 PreviewHex = primary
             };
@@ -2139,15 +2268,19 @@ namespace Ohman {
             E.S.BarEffect = p.Effect;
             E.S.BarSpeed = p.Speed;
             E.S.BarLevel = p.Level;
+            E.S.BarEffectZones = p.EffectZones ?? "";
+            int barSegs = E.LightBar.Zones;
+            int[] barMaskIdx = Engine.ParseZoneIndices(p.EffectZones, barSegs);
             if (!string.IsNullOrEmpty(p.Colors)) {
                 Bg(delegate {
                     E.SetBarColorsList(p.Colors);
                     E.SetBarLevel(p.Level);
                     E.SetBarSpeed(p.Speed);
                     E.SetBarLight(p.Mode, p.Effect, false);
+                    E.SetBarEffectZones(barMaskIdx);
                 });
             } else {
-                Bg(delegate { E.SetBarLevel(p.Level); E.SetBarSpeed(p.Speed); E.SetBarLight(p.Mode, p.Effect, false); });
+                Bg(delegate { E.SetBarLevel(p.Level); E.SetBarSpeed(p.Speed); E.SetBarLight(p.Mode, p.Effect, false); E.SetBarEffectZones(barMaskIdx); });
             }
             if (slBarLevel != null) slBarLevel.Value = Math.Max(5, p.Level);
             if (slBarLevel2 != null) slBarLevel2.Value = Math.Max(5, p.Level);
@@ -2167,7 +2300,7 @@ namespace Ohman {
             bool hasHw = E.LightBar != null;
             int m = hasHw ? (S.BarLight < 0 ? 1 : S.BarLight) : (WinLighting.PresentBar ? 2 : 0);
             int fx = S.BarEffect;
-            bool lit = hasHw && m == 1, pick = lit && (fx == 0 || fx == 1), effect = lit && fx != 0;
+            bool lit = hasHw && m == 1, pick = lit, effect = lit && fx != 0;
             barModes.Select(Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
             barSelectRow.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
             barColorEditor.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
@@ -2183,10 +2316,18 @@ namespace Ohman {
             lightBarView.Selectable = pick;
             lightBarView.Off = m == 0 || !hasHw;
             lightBarView.WindowsOwned = m == 2;
+            lightBarView.EffectActive = effect;
             lightBarView.Level = S.BarLevel / 100.0;
-            if (hasHw && E.BarColors != null) lightBarView.SetColors(E.BarColors);
+            int barSegCount = hasHw ? E.LightBar.Zones : lightBarView.Count;
+            int[] bMask = E.GetBarEffectZones();
+            lightBarView.EffectSegments.Clear();
+            if (bMask != null) foreach (int idx in bMask) lightBarView.EffectSegments.Add(idx);
+            string bMaskText = FormatBarMaskSummary(bMask, barSegCount);
+            if (txtBarEffectZones != null) txtBarEffectZones.Text = bMaskText;
+            if (btnBarFxAll != null) btnBarFxAll.Visibility = bMask != null ? Visibility.Visible : Visibility.Collapsed;
+            if (hasHw && E.BarColors != null && (!effect || bMask != null)) lightBarView.SetColors(E.BarColors);
             string fxName = new[] { "static", "breathe", "cycle", "wave" }[Math.Max(0, Math.Min(3, fx))];
-            txtBarStatus.Text = !hasHw ? "no hardware bar detected" : m == 2 ? "windows lighting" : m == 0 ? "bar off" : E.LightBar.Describe + " · " + fxName;
+            txtBarStatus.Text = !hasHw ? "no hardware bar detected" : m == 2 ? "windows lighting" : m == 0 ? "bar off" : E.LightBar.Describe + " · " + fxName + (effect && bMask != null ? " · " + bMaskText.ToLowerInvariant() : "");
             lightBarView.Repaint();
             if (E.BarColors != null && E.BarColors.Length > 0 && cur != Page.Keyboard) { barCurColor = E.BarColors[0]; SyncBarSwatch(false); }
             Remeasure(Page.Keyboard);

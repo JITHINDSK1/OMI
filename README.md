@@ -58,7 +58,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
   - <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd>: Emergency keyboard lock/unlock toggle.
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
-- **Per-Key & Chassis Light Bar RGB**: Customize individual keys, rows, or 4-zone keyboards plus OMEN MAX / chassis Light Bars (`Keyboard | Light Bar | Remap Keys`) with 9 built-in Light Bar presets, gradient editors, savable custom presets, Windows Dynamic Lighting handoff, and one-click reset.
+- **Per-Key & Chassis Light Bar RGB**: Customize individual keys, rows, or 4-zone keyboards plus OMEN MAX / chassis Light Bars (`Keyboard | Light Bar | Remap Keys`) with per-zone / per-LED effect masks (`Breathe`, `Cycle`, `Wave` on selected regions while others hold static colours), 200% brightness overdrive (`Rgb.Boost`), 9 built-in Light Bar presets, gradient editors, savable custom presets, Windows Dynamic Lighting handoff, and one-click reset.
 - **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` at `~1.8 MB` avg (`< 5 MB`) background, `~4.2 MB` avg (`< 10 MB`) with overlay on, and `~7.3 MB` avg (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive 2–3 s background / `PollMs` foreground telemetry.
 
 ---
@@ -110,8 +110,9 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Custom Mapping**: Click "Detect Key" and press any key on your keyboard, or click the desired key on the visual keyboard layout.
 
 ### 5. Custom Lighting (Keyboard & Light Bar)
-- **Keyboard Tab**: Choose between **Key**, **Row**, **Zone**, or **All** granularities, assign hex colors per key/zone, pick Static, Breathe, Cycle, Wave, or Windows Dynamic Lighting, push brightness up to **200% LED Overdrive** (`Rgb.Boost` peak + gamma + sub-LED luminance push), and save/delete custom presets.
-- **Light Bar Tab (OMEN MAX / HID LampArray)**: Dedicated `Keyboard | Light Bar | Remap Keys` sub-tab for chassis light bars with 9 built-in presets, custom gradient stops, savable user presets, sync-with-keyboard, and Windows Dynamic Lighting handoff.
+- **Keyboard Tab**: Choose between **Key**, **Row**, **Zone**, or **All** granularities across **Static**, **Breathe**, **Cycle**, **Wave**, or **Windows Dynamic Lighting** modes, assign hex colors per key/zone, push brightness up to **200% LED Overdrive** (`Rgb.Boost` peak + gamma + sub-LED luminance push), and save/delete custom presets.
+- **Selective Effect Zones & LEDs**: Keep key/zone and Light Bar LED selectors active in **Breathe**, **Cycle**, and **Wave** — use **Only selected**, **+ Add**, **- Exclude**, or **All zones / All LEDs** (persisted via `LightEffectZones`, `BarEffectZones`, and presets' `EffectZones`) to animate specific zones/keys/LEDs while excluded regions hold their static base color.
+- **Light Bar Tab (OMEN MAX / HID LampArray)**: Dedicated `Keyboard | Light Bar | Remap Keys` sub-tab for chassis light bars (`All | Left | Center | Right | LED`) with selective effect-LED masking, 9 built-in presets, custom gradient stops, savable user presets, sync-with-keyboard, and Windows Dynamic Lighting handoff.
 - "Reset per-key colors" button to return to stock mode defaults in one click.
 
 ### 6. Keyboard Lock

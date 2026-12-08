@@ -313,9 +313,10 @@ namespace Ohman {
     public sealed class LightBarView : FrameworkElement {
         public int Count = 12;
         public Rgb[] Colors = new Rgb[0];
-        public bool Off, WindowsOwned, Selectable = true;
+        public bool Off, WindowsOwned, Selectable = true, EffectActive;
         public double Level = 1.0;
         public readonly HashSet<int> Selected = new HashSet<int>();
+        public readonly HashSet<int> EffectSegments = new HashSet<int>();
         public event Action<int> SegmentClicked;
         int hover = -1;
 
@@ -368,6 +369,9 @@ namespace Ohman {
                 }
                 Pen p = Selected.Contains(i) ? new Pen(Brushes.White, 1.8) : (hover == i && Selectable ? new Pen(Ui.TextB, 1.1) : null);
                 dc.DrawRoundedRectangle(Ui.Brush(col), p, rect, 4, 4);
+                if (!Off && !WindowsOwned && EffectActive && EffectSegments.Count > 0 && EffectSegments.Contains(i)) {
+                    dc.DrawEllipse(Ui.Brush(Color.FromRgb(0x00, 0xE5, 0xFF)), null, new Point(x + Math.Max(4, segW) / 2.0, y - 6), 2.2, 2.2);
+                }
             }
         }
     }
