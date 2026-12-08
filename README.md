@@ -10,7 +10,7 @@
   &nbsp;
   <a href="https://github.com/JITHINDSK1/OMI"><img alt="GitHub Repo" src="https://img.shields.io/badge/GitHub-Repository-238636?style=for-the-badge&logo=github"></a>
   &nbsp;
-  <a href="docs/laptops.md"><img alt="Supported Laptops" src="https://img.shields.io/badge/100%20Boards%20Tracked-Laptops-3F8CFF?style=for-the-badge"></a>
+  <a href="docs/laptops.md"><img alt="Supported Laptops" src="https://img.shields.io/badge/119%20Boards%20Tracked-Laptops-3F8CFF?style=for-the-badge"></a>
   &nbsp;
   <a href="docs/research.md"><img alt="Firmware Research" src="https://img.shields.io/badge/Firmware%20Specs-hpqBIntM-1F6FEB?style=for-the-badge"></a>
   &nbsp;
@@ -181,24 +181,25 @@ cmd /c build.cmd; Start-Process -FilePath ".\OMI.exe" -Verb RunAs
 
 ---
 
-## 🛡️ Battle-Tested Firmware Layer, 100 Tracked Boards & Sensor Tracking
+## 🛡️ Battle-Tested Firmware Layer, 119 Tracked Boards & Sensor Tracking
 
 OMI is built upon **[OhMan](https://github.com/P4R1H/Ohman)** (`P4R1H/Ohman`), inheriting its reverse-engineered HP BIOS control layer, hardware safety guards, and community-verified board tables rather than relying on fragile trial-and-error register writes.
 
 ### Why It's Battle-Tested
 - **Reverse-Engineered Against OMEN Gaming Hub (`docs/research.md`)**: Every BIOS mailbox opcode in `root\wmi:hpqBIntM` — performance modes (`0x1A`), max fan (`0x27`), manual fan levels (`0x2E`), fan count (`0x10`), fan tables (`0x2F`), system-design capabilities (`0x28`), concurrent power budget (`0x29`), GPU power (`0x22`), graphics MUX switching (`0x52`), and 4-zone lighting (`0x20009`) — plus OMEN key events (`hpqBEvnt`) was verified byte-for-byte against OGH background logs, decompiled OGH SDKs, and the Linux kernel `hp-wmi` driver.
 - **No Risky Direct EC Register Poking**: OMI communicates strictly through HP's sanctioned BIOS mailbox and HID `LampArray` (`0x59`) interfaces without installing third-party kernel drivers or writing raw embedded-controller registers (avoiding EC corruption on 2025+ OMEN MAX platforms where EC register maps differ).
+- **Desktop & External Peripheral Guards (`Platform.cs`, `Hid.cs`)**: `Platforms.IsDesktop()` checks SMBIOS `Win32_SystemEnclosure.ChassisTypes` and `Model` so HP desktops (e.g. Victus 15L / OMEN 25L–45L) remain safely read-only, while `LampArray.Internal` guards external USB RGB keyboards from being hijacked from Windows Dynamic Lighting.
 - **120 s Firmware Keep-Alive & Fail-Safe Thermal Guard (`Engine.cs`, `Hardware.cs`, `Platform.cs`)**: Firmware expires user fan states after ~120 seconds and briefly reverts to the last written level; OMI refreshes `0x10` continuously, rejects unsafe mid-stall speeds (`1..17` below ~1,800 RPM while preserving firmware `0` zero-RPM stops), runs an independent 10-second Thermal Guard (`CpuHot 90°C`, `GpuHot 86°C`, `ChassisHot 56°C`, unconditional ceilings `95°C`/`88°C`, `Quiet` emergency step-up at `85°C`, fan-stall & `30 s` missing-sensor fail-safes), and detects unclean exits (`CleanExit`) to park hardware back on BIOS auto control.
 
-### Supported Hardware Matrix (100 Unique Tracked Boards)
-Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/laptops.md`](docs/laptops.md) cover **100 unique HP baseboard IDs** across OMEN, OMEN Transcend, OMEN MAX, HyperX OMEN, and Victus lineups:
+### Supported Hardware Matrix (119 Unique Tracked Boards)
+Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/laptops.md`](docs/laptops.md) cover **119 unique HP baseboard IDs** across OMEN, OMEN Transcend, OMEN MAX, HyperX OMEN, and Victus lineups:
 
 | Category | Boards / Models | How It Is Tracked & Driven |
 | :--- | :--- | :--- |
 | **Reference-Verified Profile (`Platforms.Known`)** | `8C58` (HP OMEN Transcend 14, `14-fb0xxx`) | Verified byte-for-byte against OMEN Gaming Hub `1101.2608` logs (`+15 W` gain, `0x22` GPU power, `0x2E` curves, 4-zone RGB, `hpqBEvnt`). |
-| **Owner-Confirmed Boards (`OwnerReported`, 13 boards)** | `8748`, `8EEC`, `8DCF`, `88D2`, `88EE`, `8BAB`, `8A26`, `8BCD`, `8BAD`, `8787`, `8E10`, `8BBE`, `8A4C` | Confirmed by laptop owners across OMEN 15/16/17, HyperX OMEN 15, and Victus 15/16 using [`docs/laptops.md`](docs/laptops.md#verifying-your-laptop); driven with verified firmware policy & stricter guard behavior. |
-| **Linux `hp-wmi` & OMEN / Victus Families (100 unique IDs total)** | **90** `Families.Omen` + **4** `Families.Victus` + **7** `Families.VictusS` boards (2018–2026 OMEN 15/16/17, Transcend 14/16, OMEN MAX `8D41`/`8D87`, Victus 15/16) | Auto-matched by baseboard ID (`Win32_BaseBoard.Product`) plus `Win32_ComputerSystem.Model` & `SystemFamily`. Reads `0x28` system-design bytes, `0x2D` fan counts, and `0x2F` fan tables dynamically, falling back safely across policy versions (`v0` / `v1` / `v2+`) and Victus mode bytes (`0x00`/`0x01`/`0x03`). |
-| **Unlisted OMEN / Victus vs. Unknown HP Boards** | Any unlisted OMEN/Victus model vs. non-family HP board | **Unlisted OMEN/Victus:** automatically profiled via `Platforms.Generic()` from live firmware answers. **Non-family / unknown boards:** **read-only monitoring by default** (`ReadOnly = true`), requiring explicit opt-in (`AllowUnverifiedWrites`) before any firmware write is sent. |
+| **Owner-Confirmed Boards (`OwnerReported`, 53 boards)** | 53 confirmed boards across OMEN 15/16/17, Transcend 14/16 (`8E41`, `8BB3`), OMEN MAX (`8D41`, `8D87`), HyperX OMEN (`8EEC`, `8EDD`), and Victus 15/16 (`8A25`, `8A3D`, `8BC2`, `8BD4`, `8BD5`, `8C99`, `8C9C`, `8E5C`, etc.) | Confirmed by laptop owners using [`docs/laptops.md`](docs/laptops.md#verifying-your-laptop); includes per-board quirks (`ZoneSlotOrder` for `8F21`, `NoConcurrentBoards` for `8BCD`/`8D26`, `WhiteOnly` single-color backlight detection). |
+| **Linux `hp-wmi` & OMEN / Victus Families (119 unique IDs total)** | **90** `Families.Omen` + **4** `Families.Victus` + **7** `Families.VictusS` + **53** `OwnerReported` + verified entries (`8C58`, `8F21`) | Auto-matched by baseboard ID (`Win32_BaseBoard.Product`) plus `Win32_ComputerSystem.Model` & `SystemFamily`. Reads `0x28` system-design bytes, `0x2D` fan counts, and `0x2F` fan tables dynamically across policy versions (`v0` / `v1` / `v2+`) and Victus mode bytes (`0x00`/`0x01`/`0x03`). |
+| **Unlisted OMEN / Victus vs. Unknown HP Boards & Desktops** | Unlisted OMEN/Victus laptops vs. non-family HP boards / desktops | **Unlisted OMEN/Victus laptops:** profiled via `Platforms.Generic()` from live firmware answers. **Desktops (`IsDesktop`) & unknown boards:** **read-only monitoring by default** (`ReadOnly = true`). |
 
 ### How Telemetry & Sensors Are Tracked (`src/Sensors.cs`)
 Every sensor reading uses zero-driver Windows APIs and multi-stage fallbacks so OMI never freezes on a stub ACPI reading or drops temperature monitoring silently:

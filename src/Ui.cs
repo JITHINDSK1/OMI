@@ -1657,11 +1657,17 @@ namespace Ohman {
             // modes can be offered: Windows Dynamic Lighting talks to the keyboard directly and is the only one
             // that works there. Keeping the editor on screen would just discard everything the user picked.
             bool inert = E.Light.Inert;
+            var biosL = E.Light as BiosLighting;
+            bool whiteOnly = biosL != null && biosL.WhiteOnly;
             if (inert) m = S.Light == 2 ? 2 : 0;
             bool lit = m == 1, pick = lit, effect = lit && fx != 0;
+            kbdModes.SetEnabled(3, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
+            kbdModes.SetEnabled(4, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
             kbdModes.Select(Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
-            selectRow.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
+            selectRow.Visibility = pick && !whiteOnly ? Visibility.Visible : Visibility.Collapsed;
             colorEditor.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
+            hueBar.Visibility = shadeBar.Visibility = whiteOnly ? Visibility.Collapsed : Visibility.Visible;
+            txtHex.IsEnabled = !whiteOnly;
             // Breathe combines static colours and animation; Cycle/Wave allow painting static colours for any excluded zones.
             effectEditor.Visibility = effect ? Visibility.Visible : Visibility.Collapsed;
             effectEditor.Margin = new Thickness(0, pick ? 18 : 0, 0, 0);
@@ -1675,7 +1681,7 @@ namespace Ohman {
                 : m == 0 ? "The backlight is off. Pick a mode to turn it back on, or press the keyboard backlight key."
                 : (WinLighting.Present || E.Hw.IsDemo ? "Windows Dynamic Lighting has the keyboard. Its colours and effects come from Windows settings."
                                                       : "No Dynamic Lighting device for this keyboard was found; Windows cannot drive it.");
-            kbdBig.Selectable = pick;
+            kbdBig.Selectable = pick && !whiteOnly;
             kbdBig.Off = m == 0;
             kbdBig.WindowsOwned = m == 2;
             kbdBig.Smooth = effect;

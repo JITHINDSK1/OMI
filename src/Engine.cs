@@ -1792,6 +1792,8 @@ namespace Ohman {
                     else if (Light != null && Light.Inert) Log.Write("per-key board with no HID lighting interface we can drive; colours left to Windows");
                 }
                 if (Light == null) return;
+                var biosL = Light as BiosLighting;
+                if (biosL != null) biosL.Slots = Platforms.ZoneSlots(Board);
                 // One-time repair. Before this build a per-key keyboard was initialised to white for every lamp,
                 // and InitLight then saved that array as the owner's own colours. It is the right length, so it
                 // parses cleanly and would be painted straight back. Drop it once and let the new default stand.

@@ -215,9 +215,16 @@ namespace Ohman {
             return found;
         }
 
-        /// <summary>True when this is a keyboard we could actually paint per key: the device says it is a keyboard,
-        /// it has more lamps than a zone strip does, and it admits to being programmable.</summary>
-        public bool UsableAsPerKey { get { return Kind == KindKeyboard && LampCount >= 8 && AnyProgrammable; } }
+        /// <summary>True when this is an internal laptop keyboard we can paint per key: prevents hijacking plugged-in USB keyboards from Windows Dynamic Lighting.</summary>
+        public bool UsableAsPerKey { get { return Kind == KindKeyboard && LampCount >= 8 && AnyProgrammable && Internal; } }
+
+        /// <summary>The laptop's own internal HID lighting (Windows VHF virtual lighting device, or Darfon/Primax/Chicony/ITE).</summary>
+        public bool Internal {
+            get {
+                if ((Path ?? "").IndexOf("HID_DEVICE_SYSTEM_VHF", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                return VendorId == 0x0D62 || VendorId == 0x0461 || VendorId == 0x04F2 || VendorId == 0x048D;
+            }
+        }
 
         /// <summary>True when this is a non-keyboard HID lighting bar (e.g. OMEN MAX front chassis bar).</summary>
         public bool UsableAsLightBar { get { return Kind != KindKeyboard && LampCount >= 1 && AnyProgrammable; } }

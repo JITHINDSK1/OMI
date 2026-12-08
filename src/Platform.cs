@@ -184,6 +184,7 @@ namespace Ohman {
         }
 
         public static PlatformProfile Generic(string board, string model, SystemInfo info, bool hwResponds) {
+            if (IsDesktop()) return null;                                 // desktop fans hang off motherboard, not laptop firmware curves
             bool haveInfo = info != null && info.Valid;
             int policy = PolicyVersion(board, model, info, hwResponds);
             if (policy < 0) return null;                                 // no source for the mode bytes: stay read-only
@@ -204,16 +205,46 @@ namespace Ohman {
             }
             else if (policy == 0) { p.ModeEco = 0x00; p.ModeBalanced = 0x00; p.ModePerformance = 0x01; p.ModeCool = 0x02; p.Notes = "thermal policy v0"; }
             else {
-                // Policy v1 or v2+ (2020-2026 OMEN 15/16/17/MAX/Transcend)
-                bool listed = Families.In(Families.Omen, board) || (!string.IsNullOrEmpty(model) && model.IndexOf("OMEN", StringComparison.OrdinalIgnoreCase) >= 0);
+                // 0x50 (Cool) is documented only for the boards the kernel lists. Anywhere else, leave the
+                // quieter-Eco switch writing the ordinary Eco byte rather than one we cannot source.
+                bool listed = Families.In(Families.Omen, board);
                 if (!listed) p.ModeCool = p.ModeEco;
                 p.Notes = "thermal policy v" + policy + (listed ? ", OMEN v1/unified profile" : ", generic firmware profile");
             }
             if (!haveInfo) p.Notes += ", runtime-probed (0x28 unavailable)";
             p.TdpBase = haveInfo ? info.DefaultConcurrentTdp : 0;
-            p.HasPowerGain = p.TdpBase > 0;
+            p.HasPowerGain = p.TdpBase > 0 && !Families.In(NoConcurrentBoards, board);
             p.HasGpuPower = false;                                        // the engine probes 0x21 and turns this on when the firmware answers
             return p;
+        }
+
+        // Boards verified from OMEN Gaming Hub logs to ignore or disable concurrent TDP (0x29 4th byte):
+        //   8BCD (OMEN 16-xd0, Ryzen 7 7840HS): IsTppSupport = False
+        //   8D26 (OMEN 16-ap0, Ryzen AI 7 350): IsTppSupport = False, clicks only send 0x1A
+        static readonly string[] NoConcurrentBoards = { "8BCD", "8D26" };
+
+        static readonly Dictionary<string, int[]> ZoneSlotOrder = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase) {
+            // OMEN 16-ap1 (Microdia keyboard, type 1). Slots 0..3 light middle, WASD, left, right (#176).
+            { "8F21", new[] { 3, 0, 2, 1 } },
+        };
+        public static int[] ZoneSlots(string board) { int[] o; return board != null && ZoneSlotOrder.TryGetValue(board, out o) ? o : null; }
+
+        static readonly int[] DesktopChassis = { 3, 4, 5, 6, 7, 13, 15, 16, 24, 35, 36 };
+        static int desktop = -1;
+        /// <summary>True when SMBIOS chassis types or model name indicate a desktop (e.g. Victus 15L / OMEN 25L–45L).</summary>
+        public static bool IsDesktop() {
+            if (desktop >= 0) return desktop == 1;
+            bool d = ReadModel().IndexOf("Desktop", StringComparison.OrdinalIgnoreCase) >= 0;
+            try {
+                using (var s = new ManagementObjectSearcher("SELECT ChassisTypes FROM Win32_SystemEnclosure"))
+                using (var col = s.Get())
+                    foreach (ManagementObject mo in col) using (mo) {
+                        var arr = mo["ChassisTypes"] as ushort[];
+                        if (arr != null) foreach (ushort c in arr) if (Array.IndexOf(DesktopChassis, (int)c) >= 0) d = true;
+                    }
+            } catch { }
+            desktop = d ? 1 : 0;
+            return d;
         }
 
         // A verified laptop is one entry here. Everything a profile does not say has a default on PlatformProfile,
@@ -237,8 +268,13 @@ namespace Ohman {
         /// which marks it Verified and stops asking the next owner to be the first to try it. Verified only ever
         /// widens the thermal guard — it lets the chassis sensor arm a trigger before the sensor has read cool
         /// once, and makes release stricter — so an unexpected sensor scale costs a noisy fan, never less cooling.</summary>
-        static readonly string[] OwnerReported = { "8748", "8EEC", "8DCF", "88D2", "88EE", "8BAB", "8A26",
-                                                   "8BCD", "8BAD", "8787", "8E10", "8BBE", "8A4C" };
+        static readonly string[] OwnerReported = {
+            "8748", "8EEC", "8DCF", "88D2", "88EE", "8BAB", "8A26", "8BCD", "8BAD", "8787", "8E10", "8BBE", "8A4C",
+            "8BB3", "8BCA", "8BD5", "8BC2", "8E35", "8C76", "8A25", "8D87", "8E5C", "8C9C", "8D2F", "8912", "8BB1",
+            "8BA9", "8DD0", "8A3F", "8C99", "8600", "8DD2", "8DCD", "8E41", "8A17", "88D1", "88EB", "8603", "8BD4",
+            "88FE", "88F4", "8EDD", "8E71", "8A3D", "8D41", "8C40", "8D3F", "8D24", "8E5F", "8C2F", "88F9", "8C9D",
+            "8BAC"
+        };
         public static bool Reported(string board) { return Families.In(OwnerReported, board); }
 
         static string cachedBoard, cachedModel, cachedFamily;

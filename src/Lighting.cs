@@ -108,9 +108,12 @@ namespace Ohman {
         readonly int zones;
         public LightKind Kind { get { return kind; } }
         public int Zones { get { return zones; } }
-        public string Describe { get { return kind == LightKind.PerKey ? "per-key" : zones == 1 ? "1 zone" : zones + " zones"; } }
+        public string Describe { get { return WhiteOnly ? "white backlight" : kind == LightKind.PerKey ? "per-key" : zones == 1 ? "1 zone" : zones + " zones"; } }
         public bool Numpad { get { return KbdType == 1 || KbdType == 4; } }
         public bool Inert { get { return kind == LightKind.PerKey; } }
+        public bool WhiteOnly { get; private set; }
+        public int[] Slots;
+        int SlotOf(int zone) { return Slots != null && zones == 4 && Slots.Length == 4 && zone >= 0 && zone < 4 ? Slots[zone] : zone; }
 
         BiosLighting(int kbdType, LightKind k, int z) { KbdType = kbdType; kind = k; zones = z; }
 
@@ -125,11 +128,13 @@ namespace Ohman {
             // the call fails. We were treating 0x2B as the capability and bailing out on type 0, so every board
             // reporting a standard layout lost its keyboard page before we ever asked whether it had a backlight.
             bool declared = false;
-            try { var d = Bios.Call(CMD, OP_PLATFORM_INFO, Bios.Z4, 128); if (d.Length > 0) declared = (d[0] & 1) != 0; }
+            int sup0 = -1, sup1 = -1;
+            try { var d = Bios.Call(CMD, OP_PLATFORM_INFO, Bios.Z4, 128); if (d.Length > 0) { declared = (d[0] & 1) != 0; sup0 = d[0]; } if (d.Length > 1) sup1 = d[1]; }
             catch (Exception ex) { Log.Write("lighting support probe: " + ex.Message); }
 
             int type = 0;                                  // what both reference implementations assume on failure
-            try { var d = Bios.Call(Bios.CMD_DEFAULT, OP_KBD_TYPE, Bios.Z4, 4); if (d.Length > 0) type = (sbyte)d[0]; }
+            bool typeAnswered = false;
+            try { var d = Bios.Call(Bios.CMD_DEFAULT, OP_KBD_TYPE, Bios.Z4, 4); if (d.Length > 0) { type = (sbyte)d[0]; typeAnswered = true; } }
             catch (Exception ex) { Log.Write("keyboard type query: " + ex.Message + "; assuming standard layout"); }
             if (type < 0) type = 0;                        // -1 arrives as 0xFF and means the same thing as 0 here
 
@@ -149,6 +154,13 @@ namespace Ohman {
             try {
                 var c = l.GetColors();
                 int b = l.GetBacklight();
+                try {
+                    bool black = true;
+                    foreach (var x in c) if (x.R != 0 || x.G != 0 || x.B != 0) black = false;
+                    int t0 = l.Table()[0];
+                    l.WhiteOnly = typeAnswered && type == 0
+                        && ((sup0 == 0x01 && sup1 == 0 && t0 == 0 && black) || sup0 == 0x06);
+                } catch (Exception ex) { Log.Write("keyboard lighting: white-only check skipped: " + ex.Message); }
                 // Open question, deliberately not guessed at. Firmware with no lighting could in principle answer
                 // 0x20009/0x02 with rc 0 and a buffer of zeros, and since type 0 now means "standard layout"
                 // rather than "none", nothing would catch it. The obvious veto -- reject when the support bit is
@@ -173,7 +185,7 @@ namespace Ohman {
         public Rgb[] GetColors() {
             var d = Table();
             var c = new Rgb[zones];
-            for (int i = 0; i < zones; i++) c[i] = new Rgb(d[COLOR_OFFSET + 3 * i], d[COLOR_OFFSET + 3 * i + 1], d[COLOR_OFFSET + 3 * i + 2]);
+            for (int i = 0; i < zones; i++) { int t = SlotOf(i); c[i] = new Rgb(d[COLOR_OFFSET + 3 * t], d[COLOR_OFFSET + 3 * t + 1], d[COLOR_OFFSET + 3 * t + 2]); }
             return c;
         }
 
@@ -181,7 +193,7 @@ namespace Ohman {
             var d = Table();                                     // read-modify-write, exactly as OGH does; bytes 0..24 are left alone
             var buf = new byte[128];
             Array.Copy(d, buf, Math.Min(d.Length, 128));
-            for (int i = 0; i < zones && i < c.Length; i++) { buf[COLOR_OFFSET + 3 * i] = c[i].R; buf[COLOR_OFFSET + 3 * i + 1] = c[i].G; buf[COLOR_OFFSET + 3 * i + 2] = c[i].B; }
+            for (int i = 0; i < zones && i < c.Length; i++) { int t = SlotOf(i); buf[COLOR_OFFSET + 3 * t] = c[i].R; buf[COLOR_OFFSET + 3 * t + 1] = c[i].G; buf[COLOR_OFFSET + 3 * t + 2] = c[i].B; }
             Bios.Call(CMD, OP_COLOR_SET, buf, 4);
         }
 
