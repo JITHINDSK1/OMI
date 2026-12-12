@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <LangVersion>5</LangVersion>
     <PackageId>Omi.Display</PackageId>
-    <Version>2.5.0-beta.2</Version>
+    <Version>2.4.4</Version>
     <Authors>JITHINDSK1</Authors>
     <Description>Win32 built-in panel refresh-rate enumeration and switching library extracted from OMI.</Description>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>

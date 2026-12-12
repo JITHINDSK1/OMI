@@ -1,5 +1,7 @@
 # Architecture verification · v2.5.0-beta.1
 
+> Historical beta results. For stable v2.4.4 see [release verification](docs/changes-v2.4.4.md). The full experimental suite is preserved at the [beta 2 tag](https://github.com/JITHINDSK1/OMI/tree/v2.5.0-beta.2/tests).
+
 Experimental Windows x64 build, 2026-12-12. Stable reference v2.4.3 (3cad727). This resumes the interrupted changes and prior audit and SSD findings. [Measured results](ARCHITECTURE_BENCHMARKS.md) include regressions.
 
 ## Changes and rationale

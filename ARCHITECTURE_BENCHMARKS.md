@@ -1,5 +1,7 @@
 # Architecture measurements · 2026-12-12
 
+> Historical beta results. For stable v2.4.4 see [release verification](docs/changes-v2.4.4.md). The full experimental suite is preserved at the [beta 2 tag](https://github.com/JITHINDSK1/OMI/tree/v2.5.0-beta.2/tests).
+
 ## Recovered evidence
 
 Task 7079 (baseline) and task 7178 (interrupted build) used 3 s warm-up and 15 s sampling. Task 7074 lacked valid memory values. The older SSD report measured a different 10 s workload. None contained a matched compact-overlay and GDI comparison.

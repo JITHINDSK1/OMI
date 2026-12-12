@@ -9,7 +9,6 @@
 //   Ohman.exe --lamps        list the HID lighting devices this machine has and exit (read-only; support data)
 //   Ohman.exe --updated      started by the build it replaced: waits for that one to let go, then cleans it up
 using System;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
 
@@ -37,13 +36,8 @@ namespace Ohman {
         public static bool KeyboardTest;                      // --keyboard: open the keyboard page at start (screenshot aid)
         public static string StartPage = "";                  // --page home|fans|keyboard|settings|update
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool SetDefaultDllDirectories(uint DirectoryFlags);
-        const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x0800;
-
         [STAThread]
         public static int Main(string[] args) {
-            try { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); } catch { }
             bool demo = false, hidden = false, settings = false;
             string shot = null;
             var overrides = new System.Collections.Generic.List<string>();

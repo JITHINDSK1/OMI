@@ -157,28 +157,9 @@ namespace Ohman {
         const uint WM_APP_TOGGLE = Win32Hud.WM_APP + 16;
         const uint WM_APP_POLL_RATE = Win32Hud.WM_APP + 17;
 
-        const uint WM_HOTKEY = 0x0312, WM_COMMAND = 0x0111, WM_POWERBROADCAST = 0x0218, WM_WTSSESSION_CHANGE = 0x02B1;
+        const uint WM_HOTKEY = 0x0312, WM_COMMAND = 0x0111, WM_POWERBROADCAST = 0x0218;
         const uint WM_QUERYENDSESSION = 0x0011, WM_ENDSESSION = 0x0016, WM_DESTROY = 0x0002;
-        const uint PBT_APMPOWERSTATUSCHANGE = 0x000A, PBT_APMRESUMEAUTOMATIC = 0x0012, PBT_POWERSETTINGCHANGE = 0x8013;
-        const int WTS_SESSION_LOCK = 0x7, WTS_SESSION_UNLOCK = 0x8;
-        IntPtr hDisplayNotify = IntPtr.Zero;
-        bool wtsRegistered = false;
-        bool displayOff = false, sessionLocked = false;
-
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid PowerSettingGuid, int Flags);
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern bool UnregisterPowerSettingNotification(IntPtr Handle);
-        [DllImport("wtsapi32.dll", SetLastError = true)]
-        static extern bool WTSRegisterSessionNotification(IntPtr hWnd, int dwFlags);
-        [DllImport("wtsapi32.dll", SetLastError = true)]
-        static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
-        [StructLayout(LayoutKind.Sequential)]
-        struct POWERBROADCAST_SETTING {
-            public Guid PowerSetting;
-            public int DataLength;
-            public byte Data;
-        }
+        const uint PBT_APMPOWERSTATUSCHANGE = 0x000A, PBT_APMRESUMEAUTOMATIC = 0x0012;
         const int WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_CONTEXTMENU = 0x007B;
         const int WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
         const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, MOD_WIN = 8;
@@ -260,16 +241,12 @@ namespace Ohman {
             UpdateOverlay();
             PollRate();
             StartShowListener();
-            try {
-                Guid dispGuid = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47"); // GUID_CONSOLE_DISPLAY_STATE
-                hDisplayNotify = RegisterPowerSettingNotification(hwnd, ref dispGuid, 0);
-                wtsRegistered = WTSRegisterSessionNotification(hwnd, 0);
-            } catch { }
+            Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), 250, IntPtr.Zero);
 
-            if (!showWindowOnStart) Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), 1200, IntPtr.Zero);
             if (showWindowOnStart) ShowPanel();
             else {
                 NativeMemory.TrimFull();
+                ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(500); if (!uiVisible) NativeMemory.TrimFull(); });
             }
 
             MSG msg;
@@ -475,10 +452,6 @@ namespace Ohman {
         public void SetUiVisible(bool vis) {
             if (uiVisible == vis) return;
             uiVisible = vis;
-            if (hwnd != IntPtr.Zero) {
-                if (vis) Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_WS_TRIM));
-                else Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), 1200, IntPtr.Zero);
-            }
             PollRate();
             if (vis) {
                 if (dashboardTelemetry) Sensors.RequestGpuRefresh();
@@ -614,6 +587,7 @@ namespace Ohman {
                     if (fansNeeded) fanPollTimerActive = Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_FANS), 2000, IntPtr.Zero) != IntPtr.Zero;
                     else { Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS)); fanPollTimerActive = false; }
                 }
+                Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 1500 : 1200), IntPtr.Zero);
             }
         }
         void ReadFansAsync() {
@@ -875,18 +849,8 @@ namespace Ohman {
             if (exiting) return;
             exiting = true;
             if (quiet) quietExit = true;
-            try {
-                stopListen.Set();
-                if (listenThread == null || listenThread.Join(1000)) stopListen.Close();
-            } catch { }
-            if (hwnd != IntPtr.Zero) {
-                try { Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_WS_TRIM)); } catch { }
-                try { Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS)); } catch { }
-                try { Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_LOCK_CHECK)); } catch { }
-                try { if (hDisplayNotify != IntPtr.Zero) { UnregisterPowerSettingNotification(hDisplayNotify); hDisplayNotify = IntPtr.Zero; } } catch { }
-                try { if (wtsRegistered) { WTSUnRegisterSessionNotification(hwnd); wtsRegistered = false; } } catch { }
-            }
-            if (resetting) { try { E.S.Delete(); } catch { } }
+            try { stopListen.Set(); } catch { }
+            if (resetting) { try { E.S.Delete(); } catch { } } else { try { E.S.Save(); } catch { } }
             UnregisterHotkeys();
             if (trayAdded && hwnd != IntPtr.Zero) {
                 var nid = new NOTIFYICONDATAW { cbSize = Marshal.SizeOf(typeof(NOTIFYICONDATAW)), hWnd = hwnd, uID = 1 };
@@ -966,22 +930,8 @@ namespace Ohman {
                     onBattery = NativePower.IsOnBattery();
                     PollRate();
                     ThreadPool.QueueUserWorkItem(delegate { E.OnPowerSource(onBattery); });
-                } else if (ev == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero) {
-                    try {
-                        var ps = (POWERBROADCAST_SETTING)Marshal.PtrToStructure(lParam, typeof(POWERBROADCAST_SETTING));
-                        if (ps.DataLength >= 1) {
-                            displayOff = (ps.Data == 0);
-                            E.SetDisplayOrSessionSuspended(displayOff || sessionLocked);
-                        }
-                    } catch { }
                 }
                 return new IntPtr(1);
-            }
-            if (msg == WM_WTSSESSION_CHANGE) {
-                int ev = wParam.ToInt32();
-                if (ev == WTS_SESSION_LOCK) { sessionLocked = true; E.SetDisplayOrSessionSuspended(true); }
-                else if (ev == WTS_SESSION_UNLOCK) { sessionLocked = false; E.SetDisplayOrSessionSuspended(displayOff); }
-                return IntPtr.Zero;
             }
             if (msg == WM_QUERYENDSESSION) return new IntPtr(1);
             if (msg == WM_ENDSESSION) { if (wParam != IntPtr.Zero) ExitApp(true); return IntPtr.Zero; }

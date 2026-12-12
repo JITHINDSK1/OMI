@@ -85,7 +85,7 @@ namespace Ohman {
         internal void SetOptionalDemand(OverlayDemand demand) {
             var removed = optionalDemand & ~demand;
             optionalDemand = demand;
-            if (removed != OverlayDemand.None) SignalWake();
+            if (removed != OverlayDemand.None) wake.Set();
         }
         OverlayDemand registeredDemand;
         IntPtr pdhQuery, hTemp, hTempHi, hMptf, hUtil, hFreq, hPerf, hPkg, hGpuMem, hGpuUtil;
@@ -114,20 +114,19 @@ namespace Ohman {
         string nvsmi;
         ProcessStartInfo nvPsi;
         int nvFail;
-        DateTime nextNvRetryUtc = DateTime.MinValue;
         int gpuQuiet;
         volatile bool forceGpuRefresh;
         DateTime lastNv = DateTime.MinValue;
         public volatile bool SkipGpu;
         internal volatile int GpuOverlayInterval;
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
-        public bool HasNvidiaGpu { get { return hasNvidiaGpu && (nvmlReady || nvsmi != null); } }
+        public bool HasNvidiaGpu { get { return hasNvidiaGpu && nvsmi != null; } }
         public bool IsGpuActive { get { return HasNvidiaGpu && gpuQuiet < 3; } }
-        public bool IsGpuStale { get { lock (sync) return HasNvidiaGpu && (last.GpuRead == DateTime.MinValue || (DateTime.UtcNow - last.GpuRead).TotalMilliseconds > GpuStaleMs); } }
+        public bool IsGpuStale { get { return HasNvidiaGpu && (lastNv == DateTime.MinValue || (DateTime.UtcNow - lastNv).TotalMilliseconds > GpuStaleMs); } }
         public void RequestGpuRefresh() {
             if (!HasNvidiaGpu || SkipGpu) return;
             forceGpuRefresh = true;
-            SignalWake();
+            wake.Set();
         }
         readonly object sync = new object();
         readonly SensorSnapshot[] snaps = { new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot() };
@@ -616,19 +615,13 @@ namespace Ohman {
             int now = Math.Max(500, ms);
             if (now == intervalMs) return;
             intervalMs = now;
-            if (now < 3000) SignalWake();
+            if (now < 3000) wake.Set();
         }
 
-        void SignalWake() { lock (lifecycle) { if (!stop) wake.Set(); } }
-        readonly object lifecycle = new object();
         public void Start() {
-            lock (lifecycle) {
-                if (stop || worker != null) return;
-                worker = new Thread(delegate() {
-                    try { Loop(); } finally { ReleaseCounters(); }
-                }) { IsBackground = true, Name = "sensors" };
-                worker.Start();
-            }
+            if (worker != null) return;
+            worker = new Thread(Loop) { IsBackground = true, Name = "sensors" };
+            worker.Start();
         }
 
         void SetOptionalCounter(ref IntPtr counter, string path, bool enabled) {
@@ -681,7 +674,6 @@ namespace Ohman {
             int warm = 3;
             while (!stop) {
                 wake.Reset();
-                if (stop) break;
                 var s = snaps[snapIdx++ & 3];
                 s.Reset();
                 var demand = optionalDemand;
@@ -812,12 +804,8 @@ namespace Ohman {
                 else memStat = null;
 
                 // 6. GPU / VRAM
-                if (!SkipGpu && hasNvidiaGpu && !nvmlAttempted) {
-                    nvmlAttempted = true;
-                    TryInitNvml();
-                }
-                if ((nvmlReady || nvsmi != null) && DateTime.UtcNow >= nextNvRetryUtc && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.UtcNow; ReadNvidia(s, demand); if (!double.IsNaN(s.GpuTemp)) { NoteGpuActivity(s); s.GpuRead = DateTime.UtcNow; } }
-                else if (!nvmlReady && nvsmi == null && (hGpuMem != IntPtr.Zero || hGpuUtil != IntPtr.Zero || (demand & OverlayDemand.VramCapacity) != 0) && !SkipGpu) {
+                if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.UtcNow; ReadNvidia(s, demand); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.UtcNow; }
+                else if (nvsmi == null && (hGpuMem != IntPtr.Zero || hGpuUtil != IntPtr.Zero || (demand & OverlayDemand.VramCapacity) != 0) && !SkipGpu) {
                     if (hGpuMem != IntPtr.Zero && EnsureArrayBuffer(hGpuMem, out count)) {
                         long basePtr = pdhBuf.ToInt64();
                         double bestMem = 0;
@@ -849,10 +837,7 @@ namespace Ohman {
                 if ((demand & OverlayDemand.GpuClock) == 0) s.GpuMhz = double.NaN;
                 if ((demand & OverlayDemand.Vram) == 0) s.VramUsedMb = double.NaN;
                 if ((demand & OverlayDemand.VramCapacity) == 0) s.VramTotalMb = double.NaN;
-                if (SkipGpu || (s.GpuRead != DateTime.MinValue && (DateTime.UtcNow - s.GpuRead).TotalMilliseconds > GpuStaleMs)) {
-                    s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN;
-                    s.VramUsedMb = double.NaN; s.VramTotalMb = double.NaN;
-                }
+                if (s.GpuRead != DateTime.MinValue && (DateTime.UtcNow - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
                 lock (sync) last = s;
                 var h = Updated; if (h != null) { try { h(s); } catch { } }
                 wake.WaitOne(warm > 0 ? Math.Min(1000, intervalMs) : intervalMs);
@@ -918,128 +903,7 @@ namespace Ohman {
         const string NvBaseFields = "temperature.gpu,utilization.gpu,power.draw";
         const string NvCsv = " --format=csv,noheader,nounits";
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        static extern IntPtr LoadLibraryW(string lpLibFileName);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool FreeLibrary(IntPtr hModule);
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)]
-        static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlInitFn();
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlShutdownFn();
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetHandleByIndexFn(uint index, out IntPtr device);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetTempFn(IntPtr device, uint sensorType, out uint temp);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetUtilFn(IntPtr device, out NvmlUtilization util);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetPowerFn(IntPtr device, out uint powerMw);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetClockFn(IntPtr device, uint clockType, out uint clockMhz);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetMemFn(IntPtr device, out NvmlMemory mem);
-
-        [StructLayout(LayoutKind.Sequential)] struct NvmlUtilization { public uint gpu; public uint memory; }
-        [StructLayout(LayoutKind.Sequential)] struct NvmlMemory { public ulong total; public ulong free; public ulong used; }
-
-        IntPtr nvmlMod, nvmlDev;
-        bool nvmlReady, nvmlAttempted;
-        NvmlShutdownFn nvmlShutdown;
-        NvmlDeviceGetTempFn nvmlGetTemp;
-        NvmlDeviceGetUtilFn nvmlGetUtil;
-        NvmlDeviceGetPowerFn nvmlGetPower;
-        NvmlDeviceGetClockFn nvmlGetClock;
-        NvmlDeviceGetMemFn nvmlGetMem;
-
-        static T GetNvmlProc<T>(IntPtr mod, string name) where T : class {
-            IntPtr p = GetProcAddress(mod, name);
-            return p == IntPtr.Zero ? null : (Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T);
-        }
-
-        void TryInitNvml() {
-            IntPtr mod = IntPtr.Zero;
-            bool initialized = false;
-            try {
-                string[] cands = {
-                    Path.Combine(Environment.SystemDirectory, "nvml.dll"),
-                    @"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll"
-                };
-                foreach (string c in cands) {
-                    if (File.Exists(c)) { mod = LoadLibraryW(c); if (mod != IntPtr.Zero) break; }
-                }
-                if (mod == IntPtr.Zero && !string.IsNullOrEmpty(nvsmi)) {
-                    string near = Path.Combine(Path.GetDirectoryName(nvsmi), "nvml.dll");
-                    if (File.Exists(near)) mod = LoadLibraryW(near);
-                }
-                if (mod == IntPtr.Zero) return;
-                var init = GetNvmlProc<NvmlInitFn>(mod, "nvmlInit_v2") ?? GetNvmlProc<NvmlInitFn>(mod, "nvmlInit");
-                var getDev = GetNvmlProc<NvmlDeviceGetHandleByIndexFn>(mod, "nvmlDeviceGetHandleByIndex_v2") ?? GetNvmlProc<NvmlDeviceGetHandleByIndexFn>(mod, "nvmlDeviceGetHandleByIndex");
-                nvmlShutdown = GetNvmlProc<NvmlShutdownFn>(mod, "nvmlShutdown");
-                nvmlGetTemp = GetNvmlProc<NvmlDeviceGetTempFn>(mod, "nvmlDeviceGetTemperature");
-                nvmlGetUtil = GetNvmlProc<NvmlDeviceGetUtilFn>(mod, "nvmlDeviceGetUtilizationRates");
-                nvmlGetPower = GetNvmlProc<NvmlDeviceGetPowerFn>(mod, "nvmlDeviceGetPowerUsage");
-                nvmlGetClock = GetNvmlProc<NvmlDeviceGetClockFn>(mod, "nvmlDeviceGetClockInfo");
-                nvmlGetMem = GetNvmlProc<NvmlDeviceGetMemFn>(mod, "nvmlDeviceGetMemoryInfo");
-                if (init == null || getDev == null || nvmlGetTemp == null || nvmlShutdown == null || init() != 0) return;
-                initialized = true;
-                IntPtr dev;
-                if (getDev(0, out dev) != 0 || dev == IntPtr.Zero) return;
-                nvmlMod = mod;
-                nvmlDev = dev;
-                nvmlReady = true;
-            } catch {
-                nvmlReady = false;
-            } finally {
-                if (!nvmlReady && mod != IntPtr.Zero) {
-                    if (initialized) try { nvmlShutdown(); } catch { }
-                    FreeLibrary(mod);
-                }
-            }
-        }
-
-        bool TryReadNvml(SensorSnapshot s, OverlayDemand demand) {
-            if (!nvmlReady || nvmlDev == IntPtr.Zero) return false;
-            try {
-                uint temp;
-                if (nvmlGetTemp(nvmlDev, 0, out temp) != 0) return false;
-                if (temp > 0 && temp < 130) s.GpuTemp = temp;
-                if (nvmlGetUtil != null) {
-                    NvmlUtilization u;
-                    if (nvmlGetUtil(nvmlDev, out u) == 0 && u.gpu <= 100) s.GpuLoad = u.gpu;
-                }
-                if (nvmlGetPower != null) {
-                    uint mw;
-                    if (nvmlGetPower(nvmlDev, out mw) == 0) {
-                        double w = mw / 1000.0;
-                        if (w >= 0 && w < 250) s.GpuWatts = Math.Round(w, 1);
-                    }
-                }
-                if ((demand & OverlayDemand.GpuClock) != 0 && nvmlGetClock != null) {
-                    uint mhz;
-                    if (nvmlGetClock(nvmlDev, 0, out mhz) == 0 && mhz >= 100) s.GpuMhz = mhz;
-                }
-                if ((demand & (OverlayDemand.Vram | OverlayDemand.VramCapacity)) != 0 && nvmlGetMem != null) {
-                    NvmlMemory m;
-                    if (nvmlGetMem(nvmlDev, out m) == 0) {
-                        if ((demand & OverlayDemand.Vram) != 0) s.VramUsedMb = Math.Round(m.used / (1024.0 * 1024.0), 0);
-                        if ((demand & OverlayDemand.VramCapacity) != 0 && m.total > 0) s.VramTotalMb = Math.Round(m.total / (1024.0 * 1024.0), 0);
-                    }
-                }
-                return true;
-            } catch {
-                return false;
-            }
-        }
-
-        void NoteNvFail(string reason) {
-            nvFail++;
-            int backoffSec = Math.Min(300, 5 * (1 << Math.Min(nvFail - 1, 6)));
-            nextNvRetryUtc = DateTime.UtcNow.AddSeconds(backoffSec);
-            if (nvFail == 5 && reason != null) Log.Write("nvidia telemetry backoff (" + backoffSec + "s): " + reason);
-        }
-
         void ReadNvidia(SensorSnapshot s, OverlayDemand demand) {
-            if (nvmlReady && TryReadNvml(s, demand)) {
-                nvFail = 0;
-                nextNvRetryUtc = DateTime.MinValue;
-                return;
-            }
-            if (nvPsi == null) { NoteNvFail("nvml failed and nvidia-smi unavailable"); return; }
             bool clock = (demand & OverlayDemand.GpuClock) != 0;
             bool memory = (demand & OverlayDemand.Vram) != 0;
             bool capacity = (demand & OverlayDemand.VramCapacity) != 0;
@@ -1049,13 +913,13 @@ namespace Ohman {
                 using (var p = Process.Start(nvPsi)) {
                     var output = p.StandardOutput.ReadToEndAsync();
                     p.BeginErrorReadLine();
-                    if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } NoteNvFail("timeout"); return; }
-                    if (!output.Wait(100) || string.IsNullOrEmpty(output.Result)) { NoteNvFail("empty output"); return; }
+                    if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } nvFail++; return; }
+                    if (!output.Wait(100) || string.IsNullOrEmpty(output.Result)) { nvFail++; return; }
                     string response = output.Result;
                     int newline = response.IndexOfAny(new[] { '\r', '\n' });
                     string line = newline < 0 ? response : response.Substring(0, newline);
                     string[] parts = line.Split(',');
-                    if (parts.Length < 3) { NoteNvFail("malformed csv"); return; }
+                    if (parts.Length < 3) { nvFail++; return; }
                     double v;
                     if (double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0 && v < 130) s.GpuTemp = v;
                     if (double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 100) s.GpuLoad = v;
@@ -1066,29 +930,13 @@ namespace Ohman {
                     int capIndex = memIndex + (memory ? 1 : 0);
                     if (capacity && parts.Length > capIndex && double.TryParse(parts[capIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0) s.VramTotalMb = v;
                     nvFail = 0;
-                    nextNvRetryUtc = DateTime.MinValue;
                 }
-            } catch (Exception ex) { NoteNvFail(ex.Message); }
+            } catch (Exception ex) { nvFail++; if (nvFail == 5) Log.Write("nvidia-smi disabled: " + ex.Message); }
         }
 
         public void Dispose() {
-            lock (lifecycle) {
-                if (stop) return;
-                stop = true;
-                wake.Set();
-                if (worker == null) { wake.Dispose(); return; }
-            }
-            if (Thread.CurrentThread != worker) worker.Join(2000);
-        }
-
-        // The sampler owns the native handles even if a driver outlasts the join.
-        void ReleaseCounters() {
-            lock (lifecycle) { stop = true; wake.Dispose(); }
-            if (nvmlMod != IntPtr.Zero) {
-                if (nvmlShutdown != null) try { nvmlShutdown(); } catch { }
-                try { FreeLibrary(nvmlMod); } catch { }
-                nvmlMod = IntPtr.Zero; nvmlDev = IntPtr.Zero; nvmlReady = false;
-            }
+            stop = true;
+            wake.Set();
             try { if (pdhQuery != IntPtr.Zero) { PdhCloseQuery(pdhQuery); pdhQuery = IntPtr.Zero; } } catch { }
             try { if (pdhBuf != IntPtr.Zero) { Marshal.FreeHGlobal(pdhBuf); pdhBuf = IntPtr.Zero; } } catch { }
             try { if (wmiTempSearcher != null) { wmiTempSearcher.Dispose(); wmiTempSearcher = null; } } catch { }

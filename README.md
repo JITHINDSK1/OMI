@@ -1,6 +1,6 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **Experimental v2.5.0-beta.2** · Stable line v2.4.x. Physical hardware validation is incomplete. [Verification](ARCHITECTURE_AUDIT.md) · [Benchmarks and tradeoffs](ARCHITECTURE_BENCHMARKS.md) · [Release notes and rollback](docs/changes-v2.5.0-beta.2.md)
+> **[Stable v2.4.4](https://github.com/JITHINDSK1/OMI/releases/tag/v2.4.4)** · [Release notes and rollback](docs/changes-v2.4.4.md) · [Experimental v2.5.0-beta.2](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0-beta.2) needs physical hardware testing.
 
 
 <p align="center">

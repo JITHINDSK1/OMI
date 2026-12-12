@@ -68,9 +68,8 @@ $step = $engT.GetMethod('StepDeviceEffect', $flags)
 $phase = 0.0
 $fb = [Array]::CreateInstance($rgbT, 0)
 $sb = [Array]::CreateInstance($rgbT, 0)
-$lastSent = $null
 $fail = 0
-$args = @($engT.GetField('Light').GetValue($eng), $base, 4, 5, 100, $mask, $mCnt, $false, $true, $phase, $fb, $sb, $lastSent, $fail, $null, 'test')
+$args = @($engT.GetField('Light').GetValue($eng), $base, 4, 5, 100, $mask, $mCnt, $false, $true, $phase, $fb, $sb, $fail, $null, 'test')
 $step.Invoke($eng, $args)
 $out = [Array]$args[11] # scaledBuf
 

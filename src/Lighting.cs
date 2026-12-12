@@ -339,16 +339,9 @@ namespace Ohman {
             }
         }
         public static void SetBarControl(bool windows) {
-            int target = windows ? 1 : 0;
             foreach (string n in BarDeviceKeys()) {
-                try {
-                    using (var r = Registry.CurrentUser.OpenSubKey(Root + @"\Devices\" + n))
-                        if (r != null) {
-                            object cur = r.GetValue("AmbientLightingEnabled");
-                            if (cur != null && Convert.ToInt32(cur) == target) continue;
-                        }
-                    using (var k = Registry.CurrentUser.CreateSubKey(Root + @"\Devices\" + n)) k.SetValue("AmbientLightingEnabled", target, RegistryValueKind.DWord);
-                } catch (Exception ex) { Log.Write("dynamic bar lighting switch: " + ex.Message); }
+                try { using (var k = Registry.CurrentUser.CreateSubKey(Root + @"\Devices\" + n)) k.SetValue("AmbientLightingEnabled", windows ? 1 : 0, RegistryValueKind.DWord); }
+                catch (Exception ex) { Log.Write("dynamic bar lighting switch: " + ex.Message); }
             }
         }
 
@@ -365,16 +358,9 @@ namespace Ohman {
             }
         }
         public static void SetControl(bool windows) {
-            int target = windows ? 1 : 0;
             foreach (string n in DeviceKeys()) {
-                try {
-                    using (var r = Registry.CurrentUser.OpenSubKey(Root + @"\Devices\" + n))
-                        if (r != null) {
-                            object cur = r.GetValue("AmbientLightingEnabled");
-                            if (cur != null && Convert.ToInt32(cur) == target) continue;
-                        }
-                    using (var k = Registry.CurrentUser.CreateSubKey(Root + @"\Devices\" + n)) k.SetValue("AmbientLightingEnabled", target, RegistryValueKind.DWord);
-                } catch (Exception ex) { Log.Write("dynamic lighting switch: " + ex.Message); }
+                try { using (var k = Registry.CurrentUser.CreateSubKey(Root + @"\Devices\" + n)) k.SetValue("AmbientLightingEnabled", windows ? 1 : 0, RegistryValueKind.DWord); }
+                catch (Exception ex) { Log.Write("dynamic lighting switch: " + ex.Message); }
             }
         }
     }
@@ -491,14 +477,11 @@ namespace Ohman {
             };
         }
 
-        static string lastSavedJson;
-
         public static List<LightPreset> Load() {
             var list = GetBuiltIns();
             if (File.Exists(PresetsFile)) {
                 try {
                     string json = File.ReadAllText(PresetsFile, Encoding.UTF8);
-                    lastSavedJson = json;
                     var userList = ParsePresetsJson(json);
                     foreach (var u in userList) {
                         u.IsBuiltIn = false;
@@ -534,11 +517,7 @@ namespace Ohman {
                     else sb.AppendLine();
                 }
                 sb.AppendLine("]");
-                string json = sb.ToString();
-                if (!string.Equals(json, lastSavedJson, StringComparison.Ordinal)) {
-                    File.WriteAllText(PresetsFile, json, Encoding.UTF8);
-                    lastSavedJson = json;
-                }
+                File.WriteAllText(PresetsFile, sb.ToString(), Encoding.UTF8);
             } catch { }
         }
 
@@ -674,14 +653,9 @@ namespace Ohman {
                     if (i < userOnly.Count - 1) sb.AppendLine(","); else sb.AppendLine();
                 }
                 sb.AppendLine("]");
-                string json = sb.ToString();
-                if (!string.Equals(json, lastSavedBarJson, StringComparison.Ordinal)) {
-                    File.WriteAllText(FilePath, json, Encoding.UTF8);
-                    lastSavedBarJson = json;
-                }
+                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
             } catch { }
         }
-        static string lastSavedBarJson;
         static string Esc(string s) { return string.IsNullOrEmpty(s) ? "" : s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r"); }
     }
 }
