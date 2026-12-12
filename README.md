@@ -1,5 +1,8 @@
 # OMI — Hardware Control & UI Overhaul
 
+> **Experimental v2.5.0-beta.1** · Stable v2.4.3. Physical hardware validation is incomplete. [Verification](ARCHITECTURE_AUDIT.md) · [Benchmarks and tradeoffs](ARCHITECTURE_BENCHMARKS.md) · [Release notes and rollback](docs/changes-v2.5.0-beta.1.md)
+
+
 <p align="center">
   <strong>Ultra-lightweight, zero-bloat hardware companion for HP OMEN and Victus laptops.</strong><br>
   Complete control over fans, thermal modes, power gain, customizable profiles, keyboard remapping, and RGB lighting — without OMEN Gaming Hub's telemetry, ads, or background services.

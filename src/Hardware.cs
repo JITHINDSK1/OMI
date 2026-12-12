@@ -267,27 +267,50 @@ namespace Ohman {
     public static class Log {
         static readonly object Sync = new object();
         static bool off;                        // set by Delete: the reset is leaving, nothing more should be written
+        static long approxLen = -1;             // cached file length to avoid FileInfo stat syscalls on every write
+        public static bool Verbose = CheckVerbose();
+        static bool CheckVerbose() {
+            try {
+                if (Environment.GetEnvironmentVariable("OMI_VERBOSE") == "1") return true;
+                string cmd = Environment.CommandLine ?? "";
+                return cmd.IndexOf("--verbose", StringComparison.OrdinalIgnoreCase) >= 0;
+            } catch { return false; }
+        }
         /// <summary>Remove the log and its rotated copy. The reset dialog promises the log goes with the settings,
         /// and it is the only caller. Writing is switched off first so the teardown after it cannot recreate the
         /// file we just deleted.</summary>
         public static void Delete() {
             lock (Sync) {
                 off = true;
+                approxLen = 0;
                 try { if (File.Exists(Path)) File.Delete(Path); } catch { }
                 try { if (File.Exists(Path + ".1")) File.Delete(Path + ".1"); } catch { }
             }
         }
         public static string Path = DataPaths.Resolve("omi.log");
+        public static void WriteVerbose(string s) {
+            if (Verbose) Write(s);
+        }
         public static void Write(string s) {
             try {
                 lock (Sync) {
                     if (off) return;
-                    var fi = new FileInfo(Path);
-                    if (fi.Exists && fi.Length > 1024 * 1024) {
-                        string old = Path + ".1";
-                        try { if (File.Exists(old)) File.Delete(old); fi.MoveTo(old); } catch { }
+                    if (approxLen < 0) {
+                        var fi = new FileInfo(Path);
+                        approxLen = fi.Exists ? fi.Length : 0;
                     }
-                    File.AppendAllText(Path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + "  " + s + Environment.NewLine);
+                    if (approxLen > 1024 * 1024) {
+                        var fi = new FileInfo(Path);
+                        if (fi.Exists && fi.Length > 1024 * 1024) {
+                            string old = Path + ".1";
+                            try { if (File.Exists(old)) File.Delete(old); fi.MoveTo(old); approxLen = 0; } catch { }
+                        } else {
+                            approxLen = fi.Exists ? fi.Length : 0;
+                        }
+                    }
+                    string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + "  " + s + Environment.NewLine;
+                    File.AppendAllText(Path, line);
+                    approxLen += line.Length;
                 }
             } catch { }
         }
@@ -587,7 +610,7 @@ namespace Ohman {
 
         public void SetConcurrentTdp(int watts) {
             int minW = lastBaseTdp > 0 ? lastBaseTdp : 15;
-            int maxW = lastBaseTdp > 0 ? lastBaseTdp + 15 : 100;
+            int maxW = lastBaseTdp > 0 ? Math.Min(254, lastBaseTdp + 15) : 100;
             int clamped = Math.Max(minW, Math.Min(maxW, watts));
             Call(OP_CPU_POWER_SET, new byte[] { 0xFF, 0xFF, 0xFF, (byte)clamped }, 0);
         }

@@ -371,6 +371,7 @@ namespace Ohman {
 
         #region File Persistence (profiles.json)
         static string ProfilesFile { get { return DataPaths.Resolve("profiles.json"); } }
+        string lastSavedJson;
 
         public void Save() {
             try {
@@ -410,7 +411,14 @@ namespace Ohman {
                 }
                 sb.AppendLine("  ]");
                 sb.AppendLine("}");
-                File.WriteAllText(ProfilesFile, sb.ToString(), Encoding.UTF8);
+                string json = sb.ToString();
+                if (!string.Equals(json, lastSavedJson, StringComparison.Ordinal)) {
+                    string tmp = ProfilesFile + ".tmp";
+                    File.WriteAllText(tmp, json, Encoding.UTF8);
+                    if (File.Exists(ProfilesFile)) File.Replace(tmp, ProfilesFile, ProfilesFile + ".bak", true);
+                    else File.Move(tmp, ProfilesFile);
+                    lastSavedJson = json;
+                }
                 SyncTriggerTimer();
             } catch (Exception ex) {
                 Log.Write("ProfileManager.Save failed: " + ex.Message);
@@ -425,6 +433,7 @@ namespace Ohman {
                     return;
                 }
                 string json = File.ReadAllText(file, Encoding.UTF8);
+                lastSavedJson = json;
                 ParseJson(json);
                 if (Profiles.Count == 0) InitializeDefaults();
             } catch (Exception ex) {

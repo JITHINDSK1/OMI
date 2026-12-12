@@ -1,5 +1,8 @@
 # OMI Security, Safety & Reliability Audit — Phase 1 Findings
 
+> **Experimental v2.5.0-beta.1** · Stable v2.4.3. Physical hardware validation is incomplete. [Verification](ARCHITECTURE_AUDIT.md) · [Benchmarks and tradeoffs](ARCHITECTURE_BENCHMARKS.md) · [Release notes and rollback](docs/changes-v2.5.0-beta.1.md)
+
+
 > The December 8, 2026 [v2.4.2 release audit](docs/AUDIT_AND_CHANGES.md#v242-release-audit) records the current checks and findings. The Phase 1 results below refer to their original commit.
 
 **Scope:** Read-only audit of `src/`, `tools/`, `install.cmd`, `uninstall.cmd`, `.github/workflows/release.yml`, and `README.md` (commit `25e6678`).  

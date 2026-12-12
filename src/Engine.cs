@@ -40,7 +40,7 @@ namespace Ohman {
                 case "CurveRamp": if (Settings.TryInt(v, out n)) CurveRamp = Math.Max(1, Math.Min(10, n)); break;
                 case "Fan1": if (Settings.TryInt(v, out n)) Fan1 = n; break;
                 case "Fan2": if (Settings.TryInt(v, out n)) Fan2 = n; break;
-                case "TdpOffset": if (Settings.TryInt(v, out n)) TdpOffset = Math.Max(0, Math.Min(15, n)); break;   // the engine clamps again to the profile's range
+                case "TdpOffset": if (Settings.TryInt(v, out n)) TdpOffset = Math.Max(0, Math.Min(15, n)); break;   // 0..15 W (engine clamps to MaxOffset)
                 case "Gpu": if (Settings.TryInt(v, out n)) Gpu = (GpuLevel)Math.Max(0, Math.Min(2, n)); break;
                 case "GpuAuto": if (bool.TryParse(v, out b)) GpuAuto = b; break;
             }
@@ -147,15 +147,42 @@ namespace Ohman {
         public static Settings Load() {
             var s = new Settings();
             try {
-                if (!File.Exists(File_)) { s.FirstRun = true; return s; }
-                foreach (string raw in File.ReadAllLines(File_)) {
+                string src = File_;
+                if (!File.Exists(src)) {
+                    string bak = File_ + ".bak";
+                    if (File.Exists(bak)) { src = bak; Log.Write("settings load: recovering from backup"); }
+                    else { s.FirstRun = true; return s; }
+                }
+                string rawText = File.ReadAllText(src);
+                if (string.IsNullOrWhiteSpace(rawText) && src == File_ && File.Exists(File_ + ".bak")) {
+                    rawText = File.ReadAllText(File_ + ".bak");
+                    Log.Write("settings load: main file empty, recovered from backup");
+                }
+                s.lastSavedText = rawText;
+                foreach (string raw in rawText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None)) {
                     string line = raw.Trim();
                     int eq = line.IndexOf('=');
                     if (line.Length == 0 || line[0] == '#' || eq < 1) continue;
                     s.Apply(line.Substring(0, eq).Trim(), line.Substring(eq + 1).Trim());
                 }
                 s.Migrate();
-            } catch (Exception ex) { Log.Write("settings load: " + ex.Message); }
+            } catch (Exception ex) {
+                Log.Write("settings load: " + ex.Message);
+                try {
+                    string bak = File_ + ".bak";
+                    if (File.Exists(bak)) {
+                        string rawBak = File.ReadAllText(bak);
+                        foreach (string raw in rawBak.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None)) {
+                            string line = raw.Trim();
+                            int eq = line.IndexOf('=');
+                            if (line.Length == 0 || line[0] == '#' || eq < 1) continue;
+                            s.Apply(line.Substring(0, eq).Trim(), line.Substring(eq + 1).Trim());
+                        }
+                        s.Migrate();
+                        Log.Write("settings load: recovered from backup after error");
+                    }
+                } catch { }
+            }
             return s;
         }
 
@@ -249,10 +276,12 @@ namespace Ohman {
         }
 
         static readonly object saveSync = new object();
+        string lastSavedText;
         /// <summary>Remove the settings file. Only the reset uses this: it has just undone everything the file
         /// described, and leaving it would put all of it back the moment anything ran again.</summary>
         public void Delete() {
             NoPersist = true;
+            lastSavedText = null;
             try { if (System.IO.File.Exists(File_)) System.IO.File.Delete(File_); } catch { }
         }
 
@@ -326,7 +355,15 @@ namespace Ohman {
                 sb.AppendLine("StartHidden=" + StartHidden);
                 sb.AppendLine("# Name=   (optional: a different display name for the window and tray; no rebuild needed)");
                 if (!string.IsNullOrEmpty(Name)) sb.AppendLine("Name=" + Name);
-                File.WriteAllText(File_, sb.ToString());
+                string text = sb.ToString();
+                if (string.Equals(text, lastSavedText, StringComparison.Ordinal)) return;
+                string dir = Path.GetDirectoryName(File_);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                string tmp = File_ + ".tmp";
+                File.WriteAllText(tmp, text);
+                if (File.Exists(File_)) File.Replace(tmp, File_, File_ + ".bak", true);
+                else File.Move(tmp, File_);
+                lastSavedText = text;
             }
         }
     }
@@ -397,13 +434,17 @@ namespace Ohman {
             }
         }
         public bool Supports5700Rpm { get { return true; } }
-        DateTime userFanOverrideUntil = DateTime.MinValue;
         Sensors boundSensors;
         bool cpuTempEverValid, gpuTempEverValid;
         DateTime lastCpuTempValidAt = DateTime.MinValue, lastGpuTempValidAt = DateTime.MinValue;
         DateTime engineStartAt = DateTime.Now;
+        long lastCpuSampleTicks;
+        static double MonoElapsedSec(long sinceTicks) {
+            return sinceTicks == 0 ? double.MaxValue : (Stopwatch.GetTimestamp() - sinceTicks) / (double)Stopwatch.Frequency;
+        }
         bool missingSensorWarned, sensorFailSafeActive;
         int fanReadFailCount;
+        int heartbeatBusy, guardBusy, fanBusy;
         public string CpuTempSource = "";
         public void BindSensors(Sensors s) {
             if (boundSensors != null) boundSensors.Updated -= OnSensorUpdate;
@@ -422,6 +463,9 @@ namespace Ohman {
             CpuTempSource = snap.CpuTempSource ?? "";
             GpuTemp = snap.GpuTemp;
             OnBattery = snap.OnBattery;
+            if (!double.IsNaN(snap.CpuTemp) && snap.CpuTemp >= 10.0 && snap.CpuTemp <= 125.0) {
+                Interlocked.Exchange(ref lastCpuSampleTicks, Stopwatch.GetTimestamp());
+            }
         }
 
         ManagementEventWatcher watcher;
@@ -642,11 +686,12 @@ namespace Ohman {
             return true;
         }
         void FanTick() {
-            if (!BiosOk && !Hw.IsDemo) return;
+            if (stopping || (!BiosOk && !Hw.IsDemo)) return;
+            if (Interlocked.CompareExchange(ref fanBusy, 1, 0) != 0) return;
             bool leaveMax = false;
             try {
                 lock (applySync) {
-                    if (Emergency71Active || GuardActive) return;
+                    if (stopping || Emergency71Active || GuardActive) return;
                     switch (S.Fan) {
                         case FanMode.Auto: case FanMode.Custom: AutoTick(false); break;
                         case FanMode.Turbo6200: {
@@ -718,9 +763,17 @@ namespace Ohman {
                             if (MaxShouldStop()) { Log.Write("max fan: " + maxStopReason + ", back to auto"); leaveMax = true; }
                             break;
                     }
+                    if (leaveMax) {
+                        NoteFanMode(fanBeforeMax);
+                        S.Fan = fanBeforeMax;
+                        NoteFanMode(fanBeforeMax);
+                        ApplyFanCore();
+                        lastFanWrite = DateTime.Now;
+                    }
                 }
             } catch (Exception ex) { Log.Write("fan tick: " + ex.Message); }
-            if (leaveMax) { Say("Max fan off · " + maxStopReason); SetFan(fanBeforeMax, S.Fan1, S.Fan2, false); }
+            finally { Interlocked.Exchange(ref fanBusy, 0); }
+            if (leaveMax) { S.Save(); Say("Max fan off · " + maxStopReason); Changed(); }
         }
 
         // Work the UI hands over runs on one thread in the order it was posted. The thread pool does not promise that,
@@ -731,20 +784,19 @@ namespace Ohman {
         volatile bool stopping;
         public void Post(Action a) {
             if (a == null) return;
-            Thread start = null;
             lock (work) {
+                if (stopping) return;
                 work.Enqueue(a);
-                if (worker == null) { worker = new Thread(WorkLoop) { IsBackground = true, Name = "omi-work" }; start = worker; }
+                if (worker == null) { worker = new Thread(WorkLoop) { IsBackground = true, Name = "omi-work" }; worker.Start(); }
+                workReady.Set();
             }
-            if (start != null) start.Start();
-            workReady.Set();
         }
         void WorkLoop() {
             while (!stopping) {
                 workReady.WaitOne();
                 for (; ; ) {
                     Action a;
-                    lock (work) { if (work.Count == 0) break; a = work.Dequeue(); }
+                    lock (work) { if (stopping || work.Count == 0) break; a = work.Dequeue(); }
                     try { a(); } catch (Exception ex) { Log.Write("work: " + ex); }
                 }
             }
@@ -838,11 +890,21 @@ namespace Ohman {
         }
 
         public void Park() { Park(false); }
+        void StopWork() {
+            lock (work) {
+                if (stopping) return;
+                stopping = true;
+                work.Clear();
+                workReady.Set();
+            }
+            if (worker != null && worker != Thread.CurrentThread) worker.Join(2000);
+        }
         /// <param name="quiet">Nothing is going to need the parting level raised: Windows is logging off or
         /// restarting, or a replacement build is starting this second. The level we leave behind is replayed by
         /// the firmware for about two minutes, which on a restart is most of the next boot: an owner who quit at
         /// idle got Fallback back at the login screen and read it as the fans maxing out.</param>
         public void Park(bool quiet) {
+            StopWork();
             // Give the keyboard back before anything else. To paint it at all we switch Windows Dynamic Lighting
             // off, and we were never switching it back: quitting left the keyboard frozen on the last thing we
             // wrote, with Windows told to keep out of it. One owner uninstalled Ohman, rebooted, and still had
@@ -864,13 +926,19 @@ namespace Ohman {
         }
 
         public void Dispose() {
-            stopping = true; try { workReady.Set(); } catch { }
-            try { if (fx != null) fx.Dispose(); } catch { }
+            StopWork();
+            if (worker == null || !worker.IsAlive) workReady.Dispose();
+            lock (applySync) {
+            if (fx != null) { fx.Dispose(); fx = null; }
+            try { StopEffect(); } catch { }
             try { if (fanTimer != null) fanTimer.Dispose(); } catch { }
             try { if (stepDownTimer != null) stepDownTimer.Dispose(); } catch { }
             try { if (heartbeat != null) heartbeat.Dispose(); } catch { }
             try { if (guard != null) guard.Dispose(); } catch { }
             try { if (watcher != null) { watcher.Stop(); watcher.Dispose(); } } catch { }
+            try { var d = Light as IDisposable; if (d != null) d.Dispose(); } catch { }
+            try { var d = LightBar as IDisposable; if (d != null) d.Dispose(); } catch { }
+            }
         }
 
         // ---------- apply ----------
@@ -955,7 +1023,7 @@ namespace Ohman {
 
         public void ApplyAll(bool announce) {
             lock (applySync) {
-                if (!BiosOk && !Hw.IsDemo) return;
+                if (stopping || (!BiosOk && !Hw.IsDemo)) return;
                 SetBiosMode(false);
                 ApplyFanCore();
                 ApplyPowerCore();
@@ -1027,8 +1095,10 @@ namespace Ohman {
         }
 
         void StepDownTick() {
+            if (stopping) return;
+            bool notify = false;
             lock (applySync) {
-                if (Emergency71Active || GuardActive) {
+                if (stopping || Emergency71Active || GuardActive) {
                     StopStepDown();
                     return;
                 }
@@ -1037,8 +1107,8 @@ namespace Ohman {
                     int next2 = NextStepDown(curLevel2, targetFan2);
                     Log.Write("fan step-down: " + curLevel1 + "/" + curLevel2 + " -> " + next1 + "/" + next2 + " (target " + targetFan1 + "/" + targetFan2 + ")");
                     WriteLevelsRaw(next1, next2, "Fan step-down (" + Rpm(next1) + "/" + Rpm(next2) + ")");
-                    Changed();
-                    if (curLevel1 > targetFan1 || curLevel2 > targetFan2) {
+                    notify = true;
+                    if (!stopping && (curLevel1 > targetFan1 || curLevel2 > targetFan2)) {
                         StartStepDownTimer();
                     } else {
                         StopStepDown();
@@ -1047,6 +1117,7 @@ namespace Ohman {
                     StopStepDown();
                 }
             }
+            if (notify) Changed();
         }
 
         bool WriteLevels(int l1, int l2, string what) {
@@ -1130,7 +1201,7 @@ namespace Ohman {
         void MaxFan(bool on, string what) { Try(delegate { Hw.GetFanCount(); Hw.SetMaxFan(on); }, what); }
 
         void ApplyFanCore() {
-            if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) {
+            if (Emergency71Active || GuardActive) {
                 MaxFan(true, "Guard max fan");
                 return;
             }      // the guard owns the fans until it releases
@@ -1174,19 +1245,23 @@ namespace Ohman {
         bool gpuZeroRpmActive = false;
         /// <summary>Auto mode: one step of the software curve. Called every 5 s and on every mode change.</summary>
         void AutoTick(bool immediate) {
-            if ((S.Fan != FanMode.Auto && S.Fan != FanMode.Custom) || GuardActive || ReadOnly) return;
+            if ((S.Fan != FanMode.Auto && S.Fan != FanMode.Custom) || stopping || GuardActive || Emergency71Active || ReadOnly) return;
             if (fanWriteFailures >= 3 && (DateTime.Now - lastFanWrite).TotalSeconds < 60) return;   // back off; retry once a minute
             try { IrTemp = Hw.GetTemperature(); } catch { IrTemp = double.NaN; }
             if (immediate) { smoothCpu = CpuTemp; smoothGpu = GpuTemp; cpuGone = gpuGone = 0; }
             else { smoothCpu = Smooth(CpuTemp, smoothCpu, ref cpuGone); smoothGpu = Smooth(GpuTemp, smoothGpu, ref gpuGone); }
+            if (boundSensors != null && MonoElapsedSec(Interlocked.Read(ref lastCpuSampleTicks)) > 15.0) smoothCpu = double.NaN;
+            if (boundSensors != null && boundSensors.IsGpuStale) smoothGpu = double.NaN;
             FanCurve curve = S.Fan == FanMode.Custom ? CustomCurve() : P.Curve;
             int[] target = curve.Target(smoothCpu, smoothGpu, IrTemp);
             
-            // Automatic zero-RPM in any mode if under 45°C or if temperature is unknown ("doesn't know what to do").
-            // Fans MUST stay at 0 RPM until and unless temperature is explicitly over 45°C (or over 70°C in Quiet mode).
+            // Automatic zero-RPM in any mode if under 45°C.
+            // When temperature is unknown (NaN), keep zero-RPM disabled so FanCurve.Target applies its conservative Fallback.
             // 1. CPU Fan:
             bool cpuKnown = !double.IsNaN(smoothCpu);
-            if (!cpuKnown || smoothCpu <= 45.0) {
+            if (!cpuKnown) {
+                cpuZeroRpmActive = false;
+            } else if (smoothCpu <= 45.0) {
                 cpuZeroRpmActive = true;
             } else if (ModeIndex == 0) {
                 // In Quiet mode: stays off even if it hits 60°C, and only turns on at 70°C
@@ -1200,7 +1275,9 @@ namespace Ohman {
 
             // 2. GPU Fan (completely independent):
             bool gpuKnown = !double.IsNaN(smoothGpu);
-            if (!gpuKnown || smoothGpu <= 45.0) {
+            if (!gpuKnown) {
+                gpuZeroRpmActive = false;
+            } else if (smoothGpu <= 45.0) {
                 gpuZeroRpmActive = true;
             } else if (ModeIndex == 0) {
                 // In Quiet mode: stays off even if it hits 60°C, and only turns on at 70°C
@@ -1226,7 +1303,7 @@ namespace Ohman {
             if (!changed && !refresh) return;
             bool ok = WriteLevels(n1, n2, "Fan curve");
             lastFanWrite = DateTime.Now;
-            if (changed && ok) Log.Write("curve " + n1 + "/" + n2 + " (target " + target[0] + ", cpu " + Fmt(smoothCpu) + " gpu " + Fmt(smoothGpu) + " ir " + Fmt(IrTemp) + ")");
+            if (changed && ok) Log.WriteVerbose("curve " + n1 + "/" + n2 + " (target " + target[0] + ", cpu " + Fmt(smoothCpu) + " gpu " + Fmt(smoothGpu) + " ir " + Fmt(IrTemp) + ")");
         }
         DateTime lastFanWrite = DateTime.MinValue;
         public static readonly int[] CurveTemps = { 30, 40, 50, 60, 70, 80, 90 };
@@ -1269,7 +1346,7 @@ namespace Ohman {
         }
         public void SetCurveRamp(int seconds) { S.Cur.CurveRamp = Math.Max(1, Math.Min(10, seconds)); S.Save(); Changed(); }
         public void SetMaxBackWhenCool(bool on) { S.MaxBackWhenCool = on; if (!on) maxCoolSince = DateTime.MinValue; S.Save(); Changed(); }
-        public void SetMaxStopAfter(int minutes) { S.MaxStopAfterMin = Math.Max(0, minutes); S.Save(); Changed(); }
+        public void SetMaxStopAfter(int minutes) { S.MaxStopAfterMin = Math.Max(0, Math.Min(240, minutes)); S.Save(); Changed(); }
         public void SetManualLinked(bool on) { S.ManualLinked = on; S.Save(); Changed(); }
         /// <summary>Start a custom curve from this model's own points (the "Edit as curve" link on the Auto page).</summary>
         public void SeedCurveFromVendor() {
@@ -1338,17 +1415,20 @@ namespace Ohman {
         }
         void SetModeCore(int index, bool announce) {
             index = Math.Max(0, Math.Min(3, index));
-            S.ModeIndex = index;
-            S.Save();
-            NoteFanMode(S.Fan);                                      // the new mode brings its own fan setting with it
+            bool modeChangedOk = false;
             lock (applySync) {
+                if (stopping) return;
+                S.ModeIndex = index;
+                NoteFanMode(S.Fan);                                      // the new mode brings its own fan setting with it
                 // the mode's own profile comes with it: fans, power gain and GPU power are remembered per mode
-                if (SetBiosMode(false)) { if (announce) Say(ModeName + " mode"); }
+                modeChangedOk = SetBiosMode(false);
                 if (!GuardActive) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
                 ApplyPowerCore();
                 ApplyGpuCore();
                 if (S.SyncWinPower) SetWinPowerOverlay(index);
             }
+            S.Save();
+            if (announce && modeChangedOk) Say(ModeName + " mode");
             Changed();
         }
 
@@ -1364,27 +1444,22 @@ namespace Ohman {
                 Changed();
                 return;
             }
-            // Max fan is a detour, not a destination: remember what it interrupted so leaving it puts the fans
-            // back under the curve the owner drew rather than handing them to the firmware's own.
-            if (mode == FanMode.Max && S.Fan != FanMode.Max) { maxSince = DateTime.MinValue; fanBeforeMax = S.Fan; }   // saved with S below
-            NoteFanMode(mode);
-            S.Fan = mode;
-            int ceiling = (mode == FanMode.Turbo6200 || f1 > 57 || f2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
-            S.Fan1 = ClampLevel(f1, ceiling);
-            S.Fan2 = ClampLevel(f2, ceiling);
-            NoteFanMode(mode);
-            S.Save();
+            lock (applySync) {
+                if (stopping || GuardActive || Emergency71Active || sensorFailSafeActive) return;
+                // Max fan is a detour, not a destination: remember what it interrupted so leaving it puts the fans
+                // back under the curve the owner drew rather than handing them to the firmware's own.
+                if (mode == FanMode.Max && S.Fan != FanMode.Max) { maxSince = DateTime.MinValue; fanBeforeMax = S.Fan; }
+                NoteFanMode(mode);
+                S.Fan = mode;
+                int ceiling = (mode == FanMode.Turbo6200 || f1 > 57 || f2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
+                S.Fan1 = ClampLevel(f1, ceiling);
+                S.Fan2 = ClampLevel(f2, ceiling);
+                NoteFanMode(mode);
 
-            // When user changes fan, respect the user's explicit command and release any thermal guard max-fan hold
-            if (Emergency71Active || GuardActive) {
-                Log.Write("User explicitly changed fan (" + mode + " " + f1 + "/" + f2 + "): releasing thermal guard hold");
-                Emergency71Active = false;
-                GuardActive = false;
-                userFanOverrideUntil = DateTime.Now.AddSeconds(60);
-                lock (applySync) MaxFan(false, "User fan override");
+                ApplyFanCore();
+                lastFanWrite = DateTime.Now;
             }
-
-            lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
+            S.Save();
             if (announce) Say(mode == FanMode.Turbo6200 ? "Heat Wipe (6200 RPM) active" : mode == FanMode.Max ? "Max fan" : mode == FanMode.Manual ? "Fans " + Rpm(S.Fan1) + " / " + Rpm(S.Fan2) : mode == FanMode.Custom ? "Fans on your curve" : "Fans auto");
             Changed();
         }
@@ -1392,6 +1467,7 @@ namespace Ohman {
 
         public void SetTdpOffset(int off, bool announce) {
             lock (applySync) {
+                if (stopping) return;
                 if (PowerGainAllowed || (PowerGainAvailable && P.HasPowerGain)) {
                     int previous = S.TdpOffset;
                     S.TdpOffset = Math.Max(0, Math.Min(MaxOffset, off));
@@ -1426,8 +1502,9 @@ namespace Ohman {
         // ---------- heartbeat ----------
         bool oghUiWasRunning = false;
         void Heartbeat() {
+            if (stopping || (!BiosOk && !Hw.IsDemo)) return;
+            if (Interlocked.CompareExchange(ref heartbeatBusy, 1, 0) != 0) return;
             try {
-                if (!BiosOk && !Hw.IsDemo) return;
                 
                 bool oghUiRunning = NativeProc.IsRunning("OmenCommandCenter");
                 
@@ -1448,18 +1525,21 @@ namespace Ohman {
                 
                 if (oghUiRunning && S.SuppressOgh) {
                     lock (applySync) {
-                        if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) MaxFan(true, "Guard max fan");
+                        if (stopping) return;
+                        if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
                     }
                     return;
                 }
                 
                 lock (applySync) {
-                    if ((Emergency71Active || GuardActive) && DateTime.Now >= userFanOverrideUntil) MaxFan(true, "Guard max fan");
+                    if (stopping) return;
+                    if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
                     SetBiosMode(false);   // fans are handled by FanTick; this only pins mode and power
                     ApplyPowerCore();
                     LastHeartbeat = DateTime.Now;
                 }
             } catch (Exception ex) { Log.Write("heartbeat: " + ex.Message); }
+            finally { Interlocked.Exchange(ref heartbeatBusy, 0); }
         }
 
         // ---------- thermal guard ----------
@@ -1483,8 +1563,15 @@ namespace Ohman {
             Changed();
         }
         void GuardTick() {
-            if (!BiosOk || Hw.IsDemo || ReadOnly) return;      // read-only boards: nothing to force, the firmware's own limits apply
+            if (stopping || !BiosOk || Hw.IsDemo || ReadOnly) return;      // read-only boards: nothing to force, the firmware's own limits apply
+            if (Interlocked.CompareExchange(ref guardBusy, 1, 0) != 0) return;
+            try {
+                lock (applySync) { if (!stopping) GuardTickLocked(); }
+            } finally { Interlocked.Exchange(ref guardBusy, 0); }
+        }
+        void GuardTickLocked() {
             if (!S.Guard) {
+                bool changedOff = false;
                 if (GuardActive || Emergency71Active || sensorFailSafeActive) {
                     GuardActive = false;
                     Emergency71Active = false;
@@ -1492,16 +1579,20 @@ namespace Ohman {
                     guardSafeSince = DateTime.MinValue;
                     emergency71SafeSince = DateTime.MinValue;
                     curLevel1 = curLevel2 = -1;
-                    lock (applySync) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
-                    Changed();
+                    ApplyFanCore();
+                    lastFanWrite = DateTime.Now;
+                    changedOff = true;
                 }
+                if (changedOff) Changed();
                 return;
             }
             DateTime now = DateTime.Now;
             double t = CpuTemp;
             double g = GpuTemp;
-            bool cpuKnown = !double.IsNaN(t) && t >= 10.0 && t <= 125.0;
-            bool gpuKnown = !double.IsNaN(g) && g > 0.0 && g < 130.0;
+            long cpuSampleTicks = Interlocked.Read(ref lastCpuSampleTicks);
+            bool cpuFresh = boundSensors == null || MonoElapsedSec(cpuSampleTicks) <= 15.0;
+            bool cpuKnown = cpuFresh && !double.IsNaN(t) && t >= 10.0 && t <= 125.0;
+            bool gpuKnown = (boundSensors == null || !boundSensors.IsGpuStale) && !double.IsNaN(g) && g > 0.0 && g < 130.0;
             if (cpuKnown) { cpuTempEverValid = true; lastCpuTempValidAt = now; }
             if (gpuKnown) { gpuTempEverValid = true; lastGpuTempValidAt = now; }
 
@@ -1510,16 +1601,8 @@ namespace Ohman {
                 boundSensors.RequestGpuRefresh();
             }
 
-            // Unconditional hard thermal ceiling: overrides user fan overrides and every mode.
+            // Hard thermal ceiling takes priority across modes while Guard is enabled.
             bool hardCeilingHit = (cpuKnown && t >= GuardLimits.CpuHardCeiling) || (gpuKnown && g >= GuardLimits.GpuHardCeiling);
-            if (hardCeilingHit) {
-                if (userFanOverrideUntil != DateTime.MinValue) {
-                    userFanOverrideUntil = DateTime.MinValue;
-                    Log.Write("HARD THERMAL CEILING (" + (cpuKnown ? "CPU " + t.ToString("0") + "°" : "") + (gpuKnown ? " GPU " + g.ToString("0") + "°" : "") + "): overriding user fan hold");
-                }
-            } else if (now < userFanOverrideUntil) {
-                return;
-            }
 
             // Missing-sensor fail-safe:
             // - Previously worked in this session -> max fan + visible warning if missing > MissingSensorTimeoutSec.
@@ -1535,14 +1618,14 @@ namespace Ohman {
                     string which = cpuLost ? "CPU" : "GPU";
                     Log.Write("SENSOR FAIL-SAFE engaged: " + which + " temperature lost > " + GuardLimits.MissingSensorTimeoutSec + "s");
                     Fire(Toast, which + " temperature sensor lost: fans set to max", true);
-                    lock (applySync) MaxFan(true, "Sensor fail-safe max fan");
+                    MaxFan(true, "Sensor fail-safe max fan");
                     Changed();
                 } else {
-                    lock (applySync) MaxFan(true, "Sensor fail-safe max fan");
+                    MaxFan(true, "Sensor fail-safe max fan");
                 }
                 return;
             }
-            if (sensorFailSafeActive && cpuKnown && (!boundSensors.IsGpuActive || gpuKnown)) {
+            if (sensorFailSafeActive && cpuKnown && (boundSensors == null || !boundSensors.IsGpuActive || gpuKnown)) {
                 sensorFailSafeActive = false;
                 Log.Write("sensor fail-safe cleared: readings recovered");
             }
@@ -1557,7 +1640,7 @@ namespace Ohman {
                 int c = -1;
                 bool fanReadOk = false;
                 try {
-                    lock (applySync) { f = Hw.GetFanLevels(); c = Hw.GetTemperature(); }
+                    f = Hw.GetFanLevels(); c = Hw.GetTemperature();
                     fanReadOk = f != null && f.Length >= 2 && f[0] >= 0;
                     if (fanReadOk) fanReadFailCount = 0; else fanReadFailCount++;
                 } catch (Exception fex) {
@@ -1572,7 +1655,7 @@ namespace Ohman {
                         Log.Write("FAN SENSOR FAIL-SAFE engaged: fan read failed " + fanReadFailCount + "x at cpu=" + t.ToString("0") + "°C");
                         Fire(Toast, "Fan read failed at " + t.ToString("0") + "°: fans to max", true);
                     }
-                    lock (applySync) MaxFan(true, "Fan sensor fail-safe");
+                    MaxFan(true, "Fan sensor fail-safe");
                     Changed();
                     return;
                 }
@@ -1591,12 +1674,12 @@ namespace Ohman {
                         Fire(Toast, "Thermal event: Switching Quiet to Balanced", true);
                         SetModeCore(1, false);
                     }
-                    lock (applySync) MaxFan(true, "Emergency max fan");
+                    MaxFan(true, "Emergency max fan");
                     Changed();
                 } else if (Emergency71Active) {
                     if (emergencyHot) {
                         emergency71SafeSince = DateTime.MinValue;
-                        lock (applySync) MaxFan(true, "Emergency max fan");
+                        MaxFan(true, "Emergency max fan");
                     } else {
                         if (emergency71SafeSince == DateTime.MinValue) emergency71SafeSince = now;
                         else if ((now - emergency71SafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
@@ -1605,7 +1688,7 @@ namespace Ohman {
                             Fire(Toast, "Emergency guard released", false);
                             if (!GuardActive) {
                                 curLevel1 = curLevel2 = Math.Max(57, P.Curve.Ceiling);
-                                lock (applySync) { ApplyFanCore(); lastFanWrite = now; }
+                                ApplyFanCore(); lastFanWrite = now;
                             }
                             Changed();
                         }
@@ -1622,27 +1705,27 @@ namespace Ohman {
                     || hardCeilingHit;
                 bool stalled = fanReadOk && cpuKnown && t >= P.Guard.StallCpu && (FanCount == 1
                     ? (f[0] >= 0 && f[0] < Math.Max(4, P.Guard.StallLevelSum / 2))
-                    : (f[0] >= 0 && f[1] >= 0 && (f[0] + f[1]) < P.Guard.StallLevelSum));
+                    : (f[0] >= 0 && f[1] >= 0 && (f[0] == 0 || f[1] == 0 || (f[0] + f[1]) < P.Guard.StallLevelSum)));
                 if ((hot || stalled) && !GuardActive) {
                     GuardActive = true;
                     guardSafeSince = DateTime.MinValue;
                     StopStepDown();
                     Log.Write("THERMAL GUARD engaged: cpu=" + (cpuKnown ? t.ToString("0") : "?") + " gpu=" + (gpuKnown ? g.ToString("0") : "?") + " chassis=" + c + " fans=" + (fanReadOk ? f[0] + "/" + f[1] : "?/?") + (stalled ? " (stalled)" : ""));
                     Fire(Toast, "Thermal guard: fans to max (" + (cpuKnown ? "CPU " + t.ToString("0") + "°" : "?") + (gpuKnown ? ", GPU " + g.ToString("0") + "°" : "") + ")", true);
-                    lock (applySync) MaxFan(true, "Guard max fan");
+                    MaxFan(true, "Guard max fan");
                     Changed();
                 } else if (GuardActive) {
                     bool safe = (!cpuKnown || t < P.Guard.CpuSafe)
                         && (!gpuKnown || g < P.Guard.GpuSafe)
                         && (!chassisUsable || c < P.Guard.ChassisSafe);
-                    if (!safe) { guardSafeSince = DateTime.MinValue; lock (applySync) MaxFan(true, "Guard max fan"); }
+                    if (!safe) { guardSafeSince = DateTime.MinValue; MaxFan(true, "Guard max fan"); }
                     else if (guardSafeSince == DateTime.MinValue) guardSafeSince = now;
                     else if ((now - guardSafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
                         GuardActive = false;
                         Log.Write("thermal guard released; fan mode back to " + S.Fan);
                         Fire(Toast, "Thermal guard released", false);
                         curLevel1 = curLevel2 = Math.Max(57, P.Curve.Ceiling);         // were at max fan; step down gracefully if cooling allows
-                        lock (applySync) { ApplyFanCore(); lastFanWrite = now; }   // the current mode's own fan setting, nothing saved
+                        ApplyFanCore(); lastFanWrite = now;   // the current mode's own fan setting, nothing saved
                         Changed();
                     }
                 }
@@ -1653,7 +1736,13 @@ namespace Ohman {
             // firmware state is lost across sleep / Modern Standby; re-read AC/DC state and re-apply after WMI is back
             new Thread(delegate() {
                 Thread.Sleep(4000);
+                if (stopping) return;
                 try { OnBattery = NativePower.IsOnBattery(); } catch { }
+                // Reset sensor grace windows across sleep so GuardTick does not false-trip before Sensors refreshes
+                DateTime now = DateTime.Now;
+                lastCpuTempValidAt = now;
+                lastGpuTempValidAt = now;
+                Interlocked.Exchange(ref lastCpuSampleTicks, 0);
                 Log.Write("resume: re-applying (onBattery=" + OnBattery + ")");
                 ApplyAll(false);
                 GuardTick();
@@ -1971,6 +2060,7 @@ namespace Ohman {
         Rgb[] Scaled(Rgb[] c) { return ScaledAt(c, S.LightLevel); }
 
         void SyncEffectTimer() {
+            if (stopping || lightingSuspended) return;
             bool need = (Light != null && S.Light == 1 && S.LightEffect != 0)
                      || (LightBar != null && S.BarLight == 1 && S.BarEffect != 0);
             if (need) StartEffect(); else StopEffect();
@@ -2106,10 +2196,19 @@ namespace Ohman {
         System.Threading.Timer fx;
         double fxPhase, barPhase;
         int fxFailures, barFailures;
-        Rgb[] fxFrame = new Rgb[0], fxScaled = new Rgb[0];
-        Rgb[] barFrame = new Rgb[0], barScaled = new Rgb[0];
+        Rgb[] fxFrame = new Rgb[0], fxScaled = new Rgb[0], fxLastSent;
+        Rgb[] barFrame = new Rgb[0], barScaled = new Rgb[0], barLastSent;
         ScreenSampler screenSampler;
-        void StartEffect() { fxFailures = 0; barFailures = 0; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 20, 120); else fx.Change(20, 120); }
+        volatile bool lightingSuspended;
+        public void SetDisplayOrSessionSuspended(bool suspended) {
+            lock (applySync) {
+                if (stopping) return;
+                lightingSuspended = suspended;
+                if (suspended) StopEffect();
+                else SyncEffectTimer();
+            }
+        }
+        void StartEffect() { fxFailures = 0; barFailures = 0; fxLastSent = null; barLastSent = null; if (fx == null) fx = new System.Threading.Timer(delegate { EffectTick(); }, null, 20, 120); else fx.Change(20, 120); }
         void StopEffect() {
             if (fx != null) fx.Change(Timeout.Infinite, Timeout.Infinite);
             if (screenSampler != null) { try { screenSampler.Dispose(); } catch { } screenSampler = null; }
@@ -2135,7 +2234,7 @@ namespace Ohman {
             }
             return screenSampler.SampleRegion(1, 14, 1, 7);
         }
-        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, bool[] activeMask, int activeCount, bool isBar, bool screenOk, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
+        void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, bool[] activeMask, int activeCount, bool isBar, bool screenOk, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref Rgb[] lastSent, ref int failures, Action<Rgb[]> cb, string tag) {
             if (dev == null || baseCols == null || baseCols.Length == 0) return;
             int len = baseCols.Length;
             if (frameBuf.Length != len) { frameBuf = new Rgb[len]; scaledBuf = new Rgb[len]; }
@@ -2165,15 +2264,33 @@ namespace Ohman {
                 frameBuf[i] = col;
                 scaledBuf[i] = col.Boost(f);
             }
-            try { dev.SetColors(scaledBuf); failures = 0; if (cb != null) cb(scaledBuf); }
+            bool unchanged = lastSent != null && lastSent.Length == len;
+            if (unchanged) {
+                for (int i = 0; i < len; i++) {
+                    if (lastSent[i].R != scaledBuf[i].R || lastSent[i].G != scaledBuf[i].G || lastSent[i].B != scaledBuf[i].B) {
+                        unchanged = false;
+                        break;
+                    }
+                }
+            }
+            if (unchanged) { failures = 0; return; }
+            try {
+                dev.SetColors(scaledBuf);
+                if (lastSent == null || lastSent.Length != len) lastSent = new Rgb[len];
+                Array.Copy(scaledBuf, lastSent, len);
+                failures = 0;
+                if (cb != null) cb(scaledBuf);
+            }
             catch (Exception ex) { if (++failures >= 5) { Log.Write(tag + " effect stopped: " + ex.Message); } }
         }
         void EffectTick() {
+            if (stopping || lightingSuspended) return;
             bool kbdOn = Light != null && S.Light == 1 && S.LightEffect != 0;
             bool barOn = LightBar != null && S.BarLight == 1 && S.BarEffect != 0;
-            if (!kbdOn && !barOn) return;
             if (!Monitor.TryEnter(applySync, 50)) return;
             try {
+                if (stopping || lightingSuspended) return;
+                if (!kbdOn && !barOn) { StopEffect(); return; }
                 bool needScreen = (kbdOn && S.LightEffect == 4 && fxFailures < 5) || (barOn && S.BarEffect == 4 && barFailures < 5);
                 bool screenOk = false;
                 if (needScreen) {
@@ -2183,8 +2300,8 @@ namespace Ohman {
                     try { screenSampler.Dispose(); } catch { }
                     screenSampler = null;
                 }
-                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, lightEffectMask, lightEffectMaskCount, false, screenOk, ref fxPhase, ref fxFrame, ref fxScaled, ref fxFailures, FrameChanged, "lighting");
-                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, barEffectMask, barEffectMaskCount, true, screenOk, ref barPhase, ref barFrame, ref barScaled, ref barFailures, BarFrameChanged, "lightbar");
+                if (kbdOn && fxFailures < 5) StepDeviceEffect(Light, LightColors, S.LightEffect, S.LightSpeed, S.LightLevel, lightEffectMask, lightEffectMaskCount, false, screenOk, ref fxPhase, ref fxFrame, ref fxScaled, ref fxLastSent, ref fxFailures, FrameChanged, "lighting");
+                if (barOn && barFailures < 5) StepDeviceEffect(LightBar, BarColors, S.BarEffect, S.BarSpeed, S.BarLevel, barEffectMask, barEffectMaskCount, true, screenOk, ref barPhase, ref barFrame, ref barScaled, ref barLastSent, ref barFailures, BarFrameChanged, "lightbar");
                 if ((!kbdOn || fxFailures >= 5) && (!barOn || barFailures >= 5)) StopEffect();
             } finally { Monitor.Exit(applySync); }
         }

@@ -71,9 +71,10 @@ namespace Ohman {
                 var uri = new Uri(dir.TrimEnd('\\') + "\\");
                 UiFont = new FontFamily(uri, "./#IBM Plex Sans, Segoe UI");
                 MonoFont = new FontFamily(uri, "./#IBM Plex Mono, Consolas");
-                Log.Write("fonts: " + dir);
+                if (!loggedFontDir) { loggedFontDir = true; Log.Write("fonts: " + dir); }
             } catch (Exception ex) { Log.Write("fonts: " + ex.Message + " (using Segoe UI)"); }
         }
+        static bool loggedFontDir;
 
         /// <summary>Animate a double property: the base value is set first, the animation runs from the old value and lets go.</summary>
         public static void Glide(DependencyObject o, DependencyProperty p, double to, int ms, bool spring) {

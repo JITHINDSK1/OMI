@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   build:
+    # Prereleases require explicit, verified assets and manual publication.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

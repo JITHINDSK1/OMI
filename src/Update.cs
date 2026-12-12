@@ -10,6 +10,7 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 
 namespace Ohman {
@@ -280,9 +281,34 @@ namespace Ohman {
                     dwStateAction = 0
                 };
                 int hr = WinVerifyTrust(IntPtr.Zero, ref action, ref wd);
-                return hr == 0;
+                if (hr != 0) return false;
+                return VerifySignerIdentity(path);
             } finally {
+                Marshal.DestroyStructure(pFile, typeof(WINTRUST_FILE_INFO));
                 Marshal.FreeHGlobal(pFile);
+            }
+        }
+
+        static bool VerifySignerIdentity(string path) {
+            try {
+                using (var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(path))) {
+                    string exe = typeof(Update).Assembly.Location;
+                    if (!string.IsNullOrEmpty(exe) && File.Exists(exe)) {
+                        try {
+                            using (var selfCert = new X509Certificate2(X509Certificate.CreateFromSignedFile(exe))) {
+                                if (!string.IsNullOrEmpty(selfCert.Thumbprint) &&
+                                    string.Equals(cert.Thumbprint, selfCert.Thumbprint, StringComparison.OrdinalIgnoreCase))
+                                    return true;
+                            }
+                        } catch { }
+                    }
+                    string subj = cert.Subject ?? "";
+                    Log.Write("update: rejected unexpected signer '" + subj + "' (" + cert.Thumbprint + ")");
+                    return false;
+                }
+            } catch (Exception ex) {
+                Log.Write("update: signer inspection failed: " + ex.Message);
+                return false;
             }
         }
 
@@ -341,6 +367,7 @@ namespace Ohman {
                 if (string.IsNullOrEmpty(exe)) throw new Exception("cannot find the running executable");
                 if (!File.Exists(stage)) throw new Exception("nothing staged");
                 if (!VerifyAuthenticode(stage)) throw new Exception("staged update failed Authenticode verification");
+                if (!Newer(VersionOf(stage), Program.Version)) throw new Exception("staged update is not newer than running version");
                 try { if (File.Exists(old)) File.Delete(old); } catch { }
                 // Windows will not delete a running image but it will rename one, and that is the whole trick:
                 // the new build takes the name the autostart task and every shortcut already point at, and the
@@ -387,17 +414,12 @@ namespace Ohman {
         // ---------- comparing ----------
         /// <summary>True when a is a newer version than b ("1.10" &gt; "1.9"). Unparsable values are never newer.</summary>
         public static bool Newer(string a, string b) {
-            if (string.IsNullOrEmpty(a)) return false;
-            string[] pa = a.TrimStart('v', 'V').Split('.'), pb = (b ?? "").Split('.');
-            for (int i = 0; i < Math.Max(pa.Length, pb.Length); i++) {
-                int na = Part(pa, i), nb = Part(pb, i);
-                if (na != nb) return na > nb;
-            }
-            return false;
-        }
-        static int Part(string[] parts, int i) {
-            int n;
-            return i < parts.Length && int.TryParse(new string(Array.FindAll(parts[i].ToCharArray(), char.IsDigit)), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) ? n : 0;
+            Version candidate, current;
+            string tag = (a ?? "").TrimStart('v', 'V');
+            string running = (b ?? "").TrimStart('v', 'V');
+            if (!System.Text.RegularExpressions.Regex.IsMatch(tag, @"^[0-9]+(\.[0-9]+){1,3}\z") ||
+                !Version.TryParse(tag, out candidate) || !Version.TryParse(running.Split('-')[0], out current)) return false;
+            return candidate > current || (candidate == current && running.Contains("-"));
         }
 
         /// <summary>"3 days ago", "2 hours ago", "just now" — the design's phrasing for the last check.</summary>

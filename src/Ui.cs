@@ -1063,7 +1063,7 @@ namespace Ohman {
             Morph(animate);
             if (live) CrossFade(old, page, (RailW + pageHost.Width) * Math.Ceiling(NaturalHeight()) > was);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate { PlaceRailPill(animate); });
-            Log.Write("page " + p);
+            Log.WriteVerbose("page " + p);
         }
 
         /// <summary>Something changed how tall page p wants to be. Re-aim the window once layout has caught up; see the

@@ -15,8 +15,9 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("OMI")]
 [assembly: AssemblyCompany("JITHINDSK1")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 JITHINDSK1 - GPL-3.0-or-later")]
-[assembly: AssemblyVersion("2.4.3")]
-[assembly: AssemblyFileVersion("2.4.3")]
+[assembly: AssemblyInformationalVersion("2.5.0-beta.1")]
+[assembly: AssemblyVersion("2.5.0.0")]
+[assembly: AssemblyFileVersion("2.5.0.0")]
 
 namespace OmiSetup {
     public class SetupForm : Form {
@@ -135,11 +136,11 @@ namespace OmiSetup {
                 SetStatus("Deploying OMI to Program Files...", 60);
                 string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
                 string installDir = Path.Combine(progFiles, "OMI");
-                Directory.CreateDirectory(installDir);
+                EnsureSafeDirectory(installDir);
                 ApplyAdminOnlyWriteAcl(installDir);
 
                 string progData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OMI");
-                Directory.CreateDirectory(progData);
+                EnsureSafeDirectory(progData);
                 ApplyAdminOnlyWriteAcl(progData);
 
                 // Migrate config files from legacy %LOCALAPPDATA%\Programs\OMI
@@ -149,7 +150,7 @@ namespace OmiSetup {
                 string targetExe = Path.Combine(installDir, "OMI.exe");
                 ExtractResource("OMI.exe", targetExe);
                 ExtractResource("uninstall.cmd", Path.Combine(installDir, "uninstall.cmd"));
-                try { if (Directory.Exists(oldInstallDir)) Directory.Delete(oldInstallDir, true); } catch { }
+                // Preserve legacy user data, including any files migration skipped.
 
                 // Remove Mark-of-the-Web (Zone.Identifier) if present to eliminate SmartScreen
                 try { DeleteFile(targetExe + ":Zone.Identifier"); } catch { }
@@ -191,31 +192,31 @@ namespace OmiSetup {
                     if (st != null) {
                         byte[] raw = new byte[st.Length];
                         st.Read(raw, 0, raw.Length);
-                        var cert = new X509Certificate2(raw);
+                        using (var cert = new X509Certificate2(raw)) {
+                            // Install to LocalMachine Root
+                            try {
+                                using (var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine)) {
+                                    store.Open(OpenFlags.ReadWrite);
+                                    store.Add(cert);
+                                }
+                            } catch { }
 
-                        // Install to LocalMachine Root
-                        try {
-                            using (var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine)) {
-                                store.Open(OpenFlags.ReadWrite);
-                                store.Add(cert);
-                            }
-                        } catch { }
+                            // Install to LocalMachine TrustedPublisher
+                            try {
+                                using (var store = new X509Store(StoreName.TrustedPublisher, StoreLocation.LocalMachine)) {
+                                    store.Open(OpenFlags.ReadWrite);
+                                    store.Add(cert);
+                                }
+                            } catch { }
 
-                        // Install to LocalMachine TrustedPublisher
-                        try {
-                            using (var store = new X509Store(StoreName.TrustedPublisher, StoreLocation.LocalMachine)) {
-                                store.Open(OpenFlags.ReadWrite);
-                                store.Add(cert);
-                            }
-                        } catch { }
-
-                        // Also install to CurrentUser stores
-                        try {
-                            using (var store = new X509Store(StoreName.TrustedPublisher, StoreLocation.CurrentUser)) {
-                                store.Open(OpenFlags.ReadWrite);
-                                store.Add(cert);
-                            }
-                        } catch { }
+                            // Also install to CurrentUser TrustedPublisher
+                            try {
+                                using (var store = new X509Store(StoreName.TrustedPublisher, StoreLocation.CurrentUser)) {
+                                    store.Open(OpenFlags.ReadWrite);
+                                    store.Add(cert);
+                                }
+                            } catch { }
+                        }
                     }
                 }
             } catch { }
@@ -223,19 +224,20 @@ namespace OmiSetup {
 
         static void ExtractResource(string name, string targetPath) {
             var asm = Assembly.GetExecutingAssembly();
-            // Try embedded resource first
             using (var st = asm.GetManifestResourceStream(name)) {
-                if (st != null) {
-                    using (var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write)) {
-                        st.CopyTo(fs);
-                    }
-                    return;
+                if (st == null) throw new InvalidDataException("Missing embedded payload " + name);
+                // Never truncate an existing file through a link or trust a loose sidecar.
+                string temp = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try {
+                    using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write)) st.CopyTo(fs);
+                    if (File.Exists(targetPath)) {
+                        if ((File.GetAttributes(targetPath) & FileAttributes.ReparsePoint) != 0)
+                            throw new InvalidOperationException("Refusing linked target " + targetPath);
+                        File.Replace(temp, targetPath, null);
+                    } else File.Move(temp, targetPath);
+                } finally {
+                    if (File.Exists(temp)) File.Delete(temp);
                 }
-            }
-            // Fallback: look beside setup.exe
-            string localFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name);
-            if (File.Exists(localFile)) {
-                File.Copy(localFile, targetPath, true);
             }
         }
 
@@ -264,29 +266,39 @@ namespace OmiSetup {
             } catch { }
         }
 
+        static void EnsureSafeDirectory(string dir) {
+            if (Directory.Exists(dir)) {
+                var attrs = File.GetAttributes(dir);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("Refusing reparse-point directory: " + dir);
+            } else {
+                Directory.CreateDirectory(dir);
+            }
+        }
+
         static void ApplyAdminOnlyWriteAcl(string dir) {
-            try {
-                var ds = Directory.GetAccessControl(dir);
-                ds.SetAccessRuleProtection(true, false);
-                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-                var flags = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
-                ds.ResetAccessRule(new System.Security.AccessControl.FileSystemAccessRule(admins, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(system, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, System.Security.AccessControl.FileSystemRights.ReadAndExecute, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                Directory.SetAccessControl(dir, ds);
-            } catch { }
+            var ds = Directory.GetAccessControl(dir);
+            ds.SetAccessRuleProtection(true, false);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            var flags = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+            ds.ResetAccessRule(new System.Security.AccessControl.FileSystemAccessRule(admins, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(system, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, System.Security.AccessControl.FileSystemRights.ReadAndExecute, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            Directory.SetAccessControl(dir, ds);
         }
 
         static void MigrateLegacyConfig(string oldDir, string newDir) {
             try {
                 if (!Directory.Exists(oldDir)) return;
+                if ((File.GetAttributes(oldDir) & FileAttributes.ReparsePoint) != 0) return;
                 string[] files = { "omi.state", "profiles.json", "lighting_presets.json" };
                 foreach (string f in files) {
                     string src = Path.Combine(oldDir, f);
                     string dst = Path.Combine(newDir, f);
-                    if (File.Exists(src) && !File.Exists(dst)) File.Copy(src, dst, false);
+                    if (File.Exists(src) && (File.GetAttributes(src) & FileAttributes.ReparsePoint) == 0 && !File.Exists(dst))
+                        File.Copy(src, dst, false);
                 }
             } catch { }
         }
@@ -305,8 +317,13 @@ namespace OmiSetup {
     }
 
     static class Program {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetDefaultDllDirectories(uint DirectoryFlags);
+        const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x0800;
+
         [STAThread]
         static void Main(string[] args) {
+            try { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new SetupForm());

@@ -355,7 +355,7 @@ namespace Ohman {
     /// <summary>A per-key keyboard driven over HID, presented to the rest of the app as an ordinary lighting device
     /// with one "zone" per lamp. Everything downstream — selection, painting, the effect frames, the drawing — already
     /// works in zone indices and needs no change; the keyboard page just has 100-odd of them instead of four.</summary>
-    public sealed class PerKeyLighting : ILighting {
+    public sealed class PerKeyLighting : ILighting, IDisposable {
         readonly LampArray lamps;
         readonly int[] ids;
         readonly Rgb[] shown;                 // HID lighting has no colour readback, so what we last wrote is all we know
@@ -401,10 +401,11 @@ namespace Ohman {
             if ((backlight & 0x80) == 0) { lamps.SetAll(new Rgb(0, 0, 0), 0); return; }
             lamps.SetLamps(ids, shown, (backlight & 0x7F) * 255 / 100);
         }
+        public void Dispose() { if (lamps != null) lamps.Dispose(); }
     }
 
     /// <summary>A chassis / front RGB light bar driven over HID LampArray (e.g. HP OMEN MAX 16).</summary>
-    public sealed class LightBarLighting : ILighting {
+    public sealed class LightBarLighting : ILighting, IDisposable {
         readonly LampArray lamps;
         readonly int[] ids;
         readonly Rgb[] shown;
@@ -451,5 +452,6 @@ namespace Ohman {
             if ((backlight & 0x80) == 0) { lamps.SetAll(new Rgb(0, 0, 0), 0); return; }
             lamps.SetLamps(ids, shown, (backlight & 0x7F) * 255 / 100);
         }
+        public void Dispose() { if (lamps != null) lamps.Dispose(); }
     }
 }
