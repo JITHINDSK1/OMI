@@ -43,6 +43,13 @@ try {
     [System.IO.File]::WriteAllText($filePath, "")
     $sRec = $sType.GetMethod("Load", $flags).Invoke($null, @())
     Assert-True ($sRec -ne $null -and !$sRec.TrayTemp) "Recovered Settings must not be null"
+    $sRec.Save()
+    Assert-True ((Get-Item $filePath).Length -gt 0) "Recovered state must be persisted on save"
+    Remove-Item -LiteralPath $filePath
+    $sRec.Save()
+    Assert-True (Test-Path $filePath) "Unchanged settings must recreate missing file"
+    $sRec.Delete()
+    Assert-True (!(Test-Path $bakPath) -and !(Test-Path $filePath) -and [Ohman.Settings]::Load().FirstRun) "Reset cannot revive backup"
 } finally {
     if ($hadMain) { [System.IO.File]::WriteAllBytes($filePath, $origMain) } else { Remove-Item $filePath -Force -ErrorAction SilentlyContinue }
     if ($hadBak) { [System.IO.File]::WriteAllBytes($bakPath, $origBak) } else { Remove-Item $bakPath -Force -ErrorAction SilentlyContinue }
@@ -75,6 +82,10 @@ $profile.Name = "Test profile"
 $profile.PowerGain = 40
 $pm.Profiles.Add($profile)
 $pm.Save()
+$profilePath = Join-Path $sandbox.FullName 'profiles.json'
+Remove-Item -LiteralPath $profilePath
+$pm.Save()
+Assert-True (Test-Path $profilePath) "Unchanged profiles must recreate missing file"
 $pm.Profiles.Clear()
 $pm.Load()
 Assert-True ($pm.Profiles[0].Name -eq "Test profile" -and $pm.Profiles[0].PowerGain -eq 15) "Profile round trip and cap"
@@ -156,6 +167,7 @@ Assert-True ($cached -ne $null -and $cached.Length -eq 4) "StepDeviceEffect must
 $args1[9] = 0.0
 $step.Invoke($eng, $args1)
 Assert-True ([Stress]::Frames -eq 1) "Unchanged frame must skip write"
+Assert-True (![Ohman.Update]::Newer("v2.5.0-beta.2","2.4.4")) "Stable must reject beta 2"
 Assert-True (![Ohman.Update]::Newer("v2.5.0-beta.1","2.4.3")) "Stable must reject beta"
 Assert-True ([Ohman.Update]::Newer("v2.5.0","2.5.0-beta.1")) "Beta may upgrade to stable"
 $eng.CpuTemp = 105

@@ -1,6 +1,6 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **Experimental v2.5.0-beta.1** · Stable v2.4.3. Physical hardware validation is incomplete. [Verification](ARCHITECTURE_AUDIT.md) · [Benchmarks and tradeoffs](ARCHITECTURE_BENCHMARKS.md) · [Release notes and rollback](docs/changes-v2.5.0-beta.1.md)
+> **Experimental v2.5.0-beta.2** · Stable line v2.4.x. Physical hardware validation is incomplete. [Verification](ARCHITECTURE_AUDIT.md) · [Benchmarks and tradeoffs](ARCHITECTURE_BENCHMARKS.md) · [Release notes and rollback](docs/changes-v2.5.0-beta.2.md)
 
 
 <p align="center">

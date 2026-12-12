@@ -154,11 +154,12 @@ namespace Ohman {
                     else { s.FirstRun = true; return s; }
                 }
                 string rawText = File.ReadAllText(src);
-                if (string.IsNullOrWhiteSpace(rawText) && src == File_ && File.Exists(File_ + ".bak")) {
+                bool recovered = string.IsNullOrWhiteSpace(rawText) && src == File_ && File.Exists(File_ + ".bak");
+                if (recovered) {
                     rawText = File.ReadAllText(File_ + ".bak");
                     Log.Write("settings load: main file empty, recovered from backup");
                 }
-                s.lastSavedText = rawText;
+                if (src == File_ && !recovered) s.lastSavedText = rawText;
                 foreach (string raw in rawText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None)) {
                     string line = raw.Trim();
                     int eq = line.IndexOf('=');
@@ -282,13 +283,18 @@ namespace Ohman {
         public void Delete() {
             NoPersist = true;
             lastSavedText = null;
-            try { if (System.IO.File.Exists(File_)) System.IO.File.Delete(File_); } catch { }
+            lock (saveSync) {
+                try {
+                    File.Delete(File_ + ".bak");
+                    File.Delete(File_);
+                } catch (Exception ex) { Log.Write("settings reset: " + ex.Message); }
+            }
         }
 
         public void Save() {
             if (NoPersist) return;
             try {
-                lock (saveSync) { WriteFile(); }
+                lock (saveSync) { if (!NoPersist) WriteFile(); }
             } catch (Exception ex) { Log.Write("save settings: " + ex.Message); }
         }
         void WriteFile() {
@@ -356,12 +362,12 @@ namespace Ohman {
                 sb.AppendLine("# Name=   (optional: a different display name for the window and tray; no rebuild needed)");
                 if (!string.IsNullOrEmpty(Name)) sb.AppendLine("Name=" + Name);
                 string text = sb.ToString();
-                if (string.Equals(text, lastSavedText, StringComparison.Ordinal)) return;
+                if (string.Equals(text, lastSavedText, StringComparison.Ordinal) && File.Exists(File_)) return;
                 string dir = Path.GetDirectoryName(File_);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 string tmp = File_ + ".tmp";
                 File.WriteAllText(tmp, text);
-                if (File.Exists(File_)) File.Replace(tmp, File_, File_ + ".bak", true);
+                if (File.Exists(File_)) File.Replace(tmp, File_, new FileInfo(File_).Length == 0 ? null : File_ + ".bak", true);
                 else File.Move(tmp, File_);
                 lastSavedText = text;
             }

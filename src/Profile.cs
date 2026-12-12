@@ -412,7 +412,7 @@ namespace Ohman {
                 sb.AppendLine("  ]");
                 sb.AppendLine("}");
                 string json = sb.ToString();
-                if (!string.Equals(json, lastSavedJson, StringComparison.Ordinal)) {
+                if (!string.Equals(json, lastSavedJson, StringComparison.Ordinal) || !File.Exists(ProfilesFile)) {
                     string tmp = ProfilesFile + ".tmp";
                     File.WriteAllText(tmp, json, Encoding.UTF8);
                     if (File.Exists(ProfilesFile)) File.Replace(tmp, ProfilesFile, ProfilesFile + ".bak", true);
