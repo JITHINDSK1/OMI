@@ -1,6 +1,6 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **[Stable v2.4.4](https://github.com/JITHINDSK1/OMI/releases/tag/v2.4.4)** · [Release notes and rollback](docs/changes-v2.4.4.md) · [Experimental v2.5.0-beta.2](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0-beta.2) needs physical hardware testing.
+> **[Stable v2.4.4](https://github.com/JITHINDSK1/OMI/releases/tag/v2.4.4)** · [Release notes and rollback](docs/changes-v2.4.4.md) · [Experimental v2.5.0-beta.3](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0-beta.3) needs physical hardware testing.
 
 
 <p align="center">
