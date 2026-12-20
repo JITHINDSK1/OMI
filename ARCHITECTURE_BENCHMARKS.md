@@ -1,3 +1,17 @@
+# OMI v2.5.0 signed preview
+
+One 15-second sample per mode after a 3-second warm-up, 16 logical processors. Used the existing bench_omi.ps1 counters with demo firmware, launch updates and Windows power synchronization disabled. The harness requested the compact overlay and launched processes with the hidden-window flag. GUI visibility was not independently measured. CPU is a share of total host capacity. Reads and writes are process counts including IPC.
+
+| Requested mode | Working set MiB | Peak MiB | Private MiB | CPU | Faults | Handles | Threads | GDI | Reads / writes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Background | 42.02 | 43.11 | 25.25 | 0.013% | 3,112 | 447 | 23 | 24 | 8 / 0 |
+| Compact overlay | 42.32 | 43.58 | 25.10 | 0.039% | 3,624 | 449 | 21 | 24 | 12 / 0 |
+| Dashboard | 141.34 | 141.34 | 115.68 | 0.059% | 5,993 | 1,069 | 25 | 45 | 4 / 0 |
+
+The background and compact modes were below 50 MiB in this run. The WPF dashboard exceeded that target. Periodic working-set eviction is removed. The following historical numbers used different builds and trimming policies. These short samples do not establish sustained ceilings or rule out leaks.
+
+---
+
 # Architecture measurements · 2026-12-12
 
 > Historical beta results. For stable v2.4.4 see [release verification](docs/changes-v2.4.4.md). The full experimental suite is preserved at the [beta 2 tag](https://github.com/JITHINDSK1/OMI/tree/v2.5.0-beta.2/tests).

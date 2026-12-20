@@ -75,4 +75,70 @@ Assert-True ($pm.Profiles[0].Name -eq "Test profile" -and $pm.Profiles[0].PowerG
 Assert-True (![Ohman.Update]::Newer("v2.5.0-beta.2","2.4.4")) "Stable must reject beta 2"
 Assert-True (![Ohman.Update]::Newer("v2.5.0-beta.1","2.4.3")) "Stable must reject beta"
 Assert-True ([Ohman.Update]::Newer("v2.5.0","2.5.0-beta.1")) "Beta may upgrade to stable"
+Assert-True ([Ohman.Update]::Newer("2.5.0","2.4.4")) "Stable upgrade"
+Assert-True ([Ohman.Update]::Newer("2.5.0","2.5.0-beta.3")) "Beta 3 upgrade"
+Assert-True (![Ohman.Update]::Newer("2.5.1-beta.1","2.5.0")) "Reject future prereleases"
+Assert-True (![Ohman.Update]::Newer("2.5.0","2.5.0")) "No repeated updates"
 Write-Output "Stable release persistence, power cap and channel tests passed"
+
+# Exercise the updater offline without staging or launching any files.
+$release = [Ohman.Release]::new()
+$release.Tag = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).ProductVersion
+$verify = $updT.GetMethod("Verify", $flags)
+$sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $Exe).Hash
+Assert-True ($verify.Invoke($null,@($Exe,$release,$sha))) "Signed update with correct version and digest"
+Assert-True (!$verify.Invoke($null,@($Exe,$release,('0' * 64)))) "Wrong SHA256 accepted"
+$release.Tag = '99.9.9'
+Assert-True (!$verify.Invoke($null,@($Exe,$release,$sha))) "Wrong product version accepted"
+Write-Output "[PASS] Offline signed update, checksum and version mismatch checks"
+
+# Exercise the serialized command path on demo hardware only.
+$sen = [Ohman.Sensors]::new()
+$sen.SkipGpu = $true
+try {
+    $sen.Start()
+    Start-Sleep -Milliseconds 500
+} finally {
+    $sen.Dispose()
+}
+$sen.Dispose()
+$thread = $sen.GetType().GetField("worker",$flags).GetValue($sen)
+Assert-True ($thread.Join(3000)) "Sensor thread shutdown"
+foreach ($field in "pdhQuery","pdhBuf") {
+    Assert-True ($sen.GetType().GetField($field,$flags).GetValue($sen) -eq [IntPtr]::Zero) "Resource release $field"
+}
+$s = [Ohman.Settings]::new()
+$s.NoPersist = $true
+$s.SyncWinPower = $false
+$eng = [Ohman.Engine]::new([Ohman.DemoHardware]::new(),$s)
+$eng.Init($false)
+# 4. Concurrent Engine command stress test
+# CLR tasks cannot execute a PowerShell script block without a runspace.
+Copy-Item $Exe "$sandbox\OMI.dll"
+Add-Type -ReferencedAssemblies "$sandbox\OMI.dll" -TypeDefinition @"
+using System;
+using System.Reflection;
+using System.Threading.Tasks;
+using Ohman;
+public static class Stress {
+    public static int Frames;
+    public static Action<Rgb[]> Count = frame => Frames++;
+    public static void Run(Engine e) {
+        var tick = typeof(Engine).GetMethod("FanTick", BindingFlags.NonPublic | BindingFlags.Instance);
+        var tasks = new Task[6];
+        for (int i=0; i<tasks.Length; i++) tasks[i] = Task.Run(() => {
+            for (int k=0; k<20; k++) {
+                e.SetMode(k%3, false);
+                e.SetTdpOffset(k%15, false);
+                tick.Invoke(e, null);
+            }
+        });
+        if (!Task.WaitAll(tasks, 15000)) throw new TimeoutException();
+    }
+}
+"@
+[Stress]::Run($eng)
+Assert-True ($s.TdpOffset -le 15) "Power cap"
+$eng.OnBattery = $false
+$eng.Dispose()
+Write-Output "[PASS] Sensor shutdown and concurrent demo command checks"

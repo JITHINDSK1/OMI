@@ -1,6 +1,6 @@
 # OMI — AI & Developer Handoff Reference
 
-> **[Stable v2.4.4](https://github.com/JITHINDSK1/OMI/releases/tag/v2.4.4)** · [Release notes and rollback](docs/changes-v2.4.4.md) · [Experimental v2.5.0-beta.3](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0-beta.3) needs physical hardware testing.
+> **[OMI v2.5.0](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0)** · [Release notes and rollback](docs/changes-v2.5.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [Measurements](ARCHITECTURE_BENCHMARKS.md)
 
 **Language / Compiler:** C# 5 syntax compatible with Windows in-box `.NET Framework 4.8` `csc.exe` (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).  
 **External NuGet Packages:** **None (0)** consumed by OMI. (Four reusable libraries are published from `packages/` to GitHub Packages: `Omi.HpBios`, `Omi.Sensors`, `Omi.Display`, `Omi.Lighting`.)

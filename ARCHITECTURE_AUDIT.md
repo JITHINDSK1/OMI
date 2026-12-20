@@ -1,3 +1,24 @@
+# OMI v2.5.0 verification
+
+The stable release builds on v2.4.4 and the beta 3 thermal changes. It keeps the NVIDIA command-line provider and existing keyboard, lighting and overlay implementations. It excludes the experimental NVML path from beta 2. The sections below the divider describe earlier development builds.
+
+## Software checks passed
+
+- The signed x64 preview, app and installer matched the project certificate and product version. Verified embedded app, certificate, uninstall script and PresentMon. Tested extraction, replacement and missing payload refusal in a temporary directory.
+- Windows PowerShell `tests/test_hardening.ps1 -Exe <signed preview>` tested trusted and foreign signatures, hash and version mismatches, upgrade paths, prerelease exclusion, backup recovery, reset, profile and hotkey persistence, sensor shutdown and six concurrent workers running 20 mode, gain and fan iterations each.
+- `tests/test-overlay.ps1 -Native` included 127 simulated board IDs, 20 native overlay cycles without GDI growth, designer checks, telemetry demand, timing and persistence. Screen Sync and zone-effect checks passed. A demo process shut down through the named exit event with status 0.
+- New cases exercise CPU and GPU freshness, unsupported NVIDIA fields, mixed adapter rows, hot linked and single-fan cooling, zero custom curves, active holds, GPU-only recovery and shutdown. The all-zero custom curve test failed before the minimum-level correction and passed afterward.
+
+## Scope and references
+
+[HP describes model-specific performance controls](https://support.hp.com/hr-en/document/ish_4052969-4031879-16). The [upstream HP WMI tables](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/hp/hp-wmi.c) differ from existing family assignments on 8A17 and 88EE. No mode bytes or firmware limits were changed based on a GPU name. Confirm these mappings on physical hardware before changing them.
+
+[Microsoft describes ACPI zones](https://learn.microsoft.com/en-us/windows-hardware/drivers/bringup/acpi-defined-devices) as platform regions. The [Core Temp SDK](https://www.alcpu.com/CoreTemp/developers.html) defines the Fahrenheit and distance flags. Ambiguous combinations fall through to other sources. [NVIDIA documents unavailable query fields](https://docs.nvidia.com/deploy/nvidia-smi/index.html). A failed temperature query does not refresh its timestamp.
+
+No physical firmware writes were tested. Sensor accuracy, actual fan RPM, dGPU sleep, resume, gaming performance and long-term memory use require physical checks. Elevated installation, system trust changes and a live updater swap were not run. [Rollback instructions](docs/changes-v2.5.0.md#rollback).
+
+---
+
 # Architecture verification · v2.5.0-beta.1
 
 > Historical beta results. For stable v2.4.4 see [release verification](docs/changes-v2.4.4.md). The full experimental suite is preserved at the [beta 2 tag](https://github.com/JITHINDSK1/OMI/tree/v2.5.0-beta.2/tests).

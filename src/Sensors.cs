@@ -353,6 +353,17 @@ namespace Ohman {
             }
         }
 
+        // Core Temp SDK flags distinguish temperatures from distances to TjMax.
+        internal static double CoreTempCelsius(double value, uint tj, bool fahrenheit, bool delta) {
+            if (delta) {
+                // The SDK does not specify the units of TjMax in Fahrenheit mode.
+                // Fall through to another provider instead of treating a distance as a cool CPU.
+                if (fahrenheit || tj < 60 || tj > 130 || value < 0) return double.NaN;
+                value = tj - value;
+            } else if (fahrenheit) value = (value - 32.0) * 5.0 / 9.0;
+            return value >= 10 && value <= 125 ? value : double.NaN;
+        }
+
         double TryReadCoreTempCpuTemp() {
             IntPtr hMap = OpenFileMappingW(FILE_MAP_READ, false, "CoreTempMappingObjectEx");
             if (hMap == IntPtr.Zero) hMap = OpenFileMappingW(FILE_MAP_READ, false, "CoreTempMappingObject");
@@ -376,12 +387,8 @@ namespace Ohman {
                 int count = (int)Math.Min(256u, coreCnt * cpuCnt);
                 double hot = double.NaN;
                 for (int i = 0; i < count; i++) {
-                    double t = BitConverter.ToSingle(buf, 1544 + i * 4);
-                    if (isDelta && t >= 0) {
-                        uint tj = BitConverter.ToUInt32(buf, 1024 + Math.Min(127, i / Math.Max(1, (int)(count / Math.Max(1u, cpuCnt)))) * 4);
-                        if (tj >= 60 && tj <= 130) t = tj - t;
-                    }
-                    if (isF) t = (t - 32.0) * 5.0 / 9.0;
+                    uint tj = BitConverter.ToUInt32(buf, 1024 + (i / (int)coreCnt) * 4);
+                    double t = CoreTempCelsius(BitConverter.ToSingle(buf, 1544 + i * 4), tj, isF, isDelta);
                     if (t >= 10.0 && t <= 125.0 && (double.IsNaN(hot) || t > hot)) hot = t;
                 }
                 return hot;
@@ -691,8 +698,9 @@ namespace Ohman {
                 var demand = optionalDemand;
                 UpdateOptionalCounters(demand);
 
+                bool collected = false;
                 if (pdhQuery != IntPtr.Zero) {
-                    try { PdhCollectQueryData(pdhQuery); } catch { }
+                    try { collected = PdhCollectQueryData(pdhQuery) == 0; } catch { }
                 }
 
                 // 1. CPU Load (needed first to spot frozen ACPI temperature under load)
@@ -710,9 +718,9 @@ namespace Ohman {
                     s.CpuTempSource = extSrc;
                     pdhFlatTicks = 0; wmiTempFail = 0; wmiTempCooldown = 0; wmiSuspectTicks = 0;
                 } else {
-                    double hotHi = ReadThermalPdh(hTempHi, true);
-                    double hotStd = ReadThermalPdh(hTemp, false);
-                    double hotMptf = ReadThermalPdh(hMptf, true);
+                    double hotHi = collected ? ReadThermalPdh(hTempHi, true) : double.NaN;
+                    double hotStd = collected ? ReadThermalPdh(hTemp, false) : double.NaN;
+                    double hotMptf = collected ? ReadThermalPdh(hMptf, true) : double.NaN;
                     double hot = hotHi;
                     string osSrc = "ACPI";
                     if (double.IsNaN(hot) || (!double.IsNaN(hotStd) && hotStd > hot)) { hot = hotStd; osSrc = "ACPI"; }

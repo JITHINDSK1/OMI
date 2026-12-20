@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   build:
-    # The signed 2.4.4 assets and prereleases are published manually.
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-') && github.ref_name != 'v2.4.4'
+    # The signed 2.4.4 and 2.5.0 assets and prereleases are published manually.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-') && github.ref_name != 'v2.4.4' && github.ref_name != 'v2.5.0'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

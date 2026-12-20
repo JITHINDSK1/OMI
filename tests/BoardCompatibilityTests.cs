@@ -30,6 +30,16 @@ namespace Ohman {
             var cpuFan = typeof(Engine).GetField("curLevel1", Hidden);
             var gpuFan = typeof(Engine).GetField("curLevel2", Hidden);
             engine.S.SyncWinPower = false;
+            engine.S.Fan = FanMode.Custom;
+            engine.S.Cur.CurveLevels = new int[Engine.CurveTemps.Length];
+            engine.S.Cur.GpuCurveLevels = new int[Engine.CurveTemps.Length];
+            engine.S.Cur.CurveLinked = true;
+            engine.CpuTemp = 85;
+            engine.GpuTemp = 40;
+            engine.CpuTempSource = "Core Temp";
+            auto.Invoke(engine, new object[] { true });
+            Check((int)cpuFan.GetValue(engine) > 0 && (int)gpuFan.GetValue(engine) > 0,
+                board + " zero custom curve defeated the thermal floor");
             engine.S.Fan = FanMode.Auto;
             engine.S.ModeIndex = 0;
             engine.FanCount = 1;
@@ -56,6 +66,10 @@ namespace Ohman {
         }
 
         static void TestSensorInputs() {
+            Check(Sensors.CoreTempCelsius(15, 100, false, true) == 85, "TjMax delta conversion");
+            Check(Sensors.CoreTempCelsius(176, 0, true, false) == 80, "Fahrenheit conversion");
+            Check(double.IsNaN(Sensors.CoreTempCelsius(15, 0, false, true)), "Delta without TjMax was treated as a reading");
+            Check(double.IsNaN(Sensors.CoreTempCelsius(15, 100, true, true)), "Ambiguous delta was trusted");
             Check(!Sensors.UsableCpu(28, "ACPI", 0, 1), "Low ACPI zone accepted");
             Check(!Sensors.UsableCpu(41, "MPTF", 5, 65), "Frozen low zone accepted under load");
             Check(Sensors.UsableCpu(93, "ACPI", 8, 70), "Hot zone discarded");
@@ -87,8 +101,60 @@ namespace Ohman {
             }
         }
 
+        static void TestGuardRecovery() {
+            using (var sensors = new Sensors())
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.P = new PlatformProfile();
+                e.BindSensors(sensors);
+                e.S.Guard = true;
+                e.S.ModeIndex = 1;
+                var tick = typeof(Engine).GetMethod("GuardTickLocked", Hidden);
+                var update = typeof(Engine).GetMethod("OnSensorUpdate", Hidden);
+                var failSafe = typeof(Engine).GetField("sensorFailSafeActive", Hidden);
+                var last = (SensorSnapshot)typeof(Sensors).GetField("last", Hidden).GetValue(sensors);
+                typeof(Sensors).GetField("hasNvidiaGpu", Hidden).SetValue(sensors, true);
+                typeof(Sensors).GetField("nvsmi", Hidden).SetValue(sensors, "simulation");
+                last.GpuTemp = 55;
+                last.GpuRead = DateTime.UtcNow;
+                update.Invoke(e, new object[] {last});
+                tick.Invoke(e, null);
+                last.GpuTemp = double.NaN;
+                last.GpuRead = DateTime.MinValue;
+                update.Invoke(e, new object[] {last});
+                typeof(Engine).GetField("lastGpuTempValidAt", Hidden).SetValue(e, DateTime.Now.AddSeconds(-60));
+                tick.Invoke(e, null);
+                Check(e.GuardActive && (bool)failSafe.GetValue(e), "Lost active GPU did not engage protection");
+                last.GpuTemp = 50;
+                last.GpuRead = DateTime.UtcNow;
+                update.Invoke(e, new object[] {last});
+                tick.Invoke(e, null);
+                Check(!(bool)failSafe.GetValue(e) && e.GuardActive, "GPU recovery should start a cooldown even without a CPU sensor");
+                typeof(Engine).GetField("guardSafeSince", Hidden).SetValue(e, DateTime.Now.AddSeconds(-65));
+                tick.Invoke(e, null);
+                Check(!e.GuardActive, "Guard stuck after recovery");
+                e.SetFan(FanMode.Manual, 0, 0, false);
+                Check(e.S.Fan == FanMode.Manual, "Controls blocked after recovery");
+                Check((int)typeof(Engine).GetField("curLevel1", Hidden).GetValue(e) > 0, "Missing CPU allowed manual stop");
+            }
+        }
+
+        static void TestShutdown() {
+            var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false });
+            using (var ran = new System.Threading.ManualResetEvent(false)) {
+                e.Post(delegate { ran.Set(); });
+                Check(ran.WaitOne(3000), "Engine worker never started");
+                e.Dispose();
+                e.Post(delegate { throw new Exception("late command"); });
+                var worker = (System.Threading.Thread)typeof(Engine).GetField("worker", Hidden).GetValue(e);
+                Check(!worker.IsAlive, "Worker left running");
+                Check(((Queue<Action>)typeof(Engine).GetField("work", Hidden).GetValue(e)).Count == 0, "Work accepted after shutdown");
+            }
+        }
+
         internal static void Run() {
             TestSensorInputs();
+            TestGuardRecovery();
+            TestShutdown();
             var boards = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (FieldInfo field in typeof(Families).GetFields(StaticFields))
                 if (field.FieldType == typeof(string[])) AddBoards(boards, (string[])field.GetValue(null), field.Name);

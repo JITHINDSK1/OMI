@@ -449,7 +449,10 @@ namespace Ohman {
         int fanReadFailCount;
         public string CpuTempSource = "";
         public void BindSensors(Sensors s) {
-            if (boundSensors != null) boundSensors.Updated -= OnSensorUpdate;
+            if (boundSensors != null) {
+                boundSensors.Updated -= OnSensorUpdate;
+                boundSensors.BiosTempFallback = null;
+            }
             boundSensors = s;
             if (boundSensors != null) {
                 boundSensors.BiosTempFallback = delegate {
@@ -803,20 +806,19 @@ namespace Ohman {
         volatile bool stopping;
         public void Post(Action a) {
             if (a == null) return;
-            Thread start = null;
             lock (work) {
+                if (stopping) return;
                 work.Enqueue(a);
-                if (worker == null) { worker = new Thread(WorkLoop) { IsBackground = true, Name = "omi-work" }; start = worker; }
+                if (worker == null) { worker = new Thread(WorkLoop) { IsBackground = true, Name = "omi-work" }; worker.Start(); }
+                workReady.Set();
             }
-            if (start != null) start.Start();
-            workReady.Set();
         }
         void WorkLoop() {
             while (!stopping) {
                 workReady.WaitOne();
                 for (; ; ) {
                     Action a;
-                    lock (work) { if (work.Count == 0) break; a = work.Dequeue(); }
+                    lock (work) { if (stopping || work.Count == 0) break; a = work.Dequeue(); }
                     try { a(); } catch (Exception ex) { Log.Write("work: " + ex); }
                 }
             }
@@ -909,12 +911,23 @@ namespace Ohman {
             Changed();
         }
 
+        void StopWork() {
+            lock (work) {
+                if (stopping) return;
+                stopping = true;
+                work.Clear();
+                workReady.Set();
+            }
+            if (worker != null && worker != Thread.CurrentThread) worker.Join(2000);
+        }
+
         public void Park() { Park(false); }
         /// <param name="quiet">Nothing is going to need the parting level raised: Windows is logging off or
         /// restarting, or a replacement build is starting this second. The level we leave behind is replayed by
         /// the firmware for about two minutes, which on a restart is most of the next boot: an owner who quit at
         /// idle got Fallback back at the login screen and read it as the fans maxing out.</param>
         public void Park(bool quiet) {
+            StopWork();
             // Give the keyboard back before anything else. To paint it at all we switch Windows Dynamic Lighting
             // off, and we were never switching it back: quitting left the keyboard frozen on the last thing we
             // wrote, with Windows told to keep out of it. One owner uninstalled Ohman, rebooted, and still had
@@ -936,7 +949,9 @@ namespace Ohman {
         }
 
         public void Dispose() {
-            stopping = true; try { workReady.Set(); } catch { }
+            StopWork();
+            if (worker == null || !worker.IsAlive) workReady.Dispose();
+            BindSensors(null);
             try { if (fx != null) fx.Dispose(); } catch { }
             try { if (fanTimer != null) fanTimer.Dispose(); } catch { }
             try { if (stepDownTimer != null) stepDownTimer.Dispose(); } catch { }
@@ -1027,7 +1042,7 @@ namespace Ohman {
 
         public void ApplyAll(bool announce) {
             lock (applySync) {
-                if (!BiosOk && !Hw.IsDemo) return;
+                if (stopping || (!BiosOk && !Hw.IsDemo)) return;
                 SetBiosMode(false);
                 ApplyFanCore();
                 ApplyPowerCore();
@@ -1329,8 +1344,12 @@ namespace Ohman {
         FanCurve CustomCurve() {
             var lv = S.Cur.CurveLevels;
             var gl = S.Cur.CurveLinked ? lv : S.Cur.GpuCurveLevels;
+            if (lv == null || gl == null || lv.Length != CurveTemps.Length || gl.Length != CurveTemps.Length)
+                return P.Curve;
             // the floor slider raises the lowest level the curve may drive; the ramp is how many levels a 5 s tick may move (5 s per step = the vendor's 3)
-            int floor = Math.Max(0, Math.Min(P.Curve.Ceiling, S.Cur.CurveFloor));
+            // A zero setting inherits the board floor. Only the fresh, cool
+            // sample checks in AutoTick may explicitly stop a fan.
+            int floor = P.Curve.Clamp(S.Cur.CurveFloor);
             int step = Math.Max(1, Math.Min(P.Curve.Ceiling, (int)Math.Round(P.Curve.StepPerTick * 5.0 / Math.Max(1, S.Cur.CurveRamp))));
             // UseChassis has to come across too. It is false on a board nobody has measured, and leaving it to
             // the field default meant Custom mode quietly went back to letting an uncalibrated chassis sensor
@@ -1433,10 +1452,11 @@ namespace Ohman {
         }
         void SetModeCore(int index, bool announce) {
             index = Math.Max(0, Math.Min(3, index));
-            S.ModeIndex = index;
-            S.Save();
-            NoteFanMode(S.Fan);                                      // the new mode brings its own fan setting with it
             lock (applySync) {
+                if (stopping) return;
+                S.ModeIndex = index;
+                S.Save();
+                NoteFanMode(S.Fan);
                 // the mode's own profile comes with it: fans, power gain and GPU power are remembered per mode
                 if (SetBiosMode(false)) { if (announce) Say(ModeName + " mode"); }
                 if (!GuardActive) { ApplyFanCore(); lastFanWrite = DateTime.Now; }
@@ -1482,6 +1502,7 @@ namespace Ohman {
 
         public void SetTdpOffset(int off, bool announce) {
             lock (applySync) {
+                if (stopping) return;
                 if (PowerGainAllowed || (PowerGainAvailable && P.HasPowerGain)) {
                     int previous = S.TdpOffset;
                     S.TdpOffset = Math.Max(0, Math.Min(MaxOffset, off));
@@ -1516,6 +1537,7 @@ namespace Ohman {
         // ---------- heartbeat ----------
         bool oghUiWasRunning = false;
         void Heartbeat() {
+            if (stopping) return;
             try {
                 if (!BiosOk && !Hw.IsDemo) return;
                 
@@ -1538,12 +1560,14 @@ namespace Ohman {
                 
                 if (oghUiRunning && S.SuppressOgh) {
                     lock (applySync) {
+                        if (stopping) return;
                         if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
                     }
                     return;
                 }
                 
                 lock (applySync) {
+                    if (stopping) return;
                     if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
                     SetBiosMode(false);   // fans are handled by FanTick; this only pins mode and power
                     ApplyPowerCore();
@@ -1639,7 +1663,7 @@ namespace Ohman {
                 }
                 return;
             }
-            if (sensorFailSafeActive && cpuKnown && (boundSensors == null || !boundSensors.IsGpuActive || gpuKnown)) {
+            if (sensorFailSafeActive && !lostReading) {
                 sensorFailSafeActive = false;
                 Log.Write("sensor fail-safe cleared: readings recovered");
             }
@@ -1729,9 +1753,9 @@ namespace Ohman {
                     MaxFan(true, "Guard max fan");
                     Changed();
                 } else if (GuardActive) {
-                    bool safe = !lostReading && !stalled && (!cpuKnown || t < P.Guard.CpuSafe)
+                    bool safe = !lostReading && !stalled && !hot && (!cpuKnown || t < P.Guard.CpuSafe)
                         && (!gpuKnown || g < P.Guard.GpuSafe)
-                        && (!chassisUsable || c < P.Guard.ChassisSafe);
+                        && (!chassisUsable || (c >= 0 && c < P.Guard.ChassisSafe));
                     if (!safe) { guardSafeSince = DateTime.MinValue; MaxFan(true, "Guard max fan"); }
                     else if (guardSafeSince == DateTime.MinValue) guardSafeSince = now;
                     else if ((now - guardSafeSince).TotalSeconds >= P.Guard.SafeSeconds) {

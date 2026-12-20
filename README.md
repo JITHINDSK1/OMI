@@ -1,6 +1,6 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **[Stable v2.4.4](https://github.com/JITHINDSK1/OMI/releases/tag/v2.4.4)** · [Release notes and rollback](docs/changes-v2.4.4.md) · [Experimental v2.5.0-beta.3](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0-beta.3) needs physical hardware testing.
+> **[OMI v2.5.0](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0)** · [Release notes and rollback](docs/changes-v2.5.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [Measurements](ARCHITECTURE_BENCHMARKS.md)
 
 
 <p align="center">
@@ -55,7 +55,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Silk Blend Background**: Smooth static Silk Blend linear gradient (`#16130E` → `#0C1617` → `#63959C`) with hardware-accelerated WPF animations when open, plus lazy WPF unloading (`UnloadUi()`) so closing to the system tray tears down the visual tree cleanly.
 - **Customizable Profiles with <kbd>Alt</kbd> + <kbd>W</kbd> Hotkey**: Create unlimited tailored profiles (Gaming, Productivity, Silent Night, Heat Wipe) configuring starting fan speeds (Auto Curve, 0 RPM silent, Fixed, 5700 RPM Turbo, 6200 RPM Heat Wipe), power gain, and RGB lighting.
 - **Process Auto-Boost Triggers & In-App Process Picker**: Automatically ramp fan speeds and mode when specific games or background operations launch, with a convenient running application selector modal (no browsing File Explorer).
-- **Zero-RPM Fan Thresholds**: Fans completely shut off (0 RPM) when CPU & GPU temperatures are under 45°C (or under 70°C in Quiet mode).
+- **Automatic fan stops** require fresh, cool readings. Missing or indirect data can keep the fans running, including when a dedicated GPU sleeps.
 - **Stepped Fan Deceleration**: Prevents harsh mechanical wear and sudden acoustic drops by ramping down speeds progressively (e.g. `6200` ➔ `5700` ➔ `4800` ➔ `3300` ➔ `2300` ➔ `1800` ➔ `0 RPM`).
 - **Pinned Performance Overlay (`OverlayWindow`)**: Non-activating, Alt+Tab-hidden (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) floating telemetry HUD that stays visible over apps and Windowed Fullscreen / Borderless games without stealing focus *(see Anti-Cheat Caveat below)*.
 - **Global Hotkeys**:
@@ -66,7 +66,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
 - **Per-Key & Chassis Light Bar RGB**: Customize individual keys, rows, or 4-zone keyboards plus OMEN MAX / chassis Light Bars (`Keyboard | Light Bar | Remap Keys`) with real-time **Screen** colour sync, per-zone / per-LED effect masks (`Breathe`, `Cycle`, `Wave`, `Screen` on selected regions while others hold static colours), 200% brightness overdrive (`Rgb.Boost`), 9 built-in Light Bar presets, gradient editors, savable custom presets, Windows Dynamic Lighting handoff, and one-click reset.
-- **Pure-Win32 Daemon & Ultra-Low Memory Architecture**: `CoreHost.cs` and `OverlayWindow.cs` run on pure Win32 (`Shell_NotifyIconW`, `RegisterHotKey`, `WH_KEYBOARD_LL`, `UpdateLayeredWindow`) without loading WPF in background or overlay-only modes — measured in `preview\OMI.exe --demo` (`v2.3.3`) at `~2.9 MB` (`< 5 MB`) background, `< 10 MB` with overlay enabled, and `~8.2 MB` (`< 20 MB` steady) with the main window open, with zero UI-thread GC stalls and responsive `PollMs` telemetry.
+- **Background memory** measured 42.02 MiB in a short demo run. See the [benchmark report](ARCHITECTURE_BENCHMARKS.md) for overlay and open dashboard measurements.
 
 ---
 
@@ -75,13 +75,13 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 ### 1. Thermal & Performance Modes
 | Mode | Behavior & Target |
 | :--- | :--- |
-| **Quiet** | Fans stay completely off up to 60°C and only engage at 70°C for near-silent operation during light work or study. |
-| **Balanced** | Default HP thermal curve with smart dynamic boost and zero-RPM below 45°C. |
+| **Quiet** | Prioritizes quieter operation. Cooling demand and Thermal Guard can keep fans active. |
+| **Balanced** | Uses the board profile and the selected fan curve. |
 | **Performance** | Elevated power ceilings and aggressive cooling for heavy workloads and gaming. |
 | **Unleashed** | Unrestricted battery/AC fan control and full hardware cooling headroom (formerly EME). |
 
 ### 2. Fan Controls & Thermal Guard
-- **Zero-RPM Mode**: True fan shutdown below 45°C across standard modes (below 70°C in Quiet).
+- **Zero RPM** is conditional. Linked cooling requires both chips to be cool before stopping. A custom curve cannot bypass the board minimum when the automatic stop conditions fail.
 - **Sequential Stepping**: Gradual step-by-step deceleration to ease fan motor bearing strain and avoid distracting noise spikes.
 - **High-Airflow Profiles**:
   - `5700 RPM Mode`: Accessible anywhere via <kbd>Fn</kbd> + <kbd>Q</kbd> (with Unleashed headroom).
@@ -97,7 +97,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 | `GpuHot` / `GpuSafe` | `86 °C` / `76 °C` | Engage max fan at `>= 86 °C`; release after `60 s` below `76 °C` (active dGPU) |
 | `ChassisHot` / `ChassisSafe` | `56 °C` / `48 °C` | Engage max fan at `>= 56 °C`; release after `60 s` below `48 °C` (when scale verified) |
 | `QuietEmergencyCpu` | `85 °C` | Automatically switches `Quiet` → `Balanced` and engages max fan |
-| `CpuHardCeiling` / `GpuHardCeiling` | `95 °C` / `88 °C` | Unconditional ceiling: overrides user fan holds and all modes |
+| `CpuHardCeiling` / `GpuHardCeiling` | `95 °C` / `88 °C` | These thresholds apply across modes while Thermal Guard is enabled. |
 | `StallCpu` / `StallLevelSum` | `70 °C` / `< 10` | Engages max fan if warm and combined fan level is stalled |
 | `MissingSensorTimeoutSec` | `30 s` | Engages fail-safe max fan if a previously working CPU/active-GPU sensor drops out |
 
@@ -144,7 +144,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 
 ### 8. Graphics / MUX Switching, Sensors & Self-Update
 - **Graphics / MUX Switch & Auto Advanced Optimus**: Reads BIOS `0x28` byte 7 (`Info.GpuModes`) and automatically exposes every hardware-supported graphics mode in **Settings → Graphics / MUX Switch** and the **Tray → Screen** menu (`Hybrid` [bit 2], hardware MUX `Discrete` [bit 4], **`Advanced Optimus`** [bit 8, automatically shown when supported by the laptop], and `iGPU only` [bit 1] which pauses dGPU polling). Switches via legacy BIOS `0x52` and prompts for the required restart.
-- **Multi-Source OMEN & Victus Compatibility**: Auto-detects boards across `Families.Omen` (`97` boards), `Families.Victus` (`23`), and `Families.VictusS` (`8`) using both `Model` (including `HyperX` and `Pavilion Gaming`) and `SystemFamily`, probes passive `0x2D` fan counts and `0x23` thermal indices, and detects CPU temperatures across **HWiNFO** / **Core Temp** / **LibreHardwareMonitor** / **OpenHardwareMonitor**, PDH `\Thermal Zone Information(*)` + `\MPTF Information(*)`, ACPI/WMI fallbacks, `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`, and HP BIOS `0x23` (`0..5`) when Windows ACPI is stuck at a static `~28°C` stub (e.g. OMEN MAX `16-ah0000`). Dead WMI classes short-circuit cleanly (`*Dead` flags) and active `BIOS 0x23` cools down redundant WMI probing.
+- **OMEN and Victus profiles** use board IDs, model information and firmware capabilities. Simulations cover 127 identifiers. Hardware compatibility varies by model and BIOS.
 - **Zero-Telemetry Self-Update**: Checks `JITHINDSK1/OMI` over HTTPS (`api.github.com` with `github.com/.../releases/latest` fallback), downloads and verifies `SHA256SUMS.txt` + `WinVerifyTrust` Authenticode signatures in-app via **Update now** → **Restart OMI to update** (falling back to the Releases page only if download/signature verification fails).
 
 ### 9. Hotkeys & Shortcuts Summary
@@ -193,7 +193,7 @@ OMI is built upon **[OhMan](https://github.com/P4R1H/Ohman)** (`P4R1H/Ohman`), i
 - **Reverse-Engineered Against OMEN Gaming Hub (`docs/research.md`)**: Every BIOS mailbox opcode in `root\wmi:hpqBIntM` — performance modes (`0x1A`), max fan (`0x27`), manual fan levels (`0x2E`), fan count (`0x10`), fan tables (`0x2F`), system-design capabilities (`0x28`), concurrent power budget (`0x29`), GPU power (`0x22`), graphics MUX switching (`0x52`), and 4-zone lighting (`0x20009`) — plus OMEN key events (`hpqBEvnt`) was verified byte-for-byte against OGH background logs, decompiled OGH SDKs, and the Linux kernel `hp-wmi` driver.
 - **No Risky Direct EC Register Poking**: OMI communicates strictly through HP's sanctioned BIOS mailbox and HID `LampArray` (`0x59`) interfaces without installing third-party kernel drivers or writing raw embedded-controller registers (avoiding EC corruption on 2025+ OMEN MAX platforms where EC register maps differ).
 - **Desktop & External Peripheral Guards (`Platform.cs`, `Hid.cs`)**: `Platforms.IsDesktop()` checks SMBIOS `Win32_SystemEnclosure.ChassisTypes` and `Model` so HP desktops (e.g. Victus 15L / OMEN 25L–45L) remain safely read-only, while `LampArray.Internal` guards external USB RGB keyboards from being hijacked from Windows Dynamic Lighting.
-- **120 s Firmware Keep-Alive & Fail-Safe Thermal Guard (`Engine.cs`, `Hardware.cs`, `Platform.cs`)**: Firmware expires user fan states after ~120 seconds and briefly reverts to the last written level; OMI refreshes `0x10` continuously, rejects unsafe mid-stall speeds (`1..17` below ~1,800 RPM while preserving firmware `0` zero-RPM stops), runs an independent 10-second Thermal Guard (`CpuHot 90°C`, `GpuHot 86°C`, `ChassisHot 56°C`, unconditional ceilings `95°C`/`88°C`, `Quiet` emergency step-up at `85°C`, fan-stall & `30 s` missing-sensor fail-safes), and detects unclean exits (`CleanExit`) to park hardware back on BIOS auto control.
+- **Thermal Guard** checks temperatures and fan feedback on a 10-second timer. Hot samples can also queue an immediate check. Active protection takes priority over manual fan requests. Keep Thermal Guard enabled.
 
 ### Supported Hardware Matrix (127 Unique Tracked Boards)
 Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/laptops.md`](docs/laptops.md) cover **127 unique HP baseboard IDs** across OMEN, OMEN Transcend, OMEN MAX, HyperX OMEN, and Victus lineups:
@@ -206,11 +206,11 @@ Board capability tables in [`src/Platform.cs`](src/Platform.cs) and [`docs/lapto
 | **Unlisted OMEN / Victus vs. Unknown HP Boards & Desktops** | Unlisted OMEN/Victus laptops vs. non-family HP boards / desktops | **Unlisted OMEN/Victus laptops:** profiled via `Platforms.Generic()` from live firmware answers. **Desktops (`IsDesktop`) & unknown boards:** **read-only monitoring by default** (`ReadOnly = true`). |
 
 ### How Telemetry & Sensors Are Tracked (`src/Sensors.cs`)
-Every sensor reading uses zero-driver Windows APIs and multi-stage fallbacks so OMI never freezes on a stub ACPI reading or drops temperature monitoring silently:
-1. **Live User-Space Die Monitors (zero kernel drivers bundled):** If already running, reads shared memory/WMI from **HWiNFO** (`Global\HWiNFO_SENS_SM2`), **Core Temp** (`CoreTempMappingObjectEx` / `CoreTempMappingObject`), **LibreHardwareMonitor** (`root\LibreHardwareMonitor`), or **OpenHardwareMonitor** (`root\OpenHardwareMonitor`) with atomic snapshot retries.
-2. **Native Windows PDH & Intel MPTF:** Queries `\Thermal Zone Information(*)\Temperature` and `\MPTF Information(*)\Temperature` via `pdh.dll` without allocating .NET `PerformanceCounter` objects, detecting flatlined ACPI stubs automatically (`pdhFlatTicks`).
-3. **ACPI / WMI & HP Firmware Multi-Index Fallback:** Falls back cleanly through `root\cimv2` MPTF counters, `MSAcpi_ThermalZoneTemperature`, HP `root\HP\InstrumentedBIOS:HP_BIOSNumericSensor`, and multi-index HP BIOS `0x23` (`{1, 0, 2, 3, 4, 5}`) via `Engine.BiosTempFallback` — preventing OMEN MAX (`16-ah0000`) and similar boards from sticking at a static `~28°C` Windows ACPI stub.
-4. **GPU, Power, Memory & Fans:** Tracks NVIDIA thermals/clocks/wattage via `nvidia-smi.exe` (auto-discovered in `System32`, `NVSMI`, and `DriverStore\FileRepository`) with generic Windows PDH `\GPU Engine(*)` & `\GPU Adapter Memory(*)` fallbacks, CPU utilization via `GetSystemTimes`, RAM via `GlobalMemoryStatusEx`, and live RPM readbacks via `0x2D`.
+Hover over the CPU temperature for its source. Windows zone temperatures can differ from the CPU die temperature.
+1. OMI reads available HWiNFO, Core Temp, LibreHardwareMonitor or OpenHardwareMonitor data and can use HP numeric sensors.
+2. Windows PDH, ACPI and MPTF provide fallback estimates. OMI rejects suspect low or frozen zones and filters old samples before making fan decisions.
+3. HP BIOS command `0x23` reads board probes. These can increase cooling demand without replacing a missing CPU temperature.
+4. NVIDIA telemetry uses `nvidia-smi` with retry backoff. On multi-GPU systems the hottest valid NVIDIA temperature determines the row shown. Windows GPU counters can provide utilization and memory when supported.
 
 > [!TIP]
 > **Help Verify Your Laptop (5 Minutes):** Run `tools\support-info.cmd` (or `OMI.exe --lamps` for per-key RGB / Light Bar `LampArray` discovery) and open a [Verify my laptop](.github/ISSUE_TEMPLATE/verify-laptop.yml) issue so your board ID is promoted to `OwnerReported` in [`src/Platform.cs`](src/Platform.cs).
