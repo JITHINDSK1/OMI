@@ -20,7 +20,8 @@ namespace Ohman {
     public sealed class SensorSnapshot {
         public double CpuTemp = double.NaN, CpuLoad = double.NaN, CpuMhz = double.NaN, CpuWatts = double.NaN;
         public string CpuTempSource = "";
-        public DateTime GpuRead = DateTime.MinValue;
+        public double BoardTemp = double.NaN;
+        public DateTime CpuRead = DateTime.MinValue, GpuRead = DateTime.MinValue;
         public double GpuTemp = double.NaN, GpuLoad = double.NaN, GpuWatts = double.NaN, GpuMhz = double.NaN;
         public double RamUsedGb = double.NaN, RamTotalGb = double.NaN, RamPercent = double.NaN;
         public double VramUsedMb = double.NaN, VramTotalMb = double.NaN;
@@ -30,7 +31,8 @@ namespace Ohman {
         public void Reset() {
             CpuTemp = CpuLoad = CpuMhz = CpuWatts = double.NaN;
             CpuTempSource = "";
-            GpuRead = DateTime.MinValue;
+            BoardTemp = double.NaN;
+            CpuRead = GpuRead = DateTime.MinValue;
             GpuTemp = GpuLoad = GpuWatts = GpuMhz = double.NaN;
             RamUsedGb = RamTotalGb = RamPercent = double.NaN;
             VramUsedMb = VramTotalMb = double.NaN;
@@ -85,7 +87,7 @@ namespace Ohman {
         internal void SetOptionalDemand(OverlayDemand demand) {
             var removed = optionalDemand & ~demand;
             optionalDemand = demand;
-            if (removed != OverlayDemand.None) wake.Set();
+            if (removed != OverlayDemand.None) SignalWake();
         }
         OverlayDemand registeredDemand;
         IntPtr pdhQuery, hTemp, hTempHi, hMptf, hUtil, hFreq, hPerf, hPkg, hGpuMem, hGpuUtil;
@@ -114,19 +116,20 @@ namespace Ohman {
         string nvsmi;
         ProcessStartInfo nvPsi;
         int nvFail;
-        int gpuQuiet;
+        volatile int gpuQuiet;
+        DateTime nextNvRetryUtc;
         volatile bool forceGpuRefresh;
         DateTime lastNv = DateTime.MinValue;
         public volatile bool SkipGpu;
         internal volatile int GpuOverlayInterval;
         const int GpuIdleMs = 30000, GpuStaleMs = 45000;
         public bool HasNvidiaGpu { get { return hasNvidiaGpu && nvsmi != null; } }
-        public bool IsGpuActive { get { return HasNvidiaGpu && gpuQuiet < 3; } }
-        public bool IsGpuStale { get { return HasNvidiaGpu && (lastNv == DateTime.MinValue || (DateTime.UtcNow - lastNv).TotalMilliseconds > GpuStaleMs); } }
+        public bool IsGpuActive { get { return !SkipGpu && HasNvidiaGpu && gpuQuiet < 3; } }
+        public bool IsGpuStale { get { lock (sync) return HasNvidiaGpu && !FreshGpu(last.GpuRead, DateTime.UtcNow); } }
         public void RequestGpuRefresh() {
             if (!HasNvidiaGpu || SkipGpu) return;
             forceGpuRefresh = true;
-            wake.Set();
+            SignalWake();
         }
         readonly object sync = new object();
         readonly SensorSnapshot[] snaps = { new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot(), new SensorSnapshot() };
@@ -142,8 +145,8 @@ namespace Ohman {
             get {
                 lock (sync) {
                     return new SensorSnapshot {
-                        CpuTemp = last.CpuTemp, CpuTempSource = last.CpuTempSource, CpuLoad = last.CpuLoad, CpuMhz = last.CpuMhz, CpuWatts = last.CpuWatts,
-                        GpuRead = last.GpuRead, GpuTemp = last.GpuTemp, GpuLoad = last.GpuLoad, GpuWatts = last.GpuWatts, GpuMhz = last.GpuMhz,
+                        BoardTemp = last.BoardTemp, CpuTemp = last.CpuTemp, CpuTempSource = last.CpuTempSource, CpuLoad = last.CpuLoad, CpuMhz = last.CpuMhz, CpuWatts = last.CpuWatts,
+                        CpuRead = last.CpuRead, GpuRead = last.GpuRead, GpuTemp = last.GpuTemp, GpuLoad = last.GpuLoad, GpuWatts = last.GpuWatts, GpuMhz = last.GpuMhz,
                         RamUsedGb = last.RamUsedGb, RamTotalGb = last.RamTotalGb, RamPercent = last.RamPercent,
                         VramUsedMb = last.VramUsedMb, VramTotalMb = last.VramTotalMb,
                         OnBattery = last.OnBattery, BatteryPercent = last.BatteryPercent
@@ -307,7 +310,7 @@ namespace Ohman {
                 long pollTime = BitConverter.ToInt64(hdr, 12);
                 double nowUnix = (DateTime.UtcNow - UnixEpoch).TotalSeconds;
                 double nowLocal = (DateTime.Now - UnixEpoch).TotalSeconds;
-                if (pollTime <= 0 || (Math.Abs(nowUnix - pollTime) > 120.0 && Math.Abs(nowLocal - pollTime) > 120.0)) return double.NaN;
+                if (pollTime <= 0 || (Math.Abs(nowUnix - pollTime) > 15.0 && Math.Abs(nowLocal - pollTime) > 15.0)) return double.NaN;
 
                 uint rOff = BitConverter.ToUInt32(hdr, 32);
                 uint rSize = BitConverter.ToUInt32(hdr, 36);
@@ -429,7 +432,9 @@ namespace Ohman {
                     foreach (ManagementObject mo in col) using (mo) {
                         string nm = (mo["Name"] as string ?? "") + " " + (mo["Description"] as string ?? "");
                         int r = RankCpuTempLabel(nm);
-                        if (r <= 0) continue;
+                        if (r <= 0 || nm.IndexOf("fan", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("rpm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("power", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                         object cr = mo["CurrentReading"];
                         if (cr == null) continue;
                         double v = Convert.ToDouble(cr, CultureInfo.InvariantCulture);
@@ -615,13 +620,19 @@ namespace Ohman {
             int now = Math.Max(500, ms);
             if (now == intervalMs) return;
             intervalMs = now;
-            if (now < 3000) wake.Set();
+            if (now < 3000) SignalWake();
         }
 
+        void SignalWake() { lock (lifecycle) { if (!stop) wake.Set(); } }
+        readonly object lifecycle = new object();
         public void Start() {
-            if (worker != null) return;
-            worker = new Thread(Loop) { IsBackground = true, Name = "sensors" };
-            worker.Start();
+            lock (lifecycle) {
+                if (stop || worker != null) return;
+                worker = new Thread(delegate() {
+                    try { Loop(); } finally { ReleaseCounters(); }
+                }) { IsBackground = true, Name = "sensors" };
+                worker.Start();
+            }
         }
 
         void SetOptionalCounter(ref IntPtr counter, string path, bool enabled) {
@@ -674,6 +685,7 @@ namespace Ohman {
             int warm = 3;
             while (!stop) {
                 wake.Reset();
+                if (stop) break;
                 var s = snaps[snapIdx++ & 3];
                 s.Reset();
                 var demand = optionalDemand;
@@ -688,6 +700,7 @@ namespace Ohman {
                 if (!double.IsNaN(util)) s.CpuLoad = Math.Max(0, Math.Min(100, util));
                 else s.CpuLoad = ReadCpuUtilFallback();
 
+                s.CpuRead = DateTime.UtcNow;
                 // 2. CPU Temperature (On-die monitors -> PDH ACPI/MPTF -> WMI/HP BIOS fallback when ACPI is missing or stuck ~28C)
                 uint count;
                 string extSrc;
@@ -746,11 +759,8 @@ namespace Ohman {
                             try {
                                 double biosC = BiosTempFallback();
                                 if (!double.IsNaN(biosC) && biosC >= 10.0 && biosC <= 124.0) {
-                                    if (double.IsNaN(bestC) || biosC > bestC + 0.5) {
-                                        bestC = biosC;
-                                        src = "BIOS 0x23";
-                                        if (wmiTempCooldown < 15) wmiTempCooldown = 15;
-                                    }
+                                    // 0x23 includes chassis, ambient and VR probes. It cannot identify a CPU die.
+                                    s.BoardTemp = biosC;
                                 }
                             } catch { }
                         }
@@ -763,6 +773,13 @@ namespace Ohman {
                         if (src == "ACPI" && osC <= 31.5 && pdhFlatTicks >= 3) src = "ACPI (static)";
                         s.CpuTempSource = src;
                     }
+                }
+
+                // A frozen low ACPI zone is not evidence that the processor is cool.
+                if (!UsableCpu(s.CpuTemp, s.CpuTempSource, pdhFlatTicks, s.CpuLoad)) {
+                    if (!double.IsNaN(s.CpuTemp)) s.CpuTempSource = "ACPI (static)";
+                    s.CpuTemp = double.NaN;
+                    s.CpuRead = DateTime.MinValue;
                 }
 
                 // 3. CPU Frequency
@@ -804,7 +821,19 @@ namespace Ohman {
                 else memStat = null;
 
                 // 6. GPU / VRAM
-                if (nvsmi != null && nvFail < 5 && !SkipGpu && DueForGpu(s)) { lastNv = DateTime.UtcNow; ReadNvidia(s, demand); NoteGpuActivity(s); if (!double.IsNaN(s.GpuTemp)) s.GpuRead = DateTime.UtcNow; }
+                if (nvsmi != null && !SkipGpu && DateTime.UtcNow >= nextNvRetryUtc && DueForGpu(s)) {
+                    lastNv = DateTime.UtcNow;
+                    ReadNvidia(s, demand);
+                    if (!double.IsNaN(s.GpuTemp)) {
+                        s.GpuRead = DateTime.UtcNow;
+                        nvFail = 0;
+                        NoteGpuActivity(s);
+                    } else {
+                        if (nvFail < 8) nvFail++;
+                        nextNvRetryUtc = DateTime.UtcNow.AddSeconds(RetrySeconds(nvFail));
+                        if (nvFail == 1) Log.Write("NVIDIA temperature unavailable, retrying with backoff");
+                    }
+                }
                 else if (nvsmi == null && (hGpuMem != IntPtr.Zero || hGpuUtil != IntPtr.Zero || (demand & OverlayDemand.VramCapacity) != 0) && !SkipGpu) {
                     if (hGpuMem != IntPtr.Zero && EnsureArrayBuffer(hGpuMem, out count)) {
                         long basePtr = pdhBuf.ToInt64();
@@ -837,7 +866,7 @@ namespace Ohman {
                 if ((demand & OverlayDemand.GpuClock) == 0) s.GpuMhz = double.NaN;
                 if ((demand & OverlayDemand.Vram) == 0) s.VramUsedMb = double.NaN;
                 if ((demand & OverlayDemand.VramCapacity) == 0) s.VramTotalMb = double.NaN;
-                if (s.GpuRead != DateTime.MinValue && (DateTime.UtcNow - s.GpuRead).TotalMilliseconds > GpuStaleMs) { s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
+                if (SkipGpu || (s.GpuRead != DateTime.MinValue && !FreshGpu(s.GpuRead, DateTime.UtcNow))) { s.GpuRead = DateTime.MinValue; s.GpuTemp = double.NaN; s.GpuLoad = double.NaN; s.GpuWatts = double.NaN; s.GpuMhz = double.NaN; }
                 lock (sync) last = s;
                 var h = Updated; if (h != null) { try { h(s); } catch { } }
                 wake.WaitOne(warm > 0 ? Math.Min(1000, intervalMs) : intervalMs);
@@ -845,6 +874,18 @@ namespace Ohman {
             }
         }
 
+        internal static bool UsableCpu(double value, string source, int flat, double load) {
+            if (!(value >= 10 && value <= 125)) return false;
+            if (source == "ACPI (static)") return false;
+            if (source != "ACPI" && source != "MPTF" && source != "WMI ACPI") return true;
+            return value > 31.5 && !(flat >= 4 && load > 12 && value <= 45);
+        }
+        internal static bool FreshGpu(DateTime read, DateTime now) {
+            return read != DateTime.MinValue && read <= now && (now - read).TotalMilliseconds <= GpuStaleMs;
+        }
+        internal static int RetrySeconds(int failures) {
+            return Math.Min(300, 5 << Math.Min(6, Math.Max(0, failures - 1)));
+        }
         bool DueForGpu(SensorSnapshot s) {
             if (forceGpuRefresh) { forceGpuRefresh = false; return true; }
             bool cpuBusy = !double.IsNaN(s.CpuLoad) && s.CpuLoad > 25;
@@ -858,7 +899,7 @@ namespace Ohman {
         }
 
         void NoteGpuActivity(SensorSnapshot s) {
-            bool busy = (!double.IsNaN(s.GpuLoad) && s.GpuLoad > 1) || (!double.IsNaN(s.GpuWatts) && s.GpuWatts >= 12);
+            bool busy = s.GpuTemp >= 70 || (!double.IsNaN(s.GpuLoad) && s.GpuLoad > 1) || (!double.IsNaN(s.GpuWatts) && s.GpuWatts >= 12);
             if (busy) gpuQuiet = 0;
             else if (gpuQuiet < 100) gpuQuiet++;
         }
@@ -913,30 +954,54 @@ namespace Ohman {
                 using (var p = Process.Start(nvPsi)) {
                     var output = p.StandardOutput.ReadToEndAsync();
                     p.BeginErrorReadLine();
-                    if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } nvFail++; return; }
-                    if (!output.Wait(100) || string.IsNullOrEmpty(output.Result)) { nvFail++; return; }
-                    string response = output.Result;
-                    int newline = response.IndexOfAny(new[] { '\r', '\n' });
-                    string line = newline < 0 ? response : response.Substring(0, newline);
-                    string[] parts = line.Split(',');
-                    if (parts.Length < 3) { nvFail++; return; }
-                    double v;
-                    if (double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0 && v < 130) s.GpuTemp = v;
-                    if (double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 100) s.GpuLoad = v;
-                    if (double.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v < 250) s.GpuWatts = v;
-                    if (clock && parts.Length > 3 && double.TryParse(parts[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 100) s.GpuMhz = v;
-                    int memIndex = clock ? 4 : 3;
-                    if (memory && parts.Length > memIndex && double.TryParse(parts[memIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0) s.VramUsedMb = v;
-                    int capIndex = memIndex + (memory ? 1 : 0);
-                    if (capacity && parts.Length > capIndex && double.TryParse(parts[capIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0) s.VramTotalMb = v;
-                    nvFail = 0;
+                    if (!p.WaitForExit(2500)) { try { p.Kill(); } catch { } return; }
+                    if (!output.Wait(100) || string.IsNullOrEmpty(output.Result)) { return; }
+                    ParseNvidia(output.Result, s, demand);
                 }
-            } catch (Exception ex) { nvFail++; if (nvFail == 5) Log.Write("nvidia-smi disabled: " + ex.Message); }
+            } catch (Exception ex) { if (nvFail == 0) Log.Write("nvidia-smi read failed: " + ex.Message); }
+        }
+
+        internal static void ParseNvidia(string response, SensorSnapshot s, OverlayDemand demand) {
+            // Keep every displayed field on the same GPU as the hottest valid temperature.
+            string[] parts = null;
+            double v, hottest = double.NaN;
+            foreach (string row in response.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)) {
+                string[] fields = row.Split(',');
+                if (fields.Length < 3) continue;
+                if (parts == null) parts = fields;
+                if (double.TryParse(fields[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)
+                    && v > 0 && v < 130 && (double.IsNaN(hottest) || v > hottest)) {
+                    hottest = v;
+                    parts = fields;
+                }
+            }
+            if (parts == null) return;
+            s.GpuTemp = hottest;
+            bool clock = (demand & OverlayDemand.GpuClock) != 0;
+            bool memory = (demand & OverlayDemand.Vram) != 0;
+            bool capacity = (demand & OverlayDemand.VramCapacity) != 0;
+            if (double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 100) s.GpuLoad = v;
+            if (double.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0 && v < 250) s.GpuWatts = v;
+            if (clock && parts.Length > 3 && double.TryParse(parts[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 100) s.GpuMhz = v;
+            int memIndex = clock ? 4 : 3;
+            if (memory && parts.Length > memIndex && double.TryParse(parts[memIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0) s.VramUsedMb = v;
+            int capIndex = memIndex + (memory ? 1 : 0);
+            if (capacity && parts.Length > capIndex && double.TryParse(parts[capIndex].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0) s.VramTotalMb = v;
         }
 
         public void Dispose() {
-            stop = true;
-            wake.Set();
+            lock (lifecycle) {
+                if (stop) return;
+                stop = true;
+                wake.Set();
+                if (worker == null) { wake.Dispose(); return; }
+            }
+            if (Thread.CurrentThread != worker) worker.Join(2000);
+        }
+
+        // The sampler owns the native handles even if a driver outlasts the join.
+        void ReleaseCounters() {
+            lock (lifecycle) { stop = true; wake.Dispose(); }
             try { if (pdhQuery != IntPtr.Zero) { PdhCloseQuery(pdhQuery); pdhQuery = IntPtr.Zero; } } catch { }
             try { if (pdhBuf != IntPtr.Zero) { Marshal.FreeHGlobal(pdhBuf); pdhBuf = IntPtr.Zero; } } catch { }
             try { if (wmiTempSearcher != null) { wmiTempSearcher.Dispose(); wmiTempSearcher = null; } } catch { }

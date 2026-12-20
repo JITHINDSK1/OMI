@@ -3394,7 +3394,7 @@ namespace Ohman {
                 + (double.IsNaN(s.CpuWatts) ? "" : " · " + s.CpuWatts.ToString("0") + " W")
                 + (staticAcpi ? " · static ACPI" : "");
             string cpuTip = staticAcpi
-                ? "Windows ACPI sensor on this model reports a static ~28°C. Run HWiNFO (Shared Memory enabled), Core Temp, or LibreHardwareMonitor for live CPU die temperatures."
+                ? "Windows reported an unreliable thermal zone. Run HWiNFO (Shared Memory enabled), Core Temp, or LibreHardwareMonitor for live CPU die temperatures."
                 : (string.IsNullOrEmpty(s.CpuTempSource) ? null : "Source: " + s.CpuTempSource);
             if (!string.Equals(bigCpu.ToolTip as string, cpuTip, StringComparison.Ordinal)) {
                 bigCpu.ToolTip = cpuTip;

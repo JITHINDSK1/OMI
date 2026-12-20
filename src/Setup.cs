@@ -15,8 +15,9 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("OMI")]
 [assembly: AssemblyCompany("JITHINDSK1")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 JITHINDSK1 - GPL-3.0-or-later")]
-[assembly: AssemblyVersion("2.4.4")]
-[assembly: AssemblyFileVersion("2.4.4")]
+[assembly: AssemblyInformationalVersion("2.5.0-beta.3")]
+[assembly: AssemblyVersion("2.5.0.0")]
+[assembly: AssemblyFileVersion("2.5.0.0")]
 
 namespace OmiSetup {
     public class SetupForm : Form {

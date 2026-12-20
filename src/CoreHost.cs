@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OMI — Pure Win32 core host (Tray, Hotkeys, WH_KEYBOARD_LL, Overlay, OSD, Power/Session lifecycle, Lazy WPF launcher).
-// Runs < 5 MB WS in background and < 10 MB WS with Overlay ON by keeping WPF completely unloaded until ShowPanel().
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -166,7 +165,7 @@ namespace Ohman {
         const uint VK_F11 = 0x7A;
         const int VK_CONTROL = 0x11, VK_MENU = 0x12, VK_SHIFT = 0x10, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
 
-        const int TIMER_FANS = 1, TIMER_WS_TRIM = 2, TIMER_LOCK_CHECK = 3, TIMER_REMAP_UNSTICK = 4;
+        const int TIMER_FANS = 1, TIMER_LOCK_CHECK = 3, TIMER_REMAP_UNSTICK = 4;
         const uint NIF_MESSAGE = 0x01, NIF_ICON = 0x02, NIF_TIP = 0x04;
         const uint NIM_ADD = 0x00, NIM_MODIFY = 0x01, NIM_DELETE = 0x02;
         const uint MF_STRING = 0x0000, MF_SEPARATOR = 0x0800, MF_POPUP = 0x0010, MF_CHECKED = 0x0008, MF_GRAYED = 0x0001;
@@ -241,13 +240,7 @@ namespace Ohman {
             UpdateOverlay();
             PollRate();
             StartShowListener();
-            Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), 250, IntPtr.Zero);
-
             if (showWindowOnStart) ShowPanel();
-            else {
-                NativeMemory.TrimFull();
-                ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(500); if (!uiVisible) NativeMemory.TrimFull(); });
-            }
 
             MSG msg;
             while (GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0) {
@@ -456,8 +449,6 @@ namespace Ohman {
             if (vis) {
                 if (dashboardTelemetry) Sensors.RequestGpuRefresh();
                 if (panelFanTelemetry) ReadFansAsync();
-            } else {
-                ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(250); if (!uiVisible) NativeMemory.TrimFull(); });
             }
         }
 
@@ -587,7 +578,6 @@ namespace Ohman {
                     if (fansNeeded) fanPollTimerActive = Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_FANS), 2000, IntPtr.Zero) != IntPtr.Zero;
                     else { Win32Hud.KillTimer(hwnd, new IntPtr(TIMER_FANS)); fanPollTimerActive = false; }
                 }
-                Win32Hud.SetTimer(hwnd, new IntPtr(TIMER_WS_TRIM), (uint)(uiVisible ? 1500 : 1200), IntPtr.Zero);
             }
         }
         void ReadFansAsync() {
@@ -609,17 +599,6 @@ namespace Ohman {
                 } catch { }
                 finally { readingFans = false; }
             });
-        }
-
-        void CheckWorkingSet() {
-            bool ovVis = overlay != null && overlay.IsVisible;
-            long cap = uiVisible ? (15L * 1024L * 1024L)
-                     : ovVis     ? (6L * 1024L * 1024L)
-                     :             (3584L * 1024L);
-            if (NativeMemory.WorkingSetBytes() > cap) {
-                // While MainWindow is open, trim cold OS pages ONLY (zero GC pauses -> smooth 60fps animations).
-                NativeMemory.TrimOsOnly();
-            }
         }
 
         // ---------- Hotkeys, Remapping & Keyboard Lock ----------
@@ -916,7 +895,6 @@ namespace Ohman {
             if (msg == Win32Hud.WM_TIMER) {
                 int tid = wParam.ToInt32();
                 if (tid == TIMER_FANS) ReadFansAsync();
-                else if (tid == TIMER_WS_TRIM) CheckWorkingSet();
                 else if (tid == TIMER_LOCK_CHECK && keyboardLocked && DateTime.Now >= lockExpiresAt) {
                     Log.Write("keyboard lock auto-unlocked after 10 min timeout");
                     SetKeyboardLocked(false);
