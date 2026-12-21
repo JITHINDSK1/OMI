@@ -1,6 +1,8 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **[OMI v2.5.0](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0)** · [Release notes and rollback](docs/changes-v2.5.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [Measurements](ARCHITECTURE_BENCHMARKS.md)
+> **In testing · [OMI 3.0.0-rc.1](docs/changes-v3.0.0-rc.1.md)** adds Diagnose My Laptop, private reports and opt-in elevated startup. Physical compatibility testing remains open.
+
+> **Stable · [OMI v2.5.0](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0)** · [Release notes and rollback](docs/changes-v2.5.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [Measurements](ARCHITECTURE_BENCHMARKS.md)
 
 
 <p align="center">
@@ -34,9 +36,9 @@
 3. **Done!**
    - Installs OMI cleanly into `%ProgramFiles%\OMI` with admin-protected ACLs, storing runtime configuration under `%ProgramData%\OMI` (migrating any legacy `%LOCALAPPDATA%\Programs\OMI` settings).
    - Creates Start Menu and Desktop shortcuts.
-   - Configures elevated Windows logon autostart (no UAC prompts on reboot).
+   - v2.5 configures elevated startup. In v3, enable it explicitly in Settings. Existing tasks are left in place.
    - Starts running in the system tray.
-   - *Signing note:* Binaries are signed with a **self-signed** publisher certificate (`CN=JITHINDSK1`, `JITHINDSK1.cer`). Because it is not issued by a commercial CA, Windows SmartScreen may still show a warning on initial download until you choose **More info → Run anyway** (or trust `JITHINDSK1.cer` locally).
+   - **Signing** uses a self-signed JITHINDSK1 certificate. Verify the source, digest and signer independently before running. v3 leaves Windows trust settings alone. Automatic updates can fail closed on systems that do not trust the signer.
 
 > [!TIP]
 > The [Releases page](https://github.com/JITHINDSK1/OMI/releases/latest) also includes the Windows x64 ZIP and SHA-256 checksums.
@@ -223,7 +225,7 @@ Hover over the CPU temperature for its source. Windows zone temperatures can dif
 - **Warranty & Risk Disclaimer:** OMI does **not** perform CPU/GPU overclocking, undervolting, MSR/SMU writes, or third-party kernel driver injection, and keeps HP's `+15 W` Smart Performance Gain cap. However, overriding fan curves, disabling OEM background software, or using extreme fan modes (`Turbo6200` / `>4800 RPM`) is done at your own risk. HP's official support expects OMEN Gaming Hub.
 - **Restore / Rollback Procedure:**
   1. Right-click the OMI tray icon → **Restore OEM defaults** (resets mode to Balanced, `0x29` TDP to `BaseTdp`, `0x22` GPU power to `GpuBase`, and hands fans back to BIOS).
-  2. For full removal, open **Settings → Reset** (re-enables HP OMEN tasks, hands keyboard lighting back to Windows, resets firmware, and deletes settings/logs) or run `%ProgramFiles%\OMI\uninstall.cmd` as Administrator.
+  2. In v3, use **Settings → Reset** first if you want to remove settings. Exit from the tray and run `%ProgramFiles%\OMI\uninstall.cmd` as Administrator. The v3 uninstaller retains configuration and legacy folders for rollback. Back up before using older uninstallers.
 
 ---
 

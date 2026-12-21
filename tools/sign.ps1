@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Generates a trusted Code Signing certificate for JITHINDSK1 and signs OMI binaries.
+# Generates a self-signed Code Signing certificate for JITHINDSK1 and signs OMI binaries.
 param(
     [string[]]$Files = @("OMI.exe", "preview\OMI.exe", "OMI-Setup.exe")
 )
@@ -48,12 +48,7 @@ $cerPath = Join-Path $PSScriptRoot "..\JITHINDSK1.cer"
 Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
 Write-Host "[+] Exported public certificate to $cerPath" -ForegroundColor Green
 
-# 3. Trust in user store
-try {
-    certutil -user -addstore -f "TrustedPublisher" $cerPath | Out-Null
-} catch {}
-
-# 4. Sign target binaries
+# 3. Sign target binaries
 $targetFiles = @()
 foreach ($f in $Files) {
     if ($f -match ",") {

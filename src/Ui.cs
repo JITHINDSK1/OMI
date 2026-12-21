@@ -877,16 +877,10 @@ namespace Ohman {
                 txtUpdate.Text = "checking…"; Slow(delegate { E.CheckForUpdate(true); });
             };
             updateText.MouseLeftButtonUp += delegate { if (E.Staged != null) DoUpdate(); };
-            btnDiag.MouseLeftButtonUp += delegate {
-                if (txtDiag.Visibility == Visibility.Visible) { txtDiag.Visibility = Visibility.Collapsed; return; }
-                txtDiag.Text = "running…";
-                txtDiag.Visibility = Visibility.Visible;
-                Slow(delegate { string d = E.Diagnostics(); Log.Write(d); Dispatcher.BeginInvoke((Action)delegate { txtDiag.Text = d.TrimEnd(); }); });
-            };
-            // One button instead of "download the zip, find tools\, run it as administrator". Ohman is already
-            // elevated, so it can ask the firmware the same questions directly, and the answer goes straight to
-            // the clipboard because the next thing anyone does with it is paste it into an issue.
+            btnDiag.MouseLeftButtonUp += delegate { ShowDiagnosis(); };
             btnSupport.MouseLeftButtonUp += delegate {
+                if (MessageBox.Show(this, "This detailed report may include device identifiers and application logs. It saves a file, copies to the clipboard and opens a prefilled GitHub page. For a filtered local report, cancel and select Diagnose My Laptop. Continue?",
+                    "Report Issue", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 btnSupport.Text = "collecting…";
                 Slow(delegate {
                     string r;
@@ -3148,6 +3142,86 @@ namespace Ohman {
         void Bg(Action a) { E.Post(a); }
         /// <summary>Work that is slow and touches no firmware (the network, schtasks, the diagnostics dump). Keeping it off
         /// the ordered queue means a 15 s update check cannot sit in front of a mode the user just clicked.</summary>
+        void ShowDiagnosis() {
+            var dialog = new Window {
+                Owner = this, Title = "Diagnose My Laptop", Width = 700, Height = Math.Min(660, SystemParameters.WorkArea.Height),
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = (Brush)FindResource("Card"),
+                Foreground = (Brush)FindResource("Text")
+            };
+            var root = new DockPanel { Margin = new Thickness(18) };
+            var toolbar = new WrapPanel();
+            DockPanel.SetDock(toolbar, Dock.Bottom);
+            root.Children.Add(toolbar);
+            var hint = new TextBlock { Text = "Local snapshot · Review before sharing. Refresh to see current readings.",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,12) };
+            DockPanel.SetDock(hint, Dock.Top);
+            root.Children.Add(hint);
+            var report = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.Transparent,
+                Foreground = dialog.Foreground, BorderThickness = new Thickness(0), FontSize = 14 };
+            root.Children.Add(report);
+            dialog.Content = root;
+            Func<string, Button> button = delegate(string title) {
+                var btn = new Button { Content = title, Padding = new Thickness(11,6,11,6), Margin = new Thickness(0,12,8,0) };
+                toolbar.Children.Add(btn);
+                return btn;
+            };
+            var refresh = button("Refresh");
+            var fan = button("Check fan feedback");
+            var save = button("Save Markdown");
+            var raw = button("Technical details");
+            button("Close").Click += delegate { dialog.Close(); };
+            Action<bool> capture = delegate(bool sample) {
+                refresh.IsEnabled = fan.IsEnabled = save.IsEnabled = raw.IsEnabled = false;
+                report.Text = sample ? "Reading two fan samples…" : "Reading local status…";
+                Slow(delegate {
+                    string text;
+                    bool ok = false;
+                    try {
+                        string bios = E.Hw.IsDemo ? "" : Diagnosis.ReadBios();
+                        string battery = E.Hw.IsDemo ? "demo" : Diagnosis.ReadBattery();
+                        string result = "not requested";
+                        if (sample) {
+                            result = Diagnosis.Sample(E);
+                            Thread.Sleep(1500);
+                            result += " → " + Diagnosis.Sample(E);
+                        }
+                        text = Diagnosis.Render(E, sensors.Current, sensors.SkipGpu, bios, battery, result, DateTime.UtcNow);
+                        ok = true;
+                    } catch (Exception) { text = "Snapshot unavailable. Retry when Windows hardware services are ready."; }
+                    Dispatcher.BeginInvoke((Action)delegate {
+                        if (!dialog.IsVisible) return;
+                        report.Text = text;
+                        report.ScrollToHome();
+                        refresh.IsEnabled = raw.IsEnabled = true;
+                        fan.IsEnabled = E.CanReadFans;
+                        save.IsEnabled = ok;
+                    });
+                });
+            };
+            refresh.Click += delegate { capture(false); };
+            fan.Click += delegate {
+                if (MessageBox.Show(dialog, "Keep the vents clear. Listen for airflow while OMI reads two firmware levels 1.5 seconds apart. No fan mode will change. Equal or zero readings can be normal at idle. Stop the workload if heat rises without cooling. Read now?",
+                    "Read-only fan check", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    capture(true);
+            };
+            save.Click += delegate {
+                var file = new Microsoft.Win32.SaveFileDialog { FileName = "OMI-diagnostics.md", Filter = "Markdown (*.md)|*.md", DefaultExt = ".md" };
+                if (file.ShowDialog(dialog) == true) {
+                    try { System.IO.File.WriteAllText(file.FileName, report.Text, Encoding.UTF8); }
+                    catch (Exception) { MessageBox.Show(dialog, "Could not save the report. Choose a writable folder."); }
+                }
+            };
+            raw.Click += delegate {
+                dialog.Close();
+                txtDiag.Text = "running…";
+                txtDiag.Visibility = Visibility.Visible;
+                Slow(delegate { string d = E.Diagnostics(); Dispatcher.BeginInvoke((Action)delegate { txtDiag.Text = d.TrimEnd(); }); });
+            };
+            dialog.Loaded += delegate { capture(false); };
+            dialog.ShowDialog();
+        }
+
         static void Slow(Action a) { ThreadPool.QueueUserWorkItem(delegate { try { a(); } catch (Exception ex) { Log.Write("slow: " + ex); } }); }
         /// <summary>Set controls from state without the handlers reading it back as a user action. Restores the
         /// previous value, so it nests: a Refresh inside a Synced block cannot clear the flag underneath it.</summary>
@@ -3655,20 +3729,6 @@ namespace Ohman {
         void QueryAutostartAsync() {
             Slow(delegate {
                 bool on = RunSchtasks("/Query /TN " + Program.AppName) == 0;
-                if (on && !E.Hw.IsDemo) {
-                    // tasks made by 1.1 stop the app when the laptop goes on battery; re-register those once
-                    string xml = SchtasksOut("/Query /TN " + Program.AppName + " /XML");
-                    if (xml.IndexOf("<StopIfGoingOnBatteries>true", StringComparison.OrdinalIgnoreCase) >= 0 || xml.IndexOf("<DisallowStartIfOnBatteries>true", StringComparison.OrdinalIgnoreCase) >= 0) {
-                        Log.Write("logon task has battery restrictions; re-registering it");
-                        SetAutostart(true);
-                        on = autostart;
-                    }
-                }
-                if (!on && E.S.FirstRun && !E.Hw.IsDemo) {              // first launch: start with Windows like every vendor app does; the switch turns it off
-                    SetAutostart(true);
-                    on = autostart;
-                    if (on) Dispatcher.BeginInvoke((Action)delegate { ShowToast("Starts with Windows from now on (Settings to change)", false); });
-                }
                 Dispatcher.BeginInvoke((Action)delegate { autostart = on; if (uiBuilt) { syncing = true; tgAutostart.IsChecked = on; syncing = false; } });
             });
         }
@@ -3678,10 +3738,14 @@ namespace Ohman {
             int rc;
             if (on) {
                 // registered from XML: a task made with plain "schtasks /Create" stops the app when the laptop goes on battery and refuses to start it on battery
-                string tmp = System.IO.Path.Combine(DataPaths.Dir, Program.FileStem + "-task.xml");
-                try { System.IO.File.WriteAllText(tmp, TaskXml(exe), System.Text.Encoding.Unicode); } catch (Exception ex) { Log.Write("task xml: " + ex.Message); }
-                rc = RunSchtasks("/Create /TN " + Program.AppName + " /XML \"" + tmp + "\" /F");
-                try { System.IO.File.Delete(tmp); } catch { }
+                string tmp = System.IO.Path.Combine(DataPaths.Dir, Guid.NewGuid().ToString("N") + "-task.xml");
+                rc = -1;
+                try {
+                    using (var file = new System.IO.FileStream(tmp, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.None))
+                    using (var writer = new System.IO.StreamWriter(file, Encoding.Unicode)) writer.Write(TaskXml(exe));
+                    rc = RunSchtasks("/Create /TN " + Program.AppName + " /XML \"" + tmp + "\" /F");
+                } catch (Exception ex) { Log.Write("task xml: " + ex.Message); }
+                finally { try { System.IO.File.Delete(tmp); } catch { } }
             } else rc = RunSchtasks("/Delete /TN " + Program.AppName + " /F");
             Log.Write("autostart " + on + " rc=" + rc);
             autostart = on && rc == 0;
@@ -3702,25 +3766,6 @@ namespace Ohman {
                 "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\n" +
                 "  <Actions Context=\"Author\"><Exec><Command>" + System.Security.SecurityElement.Escape(exe) + "</Command><Arguments>--hidden</Arguments></Exec></Actions>\n" +
                 "</Task>\n";
-        }
-        static string SchtasksOut(string args) {
-            try {
-                string schtasks = System.IO.Path.Combine(Environment.SystemDirectory, "schtasks.exe");
-                var psi = new ProcessStartInfo(schtasks, args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true };
-                var outLines = new System.Text.StringBuilder();
-                using (var p = new Process()) {
-                    p.StartInfo = psi;
-                    p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (outLines) outLines.Append(e.Data).Append("\n"); };
-                    p.Start();
-                    p.BeginOutputReadLine();
-                    if (p.WaitForExit(5000)) { p.WaitForExit(); return outLines.ToString(); }
-                    try { p.Kill(); } catch { }
-                    p.WaitForExit(2000);
-                    if (!p.HasExited) Log.Write("could not stop schtasks: " + args);
-                    Log.Write("schtasks timed out: " + args);
-                    return "";
-                }
-            } catch (Exception ex) { Log.Write("schtasks: " + ex.Message); return ""; }
         }
         static int RunSchtasks(string args) {
             try {

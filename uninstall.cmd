@@ -22,9 +22,13 @@ if %errorLevel% neq 0 (
 )
 
 :: 2. Stop running instances
-echo [1/4] Stopping OMI...
-taskkill /F /IM OMI.exe >nul 2>&1
-timeout /t 1 /nobreak >nul
+echo [1/4] Checking for running instances...
+powershell -NoProfile -Command "if (Get-Process -Name OMI,Ohman -ErrorAction SilentlyContinue) { exit 1 }; exit 0"
+if errorlevel 1 (
+    echo Exit OMI or Ohman from the tray before continuing.
+    pause
+    exit /b 1
+)
 
 :: 3. Remove scheduled tasks
 echo [2/4] Removing autostart tasks...
@@ -44,19 +48,8 @@ set "INSTALL_DIR=%ProgramFiles%\OMI"
 if exist "%INSTALL_DIR%" (
     rmdir /S /Q "%INSTALL_DIR%" >nul 2>&1
 )
-set "CONFIG_DIR=%ProgramData%\OMI"
-if exist "%CONFIG_DIR%" (
-    rmdir /S /Q "%CONFIG_DIR%" >nul 2>&1
-)
-set "OLD_INSTALL_DIR=%LOCALAPPDATA%\Programs\OMI"
-if exist "%OLD_INSTALL_DIR%" (
-    rmdir /S /Q "%OLD_INSTALL_DIR%" >nul 2>&1
-)
-set "OLD_OHMAN_DIR=%LOCALAPPDATA%\Programs\Ohman"
-if exist "%OLD_OHMAN_DIR%" (
-    rmdir /S /Q "%OLD_OHMAN_DIR%" >nul 2>&1
-)
-
+echo Settings and legacy installations are kept for rollback.
+echo To delete OMI settings, use Settings - Reset before uninstalling.
 echo.
 echo =======================================================
 echo         OMI was successfully uninstalled!

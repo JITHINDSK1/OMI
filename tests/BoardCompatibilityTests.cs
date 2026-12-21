@@ -151,7 +151,38 @@ namespace Ohman {
             }
         }
 
+        static void TestDiagnosis() {
+            DateTime now = DateTime.UtcNow;
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Model = @"Victus 16-r1234xx C:\Users\PRIVATE";
+                e.Board = "8D26";
+                e.FanCount = 1;
+                e.OnBattery = true;
+                var s = new SensorSnapshot { CpuTemp = 97, CpuRead = now.AddSeconds(-16), CpuTempSource = "PRIVATE",
+                    GpuTemp = 89, GpuRead = now.AddSeconds(1), OnBattery = true };
+                e.RecordHealth(Engine.HealthEvent.GuardEntered);
+                for (int i = 0; i < 30; i++) e.RecordHealth(Engine.HealthEvent.FanRequestFailed);
+                string text = Diagnosis.Render(e, s, false, "PRIVATE", Diagnosis.Battery(0, 0), Diagnosis.Sample(e), now);
+                Check(!text.Contains("PRIVATE") && text.Contains("VICTUS 16-r1234xx") && text.Contains("8D26"), "Report filtering");
+                Check(!text.Contains("97 °C") && !text.Contains("89 °C") && text.Contains("stale"), "Invalid clocks hidden");
+                Check(e.HealthEvents().Length == 24 && !text.Contains("GuardEntered"), "Bounded history");
+                Check(text.Contains("read unavailable") && text.Contains("did not respond"), "No BIOS");
+                e.BiosOk = true;
+                s.CpuRead = s.GpuRead = now;
+                s.CpuTempSource = "WMI ACPI";
+                text = Diagnosis.Render(e, s, true, "F.21", Diagnosis.Battery(50000, 40000), "not requested", now);
+                Check(text.Contains("F.21") && text.Contains("80%") && text.Contains("requires AC"), "Battery limits");
+                Check(text.Contains("97 °C") && text.Contains("firmware proxy") && text.Contains("sampling suspended") && !text.Contains("89 °C"), "Source and sleeping GPU");
+                Check(Diagnosis.Feedback(1, new[] { 0, -1 }) == "firmware levels 0", "Single fan idle");
+                Check(Diagnosis.Feedback(2, new[] { 27, 27 }) == "firmware levels 27 / 27", "Equal feedback");
+                Check(Diagnosis.Feedback(2, new[] { 27, 255 }) == "invalid feedback", "Invalid fan sentinel");
+                Check(Diagnosis.Feedback(2, null) == "incomplete feedback", "No readback");
+            }
+            Console.WriteLine("Diagnosis privacy, freshness, fan feedback and battery checks passed.");
+        }
+
         internal static void Run() {
+            TestDiagnosis();
             TestSensorInputs();
             TestGuardRecovery();
             TestShutdown();

@@ -37,7 +37,7 @@ public class ProcProbe {
 
 function Measure-Scenario($name, $argList) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process $Exe -ArgumentList $argList -PassThru
+    $p = Start-Process $Exe -WindowStyle Hidden -ArgumentList $argList -PassThru
     try {
     Start-Sleep -Milliseconds 3000
     $sw.Restart()
@@ -75,7 +75,7 @@ function Measure-Scenario($name, $argList) {
     Start-Sleep -Milliseconds 800
 }
 
-$common = @("--demo","--set","UpdateOnLaunch=false","--set","StartHidden=false")
+$common = @("--demo","--set","SyncWinPower=false","--set","UpdateOnLaunch=false","--set","StartHidden=false")
 Measure-Scenario "BackgroundIdle" ($common + @("--hidden","--set","OverlayShow=false"))
 Measure-Scenario "WindowOpen" ($common + @("--set","OverlayShow=false"))
 Measure-Scenario "Overlay" ($common + @("--hidden","--set","OverlayShow=true","--set","OverlayAllStats=false"))

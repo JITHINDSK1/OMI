@@ -12,13 +12,13 @@ using System.Reflection;
 [assembly: AssemblyProduct("OMI")]
 [assembly: AssemblyCompany("JITHINDSK1")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 JITHINDSK1 - GPL-3.0-or-later")]
-[assembly: AssemblyVersion("2.5.0.0")]
-[assembly: AssemblyFileVersion("2.5.0.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 [assembly: AssemblyInformationalVersion(Ohman.Meta.Version)]
 
 namespace Ohman {
     /// <summary>The one place the version lives. Program.Version reads from here.</summary>
     public static class Meta {
-        public const string Version = "2.5.0";
+        public const string Version = "3.0.0-rc.1";
     }
 }

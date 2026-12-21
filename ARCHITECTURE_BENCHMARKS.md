@@ -1,3 +1,22 @@
+# 3.0.0-rc.1 compared with 2.5.0
+
+One signed demo preview per case in isolated directories. Run tests/bench_omi.ps1 -Exe <preview> -SteadySec 60 in Windows PowerShell. The same options disabled launch updates and Windows power synchronization, used a hidden launch flag and requested each mode. Three seconds of warm-up and 60 measured seconds on 16 logical processors. Window visibility was not independently confirmed. The CPU column is the process share of whole-host capacity. Memory and object counts are endpoint samples. I/O includes IPC and does not isolate physical storage.
+
+| Version and requested mode | WS MiB | Private MiB | Peak WS MiB | CPU % | Page faults | Handles | Threads | GDI | Read ops / bytes | Write ops / bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.5 background | 42.24 | 25.01 | 42.98 | 0.020 | 15183 | 440 | 19 | 24 | 12 / 48 | 0 / 0 |
+| RC background | 42.78 | 25.62 | 43.52 | 0.033 | 13212 | 468 | 19 | 24 | 56 / 243 | 0 / 0 |
+| 2.5 compact | 43.19 | 25.95 | 44.86 | 0.047 | 14568 | 466 | 19 | 24 | 40 / 167 | 0 / 0 |
+| RC compact | 43.31 | 26.16 | 44.04 | 0.062 | 15690 | 478 | 19 | 24 | 56 / 250 | 0 / 0 |
+| 2.5 dashboard | 216.72 | 204.60 | 222.71 | 0.155 | 96420 | 1083 | 26 | 45 | 16 / 112 | 3 / 124 |
+| RC dashboard | 166.36 | 140.84 | 167.20 | 0.103 | 28298 | 1047 | 21 | 45 | 56 / 474 | 0 / 0 |
+
+The RC stayed below 50 MiB in the first two modes. Background WS increased by 0.54 MiB and handles by 28. The compact workload added 0.53 MiB over the RC background sample. WPF consumed substantially more. Dashboard variance, other host activity and one trial per mode preclude a speedup, leak or long-term stability conclusion. An earlier candidate was also measured and superseded by the final startup changes. No new working-set trimming.
+
+Separate hidden demo runs with compact overlay requested reached the exit event in 517 / 427 ms (baseline / RC). After four seconds both exited normally with status zero in 29 / 41 ms. IPC availability is an early startup marker, not time to visible UI.
+
+Run tests/bench_sensors.ps1 -Exe <preview> in separate Windows PowerShell processes. With GPU sampling suspended and no engine binding, the worker used a 2 s interval after 4.5 s warm-up. Both returned 15 updates in 30 seconds. Worker plus harness CPU was 15.6 ms on baseline and 46.9 ms on RC. This short, timer-quantized result cannot isolate individual sensor latency or demonstrate an efficiency gain. The first harness failed to reference the .exe via Add-Type. Only completed runs using the corrected compiler reference are shown.
+
 # OMI v2.5.0 signed preview
 
 One 15-second sample per mode after a 3-second warm-up, 16 logical processors. Used the existing bench_omi.ps1 counters with demo firmware, launch updates and Windows power synchronization disabled. The harness requested the compact overlay and launched processes with the hidden-window flag. GUI visibility was not independently measured. CPU is a share of total host capacity. Reads and writes are process counts including IPC.

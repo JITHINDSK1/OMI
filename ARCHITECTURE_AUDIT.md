@@ -1,3 +1,28 @@
+# OMI 3.0.0-rc.1 verification
+
+See [release scope, evidence, risks and rollback](docs/changes-v3.0.0-rc.1.md) and [matched measurements](ARCHITECTURE_BENCHMARKS.md).
+
+The desktop host, updater checks, firmware mappings, +15 W cap, profile schema, RGB paths and overlay collectors retain their v2.5.0 implementations. Engine records bounded event transitions and shares its 15-second CPU validity rule with diagnostics. The WPF dialog loads on demand. The new local export only includes structured fields. It does not call the existing broad support reporter.
+
+## Reproduce on Windows
+
+Run the following against isolated, signed output from the project compiler. Use separate Windows PowerShell processes for each reflection test.
+
+~~~powershell
+powershell -NoProfile -File tests/test_hardening.ps1 -Exe preview/OMI.exe
+powershell -NoProfile -File tests/test_screen_sync.ps1 -Exe preview/OMI.exe
+powershell -NoProfile -File tests/test-overlay.ps1 -Native
+powershell -NoProfile -STA -File tests/test_diagnosis.ps1 -Exe preview/OMI.exe
+powershell -NoProfile -File tests/test_setup.ps1 -Installer OMI-Setup.exe
+~~~
+
+- Passed offline signed update, checksum, signer mismatch, downgrade, stable channel, configuration recovery, power limit, concurrent demo commands, sensor shutdown and Screen Sync checks. Installer trust and automatic startup checks include source assertions.
+- Passed simulated board and thermal recovery tests across the suite. 127 distinct IDs in the board audit, 53 with historical owner reports. These counts measure different things. No new owner results.
+- Passed 20 native overlay cycles with no GDI handle growth, designer smoke checks, sampling and lifecycle regression tests. No in-game FPS or anti-cheat validation.
+- Passed diagnosis filtering, future and stale timestamps, suspended GPU, bounded events, capacity calculations, unavailable firmware and single/dual feedback tests. The WPF smoke fixture initially omitted initialized fan curves. After supplying them the dialog rendered and enabled export. The actual file picker was not automated.
+- Signed preview, production executable and installer verified on the build host with the existing self-signed certificate. Verified embedded application, certificate, uninstaller and PresentMon hashes. The installer fixture now passes a plain string to reflection. Missing resource and locked target preserved prior contents and left no staging file. Replacement then passed.
+- No actual installation, registry or trust changes, scheduled task registration, live firmware commands, real uninstall, full downgrade or clean-machine signature validation performed. Test these in a disposable Windows VM before stable distribution. Check sensor latency, actual fan recovery, thermal protection under load, AC transitions, sleep, MUX, hotkeys, RGB and power behavior on representative OMEN and Victus hardware. The overheating report is unresolved.
+
 # OMI v2.5.0 verification
 
 The stable release builds on v2.4.4 and the beta 3 thermal changes. It keeps the NVIDIA command-line provider and existing keyboard, lighting and overlay implementations. It excludes the experimental NVML path from beta 2. The sections below the divider describe earlier development builds.

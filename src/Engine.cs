@@ -464,6 +464,23 @@ namespace Ohman {
             }
         }
         readonly object temperatureSync = new object();
+        // Only fixed event names enter the export. Never enqueue messages from providers.
+        internal enum HealthEvent { CpuAvailable, CpuLost, GpuAvailable, GpuLost,
+            FanRequestAccepted, FanRequestFailed, FanFeedbackMissing, FanFeedbackRestored,
+            GuardEntered, GuardReleased, EmergencyEntered, EmergencyReleased }
+        readonly Queue<string> healthEvents = new Queue<string>();
+        internal void RecordHealth(HealthEvent item) {
+            lock (healthEvents) {
+                if (healthEvents.Count == 24) healthEvents.Dequeue();
+                healthEvents.Enqueue(DateTime.UtcNow.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " UTC  " + item);
+            }
+        }
+        internal string[] HealthEvents() { lock (healthEvents) return healthEvents.ToArray(); }
+        internal bool ModeRejected { get { return modeRefused; } }
+        internal bool CanReadFans { get { return !stopping && BiosOk && !ReadOnly && FanCount > 0; } }
+        internal static bool CurrentCpu(double value, DateTime read, DateTime now) {
+            return value >= 10 && value <= 125 && read <= now && (now - read).TotalSeconds <= 15;
+        }
         DateTime cpuRead, gpuRead;
         double boardTemp = double.NaN;
         void ReadControlTemperatures(out double cpu, out double gpu) {
@@ -472,13 +489,17 @@ namespace Ohman {
                 cpu = CpuTemp;
                 gpu = GpuTemp;
                 if (!(cpu >= 10 && cpu <= 125) || (boundSensors != null &&
-                    (cpuRead > now || (now - cpuRead).TotalSeconds > 15))) cpu = double.NaN;
+                    !CurrentCpu(cpu, cpuRead, now))) cpu = double.NaN;
                 if (!(gpu > 0 && gpu < 130) || (boundSensors != null &&
                     (boundSensors.SkipGpu || !Sensors.FreshGpu(gpuRead, now)))) gpu = double.NaN;
             }
         }
         void OnSensorUpdate(SensorSnapshot snap) {
             lock (temperatureSync) {
+                if ((cpuRead == DateTime.MinValue) != (snap.CpuRead == DateTime.MinValue))
+                    RecordHealth(snap.CpuRead == DateTime.MinValue ? HealthEvent.CpuLost : HealthEvent.CpuAvailable);
+                if ((gpuRead == DateTime.MinValue) != (snap.GpuRead == DateTime.MinValue))
+                    RecordHealth(snap.GpuRead == DateTime.MinValue ? HealthEvent.GpuLost : HealthEvent.GpuAvailable);
                 boardTemp = snap.BoardTemp;
                 cpuRead = snap.CpuRead;
                 gpuRead = snap.GpuRead;
@@ -1218,12 +1239,13 @@ namespace Ohman {
             l1 = ClampLevel(l1, ceiling);
             l2 = ClampLevel(l2, ceiling);
             if (Try(delegate { Hw.GetFanCount(); Hw.SetFanLevels(l1, l2); }, what)) {
+                if (fanWriteFailures != 0 || curLevel1 != l1 || curLevel2 != l2) RecordHealth(HealthEvent.FanRequestAccepted);
                 curLevel1 = l1; curLevel2 = l2;
                 fanWriteFailures = 0; fanFailureShown = false;
                 lastFanWrite = DateTime.Now;
                 return true;
             }
-            fanWriteFailures++;
+            if (fanWriteFailures++ == 0) RecordHealth(HealthEvent.FanRequestFailed);
             if (fanWriteFailures >= FanWriteGiveUp) {
                 fanLevelsRefused = true;
                 Log.Write("giving up on fan levels after " + fanWriteFailures + " refusals; this firmware will not take them. Max fan and the modes are unaffected.");
@@ -1607,7 +1629,9 @@ namespace Ohman {
             if (!S.Guard) {
                 bool changedOff = false;
                 if (GuardActive || Emergency71Active || sensorFailSafeActive) {
+                    if (GuardActive) RecordHealth(HealthEvent.GuardReleased);
                     GuardActive = false;
+                    if (Emergency71Active) RecordHealth(HealthEvent.EmergencyReleased);
                     Emergency71Active = false;
                     sensorFailSafeActive = false;
                     guardSafeSince = DateTime.MinValue;
@@ -1651,6 +1675,7 @@ namespace Ohman {
                 guardSafeSince = emergency71SafeSince = DateTime.MinValue;
                 if (!sensorFailSafeActive) {
                     sensorFailSafeActive = true;
+                    if (!GuardActive) RecordHealth(HealthEvent.GuardEntered);
                     GuardActive = true;
                     StopStepDown();
                     string which = cpuLost ? "CPU" : "GPU";
@@ -1680,13 +1705,16 @@ namespace Ohman {
                 try {
                     f = Hw.GetFanLevels(); c = Hw.GetTemperature();
                     fanReadOk = f != null && f.Length >= 1 && f[0] >= 0 && (FanCount == 1 || (f.Length >= 2 && f[1] >= 0));
+                    if (fanReadOk && fanReadFailCount > 0) RecordHealth(HealthEvent.FanFeedbackRestored);
+                    if (!fanReadOk && fanReadFailCount == 0) RecordHealth(HealthEvent.FanFeedbackMissing);
                     if (fanReadOk) fanReadFailCount = 0; else fanReadFailCount++;
                 } catch (Exception fex) {
-                    fanReadFailCount++;
+                    if (fanReadFailCount++ == 0) RecordHealth(HealthEvent.FanFeedbackMissing);
                     Log.Write("guard sensor read (" + fanReadFailCount + "): " + fex.Message);
                 }
                 if (!fanReadOk && fanReadFailCount >= 3 && cpuKnown && t >= P.Guard.StallCpu) {
                     if (!GuardActive) {
+                        if (!GuardActive) RecordHealth(HealthEvent.GuardEntered);
                         GuardActive = true;
                         guardSafeSince = DateTime.MinValue;
                         StopStepDown();
@@ -1702,6 +1730,7 @@ namespace Ohman {
                 double emergThresh = (S.ModeIndex == 0) ? GuardLimits.QuietEmergencyCpu : P.Guard.CpuHot;
                 bool emergencyHot = (cpuKnown && t >= emergThresh) || hardCeilingHit;
                 if (emergencyHot && !Emergency71Active) {
+                    if (!Emergency71Active) RecordHealth(HealthEvent.EmergencyEntered);
                     Emergency71Active = true;
                     emergency71SafeSince = DateTime.MinValue;
                     StopStepDown();
@@ -1721,6 +1750,7 @@ namespace Ohman {
                     } else {
                         if (emergency71SafeSince == DateTime.MinValue) emergency71SafeSince = now;
                         else if ((now - emergency71SafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
+                            if (Emergency71Active) RecordHealth(HealthEvent.EmergencyReleased);
                             Emergency71Active = false;
                             Log.Write("Emergency guard released");
                             Fire(Toast, "Emergency guard released", false);
@@ -1745,6 +1775,7 @@ namespace Ohman {
                     ? (f[0] >= 0 && f[0] < Math.Max(4, P.Guard.StallLevelSum / 2))
                     : (f[0] >= 0 && f[1] >= 0 && (f[0] == 0 || f[1] == 0 || (f[0] + f[1]) < P.Guard.StallLevelSum)));
                 if ((hot || stalled) && !GuardActive) {
+                    if (!GuardActive) RecordHealth(HealthEvent.GuardEntered);
                     GuardActive = true;
                     guardSafeSince = DateTime.MinValue;
                     StopStepDown();
@@ -1759,6 +1790,7 @@ namespace Ohman {
                     if (!safe) { guardSafeSince = DateTime.MinValue; MaxFan(true, "Guard max fan"); }
                     else if (guardSafeSince == DateTime.MinValue) guardSafeSince = now;
                     else if ((now - guardSafeSince).TotalSeconds >= P.Guard.SafeSeconds) {
+                        if (GuardActive) RecordHealth(HealthEvent.GuardReleased);
                         GuardActive = false;
                         Log.Write("thermal guard released; fan mode back to " + S.Fan);
                         Fire(Toast, "Thermal guard released", false);

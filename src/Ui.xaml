@@ -1570,8 +1570,8 @@
         </StackPanel>
         <Border Margin="0,24,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,16,0,0">
           <StackPanel Orientation="Horizontal">
-            <TextBlock x:Name="BtnDiag" Style="{StaticResource Link}" FontSize="13" Foreground="{StaticResource SegText}" Text="Diagnostics"/>
-            <TextBlock x:Name="BtnSupport" Style="{StaticResource Link}" FontSize="13" Foreground="{StaticResource SegText}" Text="Report Issue" Margin="22,0,0,0" ToolTip="Collects everything needed to add or fix this laptop, copies it, and opens a prefilled GitHub issue"/>
+            <TextBlock x:Name="BtnDiag" Style="{StaticResource Link}" FontSize="13" Foreground="{StaticResource SegText}" Text="Diagnose My Laptop"/>
+            <TextBlock x:Name="BtnSupport" Style="{StaticResource Link}" FontSize="13" Foreground="{StaticResource SegText}" Text="Report Issue" Margin="22,0,0,0" ToolTip="Optional detailed report. Use Diagnose My Laptop for a private local export."/>
             <TextBlock x:Name="BtnLog" Style="{StaticResource Link}" FontSize="13" Foreground="{StaticResource SegText}" Text="Log" Margin="22,0,0,0"/>
             <TextBlock x:Name="BtnExit" Style="{StaticResource Link}" FontSize="13" Text="Exit OMI" Margin="22,0,0,0"/>
           </StackPanel>

@@ -1,3 +1,7 @@
+## 3.0.0-rc.1 handoff
+
+Read [scope and rollback](docs/changes-v3.0.0-rc.1.md), [software checks](ARCHITECTURE_AUDIT.md) and [measurements](ARCHITECTURE_BENCHMARKS.md). Keep v2.5.0 stable. Verify clean installation and uninstall in a VM, owner fan and thermal readback on recent Victus and OMEN boards, and elevated startup opt-in before promotion. The diagnostic check is read-only. Never infer a safe fan write from a board ID or GPU generation.
+
 # OMI — AI & Developer Handoff Reference
 
 > **[OMI v2.5.0](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0)** · [Release notes and rollback](docs/changes-v2.5.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [Measurements](ARCHITECTURE_BENCHMARKS.md)

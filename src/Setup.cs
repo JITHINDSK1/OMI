@@ -5,19 +5,17 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
-using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
-using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("OMI Setup")]
 [assembly: AssemblyProduct("OMI")]
 [assembly: AssemblyCompany("JITHINDSK1")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 JITHINDSK1 - GPL-3.0-or-later")]
-[assembly: AssemblyInformationalVersion("2.5.0")]
-[assembly: AssemblyVersion("2.5.0.0")]
-[assembly: AssemblyFileVersion("2.5.0.0")]
+[assembly: AssemblyInformationalVersion("3.0.0-rc.1")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 
 namespace OmiSetup {
     public class SetupForm : Form {
@@ -26,9 +24,6 @@ namespace OmiSetup {
         readonly Label lblHeader;
         readonly Label lblSub;
         readonly Button btnClose;
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern bool DeleteFile(string lpFileName);
 
         public SetupForm() {
             Text = "OMI Setup — Installer";
@@ -124,10 +119,6 @@ namespace OmiSetup {
 
         void RunInstall() {
             try {
-                // 1. Trust certificate
-                SetStatus("Installing verified publisher certificate (JITHINDSK1)...", 20);
-                InstallCertificates();
-
                 // 2. Kill existing processes
                 SetStatus("Stopping running OMI processes...", 40);
                 StopProcesses();
@@ -152,21 +143,14 @@ namespace OmiSetup {
                 ExtractResource("uninstall.cmd", Path.Combine(installDir, "uninstall.cmd"));
                 // Leave legacy files available for rollback.
 
-                // Remove Mark-of-the-Web (Zone.Identifier) if present to eliminate SmartScreen
-                try { DeleteFile(targetExe + ":Zone.Identifier"); } catch { }
-                try { DeleteFile(Path.Combine(installDir, "uninstall.cmd") + ":Zone.Identifier"); } catch { }
-                try { DeleteFile(Assembly.GetExecutingAssembly().Location + ":Zone.Identifier"); } catch { }
-
-                // 4. Create Shortcuts & Task
-                SetStatus("Creating shortcuts and configuring elevated autostart...", 80);
+                // 4. Create Shortcuts
+                SetStatus("Creating shortcuts...", 80);
                 CreateShortcuts(targetExe, installDir);
-                ConfigureAutostartTask(targetExe);
+                // Preserve existing tasks. New logon tasks require the Settings toggle.
 
                 // 5. Launch
                 SetStatus("Launching OMI...", 95);
-                try {
-                    Process.Start(new ProcessStartInfo(targetExe) { WorkingDirectory = installDir, UseShellExecute = true });
-                } catch { }
+                Process.Start(new ProcessStartInfo(targetExe) { WorkingDirectory = installDir, UseShellExecute = true });
 
                 Finish(true, "Installation completed successfully! OMI is running in your tray.");
             } catch (Exception ex) {
@@ -175,51 +159,16 @@ namespace OmiSetup {
         }
 
         static void StopProcesses() {
-            string[] names = { "OMI", "Ohman" };
-            foreach (string n in names) {
-                try {
-                    foreach (var p in Process.GetProcessesByName(n)) {
-                        try { p.Kill(); p.WaitForExit(2000); } catch { }
-                    }
-                } catch { }
-            }
-        }
-
-        static void InstallCertificates() {
-            try {
-                var asm = Assembly.GetExecutingAssembly();
-                using (var st = asm.GetManifestResourceStream("JITHINDSK1.cer")) {
-                    if (st != null) {
-                        byte[] raw = new byte[st.Length];
-                        st.Read(raw, 0, raw.Length);
-                        var cert = new X509Certificate2(raw);
-
-                        // Install to LocalMachine Root
-                        try {
-                            using (var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine)) {
-                                store.Open(OpenFlags.ReadWrite);
-                                store.Add(cert);
-                            }
-                        } catch { }
-
-                        // Install to LocalMachine TrustedPublisher
-                        try {
-                            using (var store = new X509Store(StoreName.TrustedPublisher, StoreLocation.LocalMachine)) {
-                                store.Open(OpenFlags.ReadWrite);
-                                store.Add(cert);
-                            }
-                        } catch { }
-
-                        // Also install to CurrentUser stores
-                        try {
-                            using (var store = new X509Store(StoreName.TrustedPublisher, StoreLocation.CurrentUser)) {
-                                store.Open(OpenFlags.ReadWrite);
-                                store.Add(cert);
-                            }
-                        } catch { }
-                    }
+            // Give the host a chance to restore OEM cooling and release its devices.
+            foreach (string name in new[] { "OMI", "Ohman" }) {
+                foreach (var process in Process.GetProcessesByName(name)) using (process) {
+                    try {
+                        using (var signal = EventWaitHandle.OpenExisting(name + "_Exit")) signal.Set();
+                    } catch (WaitHandleCannotBeOpenedException) { }
+                    if (!process.WaitForExit(10000))
+                        throw new InvalidOperationException("Exit " + name + " from its tray menu before installing.");
                 }
-            } catch { }
+            }
         }
 
         static void ExtractResource(string name, string targetPath) {
@@ -267,18 +216,21 @@ namespace OmiSetup {
         }
 
         static void ApplyAdminOnlyWriteAcl(string dir) {
-            try {
-                var ds = Directory.GetAccessControl(dir);
-                ds.SetAccessRuleProtection(true, false);
-                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-                var flags = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
-                ds.ResetAccessRule(new System.Security.AccessControl.FileSystemAccessRule(admins, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(system, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, System.Security.AccessControl.FileSystemRights.ReadAndExecute, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                Directory.SetAccessControl(dir, ds);
-            } catch { }
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Cannot install through a linked directory.");
+            var ds = new System.Security.AccessControl.DirectorySecurity();
+            ds.SetAccessRuleProtection(true, false);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            var owner = Directory.GetAccessControl(dir).GetOwner(typeof(SecurityIdentifier));
+            if (!owner.Equals(admins) && !owner.Equals(system) && !owner.Equals(WindowsIdentity.GetCurrent().User))
+                throw new UnauthorizedAccessException("Unexpected owner of installation directory.");
+            var flags = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+            ds.ResetAccessRule(new System.Security.AccessControl.FileSystemAccessRule(admins, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(system, System.Security.AccessControl.FileSystemRights.FullControl, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(users, System.Security.AccessControl.FileSystemRights.ReadAndExecute, flags, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            Directory.SetAccessControl(dir, ds);
         }
 
         static void MigrateLegacyConfig(string oldDir, string newDir) {
@@ -293,17 +245,7 @@ namespace OmiSetup {
             } catch { }
         }
 
-        static void ConfigureAutostartTask(string targetExe) {
-            try {
-                string schtasks = Path.Combine(Environment.SystemDirectory, "schtasks.exe");
-                var psi = new ProcessStartInfo(schtasks, "/Create /TN \"OMI\" /TR \"\\\"" + targetExe + "\\\" --hidden\" /SC ONLOGON /RL HIGHEST /F") {
-                    CreateNoWindow = true,
-                    UseShellExecute = false
-                };
-                var p = Process.Start(psi);
-                if (p != null) p.WaitForExit();
-            } catch { }
-        }
+
     }
 
     static class Program {
