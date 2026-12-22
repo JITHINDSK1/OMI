@@ -2131,19 +2131,36 @@ namespace Ohman {
         }
 
         /// <summary>Push the chosen lighting state to the keyboard. Caller holds applySync.</summary>
-        void ApplyLightCore() {
-            if (Light == null) { SyncEffectTimer(); return; }
+        bool ApplyLightCore() {
+            if (Light == null) { SyncEffectTimer(); return false; }
             if (S.Light == 2) {
-                if (WinLighting.Present) WinLighting.SetControl(true);
+                if (!Hw.IsDemo && WinLighting.Present) WinLighting.SetControl(true);
                 SyncEffectTimer();
-                return;
+                return Hw.IsDemo || WinLighting.HasControl;
             }
-            if (WinLighting.Present && WinLighting.HasControl) { S.TookWinLighting = true; S.Save(); WinLighting.SetControl(false); }
-            TryLight(delegate {
+            if (!Hw.IsDemo && WinLighting.Present && WinLighting.HasControl) { S.TookWinLighting = true; S.Save(); WinLighting.SetControl(false); }
+            bool sent = TryLight(delegate {
                 if (S.Light == 1) Light.SetColors(Scaled(LightColors));
                 Light.SetBacklight(S.Light == 1, 100);
             }, "Keyboard lighting");
             SyncEffectTimer();
+            return sent;
+        }
+
+        // Paint already updated the zone buffer. Never resolve the selection again
+        // at timer expiry, when the user may have moved to a different key.
+        internal void SendKeyboardLighting(bool manual, int level = -1, int speed = -1) {
+            bool sent;
+            lock (applySync) {
+                if (stopping || Light == null || Light.Inert || S.Light == 2) return;
+                if (level >= 0) S.LightLevel = Math.Min(200, level);
+                if (speed >= 1) S.LightSpeed = Math.Min(5, speed);
+                S.LightColors = JoinColors(LightColors);
+                S.Save();
+                sent = ApplyLightCore();
+            }
+            if (manual && sent) Fire(Toast, Hw.IsDemo ? "Keyboard lighting simulated" : "Keyboard lighting sent", false);
+            Changed();
         }
 
         void ApplyBarCore() {

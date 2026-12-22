@@ -1,6 +1,6 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **In testing · [OMI 3.0.0-rc.1](docs/changes-v3.0.0-rc.1.md)** adds Diagnose My Laptop, private reports and opt-in elevated startup. Physical compatibility testing remains open.
+> **In testing · [OMI 3.0.0-rc.1](docs/changes-v3.0.0-rc.1.md)** adds Diagnose My Laptop, filtered local reports, opt-in elevated startup and keyboard lighting fixes. [Download the V3 pre-release](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.0-rc.1). In Keyboard → Lighting Presets, use **Apply** beside **Save Current** to resend the current settings. Auto-apply stays enabled. Physical compatibility testing remains open.
 
 > **Stable · [OMI v2.5.0](https://github.com/JITHINDSK1/OMI/releases/tag/v2.5.0)** · [Release notes and rollback](docs/changes-v2.5.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [Measurements](ARCHITECTURE_BENCHMARKS.md)
 

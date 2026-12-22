@@ -663,7 +663,7 @@ namespace Ohman {
             if (E.Light == null) lightRow.Visibility = Visibility.Collapsed;
             else {
                 var layout = BuildLayout();
-                kbdMini = new KeyboardView { Interactive = false, Gap = 1.5, RowPitch = 9.5 }; kbdMini.SetLayout(layout); miniHost.Child = kbdMini;
+                kbdMini = new KeyboardView { UseKeyOverrides = E.Light.Kind == LightKind.PerKey, Interactive = false, Gap = 1.5, RowPitch = 9.5 }; kbdMini.SetLayout(layout); miniHost.Child = kbdMini;
                 lightRow.MouseLeftButtonUp += delegate { Navigate(Page.Keyboard, true); };
                 lightRow.MouseEnter += delegate { miniNeedsFrame = true; };
             }
@@ -1229,7 +1229,7 @@ namespace Ohman {
         void BuildKeyboard() {
             if (E.Light == null) return;
             var layout = BuildLayout();
-            kbdBig = new KeyboardView { Interactive = true, Gap = 5, RowPitch = 39 }; kbdBig.SetLayout(layout); kbdHost.Child = kbdBig;
+            kbdBig = new KeyboardView { UseKeyOverrides = E.Light.Kind == LightKind.PerKey, Interactive = true, Gap = 5, RowPitch = 39 }; kbdBig.SetLayout(layout); kbdHost.Child = kbdBig;
             kbdBig.KeyClicked += delegate(KeyDef k) {
                 if (k == null) return;
                 if (kbdSubTabsSeg != null && kbdSubTabsSeg.Selected == 2) {
@@ -1284,7 +1284,18 @@ namespace Ohman {
             hueBar.Picked += delegate(Rgb c) { Paint(c, false); };
             shadeBar.Picked += delegate(Rgb c) { Paint(c, false); };
             colorDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-            colorDebounce.Tick += delegate { colorDebounce.Stop(); Rgb v = curColor; int[] z = SelectedZones(); Bg(delegate { E.SetLightColor(z, v); }); };
+            colorDebounce.Tick += delegate {
+                colorDebounce.Stop();
+                Bg(delegate { E.SendKeyboardLighting(false); });
+            };
+            F<Button>("BtnApplyKeyboard").Click += delegate {
+                colorDebounce.Stop();
+                int levelNow = levelDebounce.IsEnabled ? (int)slLevel.Value : -1;
+                int speedNow = speedDebounce.IsEnabled ? (int)slSpeed.Value : -1;
+                levelDebounce.Stop();
+                speedDebounce.Stop();
+                Bg(delegate { E.SendKeyboardLighting(true, levelNow, speedNow); });
+            };
             txtHex.TextChanged += delegate {
                 if (syncing) return;
                 string t = txtHex.Text.Trim().TrimStart('#');
@@ -1664,6 +1675,7 @@ namespace Ohman {
             var biosL = E.Light as BiosLighting;
             bool whiteOnly = biosL != null && biosL.WhiteOnly;
             if (inert) m = S.Light == 2 ? 2 : 0;
+            F<Button>("BtnApplyKeyboard").IsEnabled = !inert && m != 2;
             bool lit = m == 1, pick = lit, effect = lit && fx != 0;
             kbdModes.SetEnabled(3, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
             kbdModes.SetEnabled(4, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);

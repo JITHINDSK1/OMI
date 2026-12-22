@@ -1,6 +1,6 @@
 # 3.0.0-rc.1 compared with 2.5.0
 
-One signed demo preview per case in isolated directories. Run tests/bench_omi.ps1 -Exe <preview> -SteadySec 60 in Windows PowerShell. The same options disabled launch updates and Windows power synchronization, used a hidden launch flag and requested each mode. Three seconds of warm-up and 60 measured seconds on 16 logical processors. Window visibility was not independently confirmed. The CPU column is the process share of whole-host capacity. Memory and object counts are endpoint samples. I/O includes IPC and does not isolate physical storage.
+Measurements predate the keyboard Apply change. The packaged build was regression-tested separately. One signed demo preview per case in isolated directories. Run tests/bench_omi.ps1 -Exe <preview> -SteadySec 60 in Windows PowerShell. The same options disabled launch updates and Windows power synchronization, used a hidden launch flag and requested each mode. Three seconds of warm-up and 60 measured seconds on 16 logical processors. Window visibility was not independently confirmed. The CPU column is the process share of whole-host capacity. Memory and object counts are endpoint samples. I/O includes IPC and does not isolate physical storage.
 
 | Version and requested mode | WS MiB | Private MiB | Peak WS MiB | CPU % | Page faults | Handles | Threads | GDI | Read ops / bytes | Write ops / bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -156,6 +156,7 @@ namespace Ohman {
         public readonly HashSet<int> Selected = new HashSet<int>();   // key indices being edited
         public readonly HashSet<int> Hover = new HashSet<int>();      // key indices in the group under the pointer
         public readonly HashSet<int> EffectZones = new HashSet<int>(); // active effect zone IDs (empty = all)
+        public bool UseKeyOverrides = true;
         public readonly Dictionary<int, Rgb> KeyColors = new Dictionary<int, Rgb>(); // per-key custom color overrides
         public event Action<KeyDef> KeyClicked;
         public event Action<KeyDef> KeyHovered;                   // null when the pointer leaves the board
@@ -233,7 +234,7 @@ namespace Ohman {
             bool zoneAnimated = !Smooth || EffectZones.Count == 0 || EffectZones.Contains(k.Zone);
             if (!zoneAnimated || !Smooth) {
                 Rgb custom;
-                if (KeyColors.TryGetValue(k.Index, out custom)) return ToColor(custom);
+                if (UseKeyOverrides && KeyColors.TryGetValue(k.Index, out custom)) return ToColor(custom);
             }
             if (shown.Length == 0) return OffCap;
             if (Smooth && shown.Length > 1 && EffectZones.Count == 0) return SmoothColor(k);

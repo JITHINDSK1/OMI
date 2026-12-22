@@ -2,7 +2,11 @@
 
 See [release scope, evidence, risks and rollback](docs/changes-v3.0.0-rc.1.md) and [matched measurements](ARCHITECTURE_BENCHMARKS.md).
 
-The desktop host, updater checks, firmware mappings, +15 W cap, profile schema, RGB paths and overlay collectors retain their v2.5.0 implementations. Engine records bounded event transitions and shares its 15-second CPU validity rule with diagnostics. The WPF dialog loads on demand. The new local export only includes structured fields. It does not call the existing broad support reporter.
+The desktop host, updater checks, firmware mappings, +15 W cap, profile schema and overlay collectors retain their v2.5.0 implementations. Engine records bounded event transitions and shares its 15-second CPU validity rule with diagnostics. The WPF dialog loads on demand. The new local export only includes structured fields. It does not call the existing broad support reporter.
+
+## Keyboard lighting follow-up
+
+Engine.cs sends the edited zone buffer on the existing work queue. Ui.cs and Ui.xaml provide Apply and flush pending brightness and speed edits. Keyboard.cs uses zone colors for shared-zone hardware while retaining stored per-key values. BoardCompatibilityTests.cs simulates two zone edits, a device losing its colors and backlight, a manual resend, Off and Windows ownership. These checks passed with DemoLighting. They do not verify physical LED output or reproduce every WPF click sequence.
 
 ## Reproduce on Windows
 

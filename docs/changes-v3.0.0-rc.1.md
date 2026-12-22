@@ -2,6 +2,13 @@
 
 Experimental Windows x64 candidate. The stable channel remains v2.5.0. No new board write permissions or power limits. No physical validation on 2025–26 OMEN or Victus systems.
 
+## Keyboard lighting
+
+- Auto-apply remains enabled. Previously, switching keys within the 120 ms delay could write the last color to the new selection. OMI now sends the edited zone buffer without looking up the selection again.
+- If the keyboard and preview disagree, select **Keyboard → Lighting Presets → Apply** beside **Save Current**. Apply resends the current lighting state and includes pending brightness and speed changes. It does not create a preset. The confirmation means the command was sent. Hardware response still needs visual confirmation.
+- Both previews now reflect shared hardware zones. Per-key keyboards retain individual colors. Apply is unavailable under Windows Dynamic Lighting control or when OMI cannot drive the keyboard. The demo keyboard path skips changes to Windows lighting ownership.
+- Test on a real keyboard by editing two zones in quick succession, comparing both previews to the LEDs and pressing Apply. Also check Off, brightness, effects and returning control to Windows. Demo regression tests passed. Physical validation remains open.
+
 ## Try the candidate
 
 1. Back up omi.state, profiles.json and lighting_presets.json from the existing data directory. Exit OMI from the tray. Keep the previous verified installer.

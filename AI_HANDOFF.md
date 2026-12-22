@@ -1,5 +1,7 @@
 ## 3.0.0-rc.1 handoff
 
+Keyboard Apply is included. Verify rapid zone switches, brightness changes and Windows lighting handoff on real keyboards. Performance measurements predate this keyboard follow-up.
+
 Read [scope and rollback](docs/changes-v3.0.0-rc.1.md), [software checks](ARCHITECTURE_AUDIT.md) and [measurements](ARCHITECTURE_BENCHMARKS.md). Keep v2.5.0 stable. Verify clean installation and uninstall in a VM, owner fan and thermal readback on recent Victus and OMEN boards, and elevated startup opt-in before promotion. The diagnostic check is read-only. Never infer a safe fan write from a board ID or GPU generation.
 
 # OMI — AI & Developer Handoff Reference

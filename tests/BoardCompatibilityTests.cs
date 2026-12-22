@@ -181,7 +181,33 @@ namespace Ohman {
             Console.WriteLine("Diagnosis privacy, freshness, fan feedback and battery checks passed.");
         }
 
+        static void TestKeyboardApply() {
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Light = new DemoLighting();
+                e.LightColors = e.Light.GetColors();
+                e.S.Light = 1;
+                e.LightColors[0] = new Rgb(255, 0, 0);
+                e.LightColors[1] = new Rgb(0, 255, 0);
+                e.SendKeyboardLighting(false);
+                string expected = Engine.JoinColors(e.LightColors);
+                Check(Engine.JoinColors(e.Light.GetColors()) == expected, "Auto-apply lost zone edits");
+                e.Light.SetColors(new Rgb[4]);
+                e.Light.SetBacklight(false, 0);
+                e.SendKeyboardLighting(true, 100, 4);
+                Check(Engine.JoinColors(e.Light.GetColors()) == expected && e.Light.GetBacklight() == 0xE4 && e.S.LightSpeed == 4, "Apply did not restore lighting");
+                e.S.Light = 0;
+                e.SendKeyboardLighting(true);
+                Check((e.Light.GetBacklight() & 128) == 0, "Apply ignored Off");
+                e.S.Light = 2;
+                e.Light.SetColors(new Rgb[4]);
+                e.SendKeyboardLighting(true);
+                Check(Engine.JoinColors(e.Light.GetColors()) == Engine.JoinColors(new Rgb[4]), "Apply overrode Windows");
+            }
+            Console.WriteLine("Keyboard Apply, zone updates, Off and Windows ownership passed.");
+        }
+
         internal static void Run() {
+            TestKeyboardApply();
             TestDiagnosis();
             TestSensorInputs();
             TestGuardRecovery();
