@@ -1,3 +1,7 @@
+## Stable v3.0.0
+
+See [final changes, checks and limitations](docs/changes-v3.0.0.md). The earlier RC instructions below are historical. Continue owner testing on Victus and OMEN, especially fan feedback and temperature accuracy.
+
 ## 3.0.0-rc.1 handoff
 
 Keyboard Apply is included. Verify rapid zone switches, brightness changes and Windows lighting handoff on real keyboards. Performance measurements predate this keyboard follow-up.

@@ -97,6 +97,11 @@ $verify = $updT.GetMethod("Verify", $flags)
 $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $Exe).Hash
 Assert-True ($verify.Invoke($null,@($Exe,$release,$sha))) "Signed update with correct version and digest"
 Assert-True (!$verify.Invoke($null,@($Exe,$release,('0' * 64)))) "Wrong SHA256 accepted"
+$release.Tag = ($release.Tag -split '\.')[0..1] -join '.'
+Assert-True (!$verify.Invoke($null,@($Exe,$release,$sha))) "Partial release version accepted"
+Assert-True ([Ohman.Update]::Newer("v3.0.0","3.0.0-rc.1")) "RC must upgrade to stable"
+Assert-True ([Ohman.Update]::Newer("v3.0.0","2.5.0")) "Stable upgrade from 2.5"
+Assert-True (![Ohman.Update]::Newer("v3.0.0","3.0.0")) "Do not reinstall V3"
 $release.Tag = '99.9.9'
 Assert-True (!$verify.Invoke($null,@($Exe,$release,$sha))) "Wrong product version accepted"
 Write-Output "[PASS] Offline signed update, checksum and version mismatch checks"

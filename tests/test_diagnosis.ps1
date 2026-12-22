@@ -18,6 +18,11 @@ $engine=[Ohman.Engine]::new([Ohman.DemoHardware]::new(),$settings)
 foreach ($mode in $settings.Modes) { $mode.CurveLevels=[int[]]::new([Ohman.Engine]::CurveTemps.Length) }
 $engine.BiosOk=$true
 $engine.FanCount=2
+$engine.Light=[Ohman.DemoLighting]::new()
+$engine.LightColors=$engine.Light.GetColors()
+$settings.Light=1
+$settings.LightLevel=100
+$settings.LightEffect=0
 $sensors=[Ohman.Sensors]::new()
 $sensors.SkipGpu=$true
 $owner=[Ohman.MainWindow]::new($engine,$sensors,$null,$true)
@@ -38,6 +43,14 @@ $timer.Add_Tick({
     if($script:passed -or $clock.Elapsed.TotalSeconds -gt 10){$timer.Stop();$dialog.Close()}
 })
 try {
+    $button=$owner.Content.FindName("BtnApplyKeyboard")
+    if(!$button.IsEnabled){throw 'Keyboard Apply button unavailable'}
+    $engine.Light.SetBacklight($false,0)
+    $engine.Light.SetColors([Ohman.Rgb[]]::new(4))
+    $button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+    for($i=0;$i -lt 50 -and $engine.Light.GetBacklight() -eq 0;$i++){Start-Sleep -Milliseconds 50}
+    if($engine.Light.GetBacklight() -ne 228 -or [Ohman.Engine]::JoinColors($engine.Light.GetColors()) -ne [Ohman.Engine]::JoinColors($engine.LightColors)){throw 'Apply click failed to restore keyboard'}
+    'WPF keyboard Apply button restored simulated device colors and backlight.'
     $timer.Start()
     $owner.GetType().GetMethod('ShowDiagnosis',$flags).Invoke($owner,$null)
     if(!$script:passed){throw 'Diagnostic preview did not become ready.'}

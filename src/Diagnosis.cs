@@ -75,9 +75,9 @@ namespace Ohman {
             b.AppendLine();
             b.AppendLine("## Sensor health at capture");
             string src = s.CpuTempSource ?? "";
-            if (!Regex.IsMatch(src, @"\A(Core Temp|HWiNFO|LHM|OHM|HP BIOS|ACPI|WMI ACPI|ACPI \(static\))\z")) src = "unknown";
+            if (!Regex.IsMatch(src, @"\A(Core Temp|HWiNFO|LHM|OHM|HP BIOS|MPTF|ACPI|WMI ACPI|ACPI \(static\))\z")) src = "unknown";
             b.AppendLine("CPU · " + Degrees(s.CpuTemp, s.CpuRead, now, Engine.CurrentCpu(s.CpuTemp, s.CpuRead, now)) +
-                " · " + src + (src.Contains("ACPI") || src == "HP BIOS" ? " (firmware proxy, may differ from package)" : ""));
+                " · " + src + (src.Contains("ACPI") || src == "MPTF" || src == "HP BIOS" ? " (firmware proxy, may differ from package)" : ""));
             b.AppendLine("GPU · " + (skipGpu ? "sampling suspended" : Degrees(s.GpuTemp, s.GpuRead, now,
                 s.GpuTemp > 0 && s.GpuTemp < 130 && Sensors.FreshGpu(s.GpuRead, now)) + " · NVIDIA temperature path"));
             b.AppendLine("Thermal Guard · " + (e.Emergency71Active ? "emergency" : e.GuardActive ? "active" : !e.S.Guard ? "disabled" :

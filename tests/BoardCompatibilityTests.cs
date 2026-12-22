@@ -173,6 +173,8 @@ namespace Ohman {
                 text = Diagnosis.Render(e, s, true, "F.21", Diagnosis.Battery(50000, 40000), "not requested", now);
                 Check(text.Contains("F.21") && text.Contains("80%") && text.Contains("requires AC"), "Battery limits");
                 Check(text.Contains("97 °C") && text.Contains("firmware proxy") && text.Contains("sampling suspended") && !text.Contains("89 °C"), "Source and sleeping GPU");
+                s.CpuTempSource = "MPTF";
+                Check(Diagnosis.Render(e, s, true, "F.21", "", "", now).Contains("MPTF (firmware proxy"), "MPTF incorrectly labelled");
                 Check(Diagnosis.Feedback(1, new[] { 0, -1 }) == "firmware levels 0", "Single fan idle");
                 Check(Diagnosis.Feedback(2, new[] { 27, 27 }) == "firmware levels 27 / 27", "Equal feedback");
                 Check(Diagnosis.Feedback(2, new[] { 27, 255 }) == "invalid feedback", "Invalid fan sentinel");

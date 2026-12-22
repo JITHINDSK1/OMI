@@ -337,7 +337,7 @@ namespace Ohman {
             }
             string v = VersionOf(path);
             if (string.IsNullOrEmpty(v)) { Log.Write("update: the download has no version resource"); return false; }
-            if (v != r.Tag && !v.StartsWith(r.Tag + ".", StringComparison.Ordinal)) {
+            if (!string.Equals(v, r.Tag, StringComparison.Ordinal)) {
                 Log.Write("update: the download says " + v + ", the release says " + r.Tag);
                 return false;
             }

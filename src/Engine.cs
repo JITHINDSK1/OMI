@@ -2168,11 +2168,11 @@ namespace Ohman {
             if (S.BarLight == 2) {
                 var lb = LightBar as LightBarLighting;
                 if (lb != null) lb.ReleaseControl();
-                if (WinLighting.PresentBar) WinLighting.SetBarControl(true);
+                if (!Hw.IsDemo && WinLighting.PresentBar) WinLighting.SetBarControl(true);
                 SyncEffectTimer();
                 return;
             }
-            if (WinLighting.PresentBar && WinLighting.HasBarControl) { S.TookWinBarLighting = true; S.Save(); WinLighting.SetBarControl(false); }
+            if (!Hw.IsDemo && WinLighting.PresentBar && WinLighting.HasBarControl) { S.TookWinBarLighting = true; S.Save(); WinLighting.SetBarControl(false); }
             var lbOurs = LightBar as LightBarLighting;
             if (lbOurs != null && S.BarLight == 1) lbOurs.Device.TakeOver(true);
             TryLight(delegate {
