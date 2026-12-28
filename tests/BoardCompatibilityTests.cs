@@ -208,7 +208,38 @@ namespace Ohman {
             Console.WriteLine("Keyboard Apply, zone updates, Off and Windows ownership passed.");
         }
 
+        static void TestAnimations() {
+            foreach (bool initialClient in new[] { false, true })
+            foreach (bool initialWindow in new[] { false, true }) {
+                bool client = initialClient, window = initialWindow;
+                int writes = 0;
+                var policy = new AnimationPolicy(
+                    area => area ? client : window,
+                    (area, value) => { writes++; if (area) client = value; else window = value; return true; });
+                policy.Sync(false, 60);
+                policy.Sync(true, 144);
+                Check(writes == 0, "Inactive animation policy wrote settings");
+                foreach (int hz in new[] { 59, 60 }) {
+                    Check(policy.Sync(true, hz) && !client && !window, "60 Hz suppression");
+                    int previous = writes;
+                    policy.Sync(true, hz);
+                    Check(previous == writes, "Duplicate display notification");
+                    policy.Sync(true, 165);
+                    Check(client == initialClient && window == initialWindow, "Animation preferences lost");
+                }
+                policy.Sync(true, 60);
+                policy.Sync(false, 0);
+                Check(client == initialClient && window == initialWindow, "Exit restoration");
+            }
+            var failed = new AnimationPolicy(area => null, (area, value) => { throw new Exception("Wrote unknown value"); });
+            Check(!failed.Sync(true, 60), "Read failure ignored");
+            var denied = new AnimationPolicy(area => true, (area, value) => false);
+            Check(!denied.Sync(true, 60) && denied.Sync(false, 0), "Failed write treated as owned");
+            Console.WriteLine("Animation opt-in, refresh transitions, restore and failure tests passed.");
+        }
+
         internal static void Run() {
+            TestAnimations();
             TestKeyboardApply();
             TestDiagnosis();
             TestSensorInputs();

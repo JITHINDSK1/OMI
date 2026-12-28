@@ -1481,6 +1481,15 @@
               </Grid>
             </Border>
 
+            <Border BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">
+              <DockPanel>
+                <ToggleButton x:Name="TgAnimations" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Disable Windows animations at 60 Hz"/>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
+                  <TextBlock Text="Disable Windows animations at 60 Hz" Style="{StaticResource Row}"/>
+                  <TextBlock Text="Restores previous effects at other rates or on exit" Style="{StaticResource RowSub}"/>
+                </StackPanel>
+              </DockPanel>
+            </Border>
             <TextBlock x:Name="SecOverlay" Text="OVERLAY" Margin="0,26,0,6"/>
             <Border BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">
               <Grid>
@@ -1569,6 +1578,15 @@
                 <TextBlock x:Name="BtnUpdate" Grid.Column="1" Style="{StaticResource Link}" Text="Check now" Margin="0,0,18,0"/>
                 <ToggleButton x:Name="TgUpdateAuto" Grid.Column="2" Style="{StaticResource Switch}" ToolTip="Check once a day when OMI starts, and download a new version in the background"/>
               </Grid>
+            </Border>
+            <Border BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">
+              <DockPanel>
+                <ToggleButton x:Name="TgDiskLogging" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Save diagnostic logs"/>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
+                  <TextBlock Text="Save diagnostic logs" Style="{StaticResource Row}"/>
+                  <TextBlock Text="Write local logs for troubleshooting" Style="{StaticResource RowSub}"/>
+                </StackPanel>
+              </DockPanel>
             </Border>
             <TextBlock x:Name="TxtDiag" Style="{StaticResource Mono}" FontSize="10.5" Margin="0,14,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
         </StackPanel>

@@ -1,3 +1,7 @@
+# Stable 3.0.1 verification
+
+See [logging, Windows animation policy and test scope](docs/changes-v3.0.1.md). All five commands below passed on 3.0.1. The 127 board IDs remain software coverage. No new firmware changes or hardware support claims.
+
 # Stable 3.0.0 verification
 
 See [results, scope and rollback](docs/changes-v3.0.0.md). Reran the five commands below against the stable output. The WPF test now clicks Apply and verifies simulated colors and backlight. Tested rejection of a partial release tag and both prior updater paths with the real signed binary offline. The prior RC verification below is historical.

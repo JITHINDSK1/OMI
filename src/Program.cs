@@ -90,7 +90,7 @@ namespace Ohman {
             bool elevated = false;
             try { elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } catch { }
             IHardware hw = (demo || !elevated) ? (IHardware)new DemoHardware() : new Bios();
-            Log.Write("---- " + AppName + " " + Version + " start · elevated=" + elevated + " · hardware=" + (hw.IsDemo ? "demo" : "bios") + (hidden ? " · hidden" : ""));
+
             // The build we replaced is still on disk under its own name until its process lets go of it, which is
             // why this waits on a thread of its own rather than holding up the window.
             if (JustUpdated) new Thread(Update.CleanOld) { IsBackground = true, Name = "update-cleanup" }.Start();
@@ -100,6 +100,8 @@ namespace Ohman {
             if (overrides.Count > 0 || shot != null) settingsObj.NoPersist = true;
             if (settingsObj.StartHidden) hidden = true;
             if (!string.IsNullOrEmpty(settingsObj.Name)) DisplayName = settingsObj.Name.Trim();
+            Log.Enabled = settingsObj.DiskLogging;
+            Log.Write("---- " + AppName + " " + Version + " start · elevated=" + elevated + " · hardware=" + (hw.IsDemo ? "demo" : "bios") + (hidden ? " · hidden" : ""));
             var engine = new Engine(hw, settingsObj);
             engine.Init();
             var sensors = new Sensors();

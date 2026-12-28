@@ -1,6 +1,8 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **Stable · [OMI v3.0.0](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.0)** · [Release notes and rollback](docs/changes-v3.0.0.md) · [Verification](ARCHITECTURE_AUDIT.md) · [RC measurements](ARCHITECTURE_BENCHMARKS.md)
+> **Stable · [OMI v3.0.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.1)** · [Release notes and rollback](docs/changes-v3.0.1.md) · [Verification](ARCHITECTURE_AUDIT.md) · [RC measurements](ARCHITECTURE_BENCHMARKS.md)
+
+> **New in 3.0.1** · Disk logging is off by default. Turn on **Save diagnostic logs** for troubleshooting. Enable **Disable Windows animations at 60 Hz** in Settings to temporarily reduce Windows effects while OMI runs.
 
 > Open **Settings → Diagnose My Laptop** for a filtered local report. In **Keyboard → Lighting Presets**, use **Apply** beside **Save Current** to resend the current settings. Auto-apply stays enabled. Hardware support varies by board and BIOS.
 

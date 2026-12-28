@@ -39,6 +39,24 @@ $origMain = if ($hadMain) { [System.IO.File]::ReadAllBytes($filePath) } else { $
 $origBak = if ($hadBak) { [System.IO.File]::ReadAllBytes($bakPath) } else { $null }
 try {
     $s1 = $sType.GetMethod("Load", $flags).Invoke($null, @())
+    Assert-True (!$s1.DiskLogging -and !$s1.ReduceAnimationsAt60) "New switches must default off"
+    [Ohman.Log]::Write("off")
+    Assert-True (!(Test-Path -LiteralPath ([Ohman.Log]::Path))) "Default logging created a file"
+    [Ohman.Log]::Enabled=$true
+    [Ohman.Log]::Write("on")
+    [Ohman.Log]::Enabled=$false
+    $logPath=[Ohman.Log]::Path
+    $oldLog=[IO.File]::ReadAllText($logPath)
+    1..100 | ForEach-Object { [Ohman.Log]::Write("off") }
+    Assert-True ($oldLog.Contains("on") -and [IO.File]::ReadAllText($logPath) -eq $oldLog) "Disabled log still changed"
+    $s1.DiskLogging=$true
+    $s1.ReduceAnimationsAt60=$true
+    $s1.Save()
+    $saved=[Ohman.Settings]::Load()
+    Assert-True ($saved.DiskLogging -and $saved.ReduceAnimationsAt60) "New switches not persisted"
+    $s1.DiskLogging=$false
+    $s1.ReduceAnimationsAt60=$false
+    Write-Output "[PASS] Logging opt-in, disabled write suppression and setting persistence"
     $s1.Key = [Ohman.KeyAction]::MaxFan
     $s1.Hotkeys = $false
     $s1.TrayTemp = $false

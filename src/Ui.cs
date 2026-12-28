@@ -169,7 +169,7 @@ namespace Ohman {
         FrameworkElement keyCmdRow, gfxRow, hzRow, lowHzRow, gpuRow;
         TextBox txtKeyCmd;
         Ellipse keyDot;
-        ToggleButton tgSuppress, tgHotkeys, tgAutostart, tgEcoBattery, tgSyncPower, tgLowHzBattery, tgTrayTemp, tgGuard, tgUpdateAuto;
+        ToggleButton tgSuppress, tgHotkeys, tgAutostart, tgEcoBattery, tgSyncPower, tgLowHzBattery, tgAnimations, tgDiskLogging, tgTrayTemp, tgGuard, tgUpdateAuto;
         ToggleButton tgOverlayShow, tgOverlayPin, tgOverlayAllStats;
         TextBlock txtGuardSub, txtMaxCoolSub, txtKeyCmdHint;
         Button btnMinimize, btnMaximize, btnCloseWin;
@@ -488,6 +488,8 @@ namespace Ohman {
             gfxRow = F<FrameworkElement>("GfxRow");
             txtGfxSub = F<TextBlock>("TxtGfxSub");
             hzRow = F<FrameworkElement>("HzRow");
+            tgAnimations = F<ToggleButton>("TgAnimations");
+            tgDiskLogging = F<ToggleButton>("TgDiskLogging");
             lowHzRow = F<FrameworkElement>("LowHzRow");
             gpuRow = F<FrameworkElement>("GpuRow");
             txtGpuSub = F<TextBlock>("TxtGpuSub");
@@ -832,6 +834,8 @@ namespace Ohman {
             });
             OnSwitch(tgEcoBattery, delegate(bool on) { Bg(delegate { E.SetEcoOnBattery(on); }); });
             OnSwitch(tgSyncPower, delegate(bool on) { Bg(delegate { E.SetSyncWinPower(on); }); });
+            OnSwitch(tgAnimations, delegate(bool on) { Bg(delegate { E.SetReduceAnimations(on); }); });
+            OnSwitch(tgDiskLogging, delegate(bool on) { Bg(delegate { E.SetDiskLogging(on); }); });
             OnSwitch(tgLowHzBattery, delegate(bool on) { Bg(delegate { E.SetLowHzOnBattery(on); }); });
             OnSwitch(tgTrayTemp, delegate(bool on) {
                 Bg(delegate { E.SetTrayTemp(on); });
@@ -3415,6 +3419,9 @@ namespace Ohman {
                 if (cur == Page.Fans) RefreshFans(true);
                 keySeg.Select(Choice.Of(S.Key), IsVisible && cur == Page.Settings);
                 keyCmdRow.Visibility = Visibility.Collapsed;
+                tgAnimations.IsChecked = S.ReduceAnimationsAt60;
+                tgDiskLogging.IsChecked = S.DiskLogging;
+                btnLog.Visibility = S.DiskLogging ? Visibility.Visible : Visibility.Collapsed;
                 tgLowHzBattery.IsChecked = S.LowHzOnBattery;
                 tgTrayTemp.IsChecked = S.TrayTemp;
                 tgGuard.IsChecked = S.Guard;

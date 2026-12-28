@@ -397,6 +397,7 @@ namespace Ohman {
             sb.AppendLine();
 
             // ---- and what OMI itself logged getting here
+            if (Log.Enabled) {
             sb.AppendLine("OMI log (the decisions, not the whole file)");
             try {
                 var keep = new List<string>();
@@ -415,6 +416,7 @@ namespace Ohman {
             } catch (Exception ex) { sb.AppendLine("  unavailable (" + Scrub(ex.Message) + ")"); }
             sb.AppendLine();
 
+            }
             // ---- the keyboard's own HID interface, which is what matters on a per-key board
             sb.AppendLine("HID lighting interface");
             try {

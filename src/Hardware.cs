@@ -277,11 +277,17 @@ namespace Ohman {
                 try { if (File.Exists(Path + ".1")) File.Delete(Path + ".1"); } catch { }
             }
         }
-        public static string Path = DataPaths.Resolve("omi.log");
+        public static string Path = System.IO.Path.Combine(DataPaths.Dir, "omi.log");
+        static volatile bool enabled;
+        public static bool Enabled {
+            get { return enabled; }
+            set { lock (Sync) enabled = value; }
+        }
         public static void Write(string s) {
+            if (!enabled) return;
             try {
                 lock (Sync) {
-                    if (off) return;
+                    if (off || !enabled) return;
                     var fi = new FileInfo(Path);
                     if (fi.Exists && fi.Length > 1024 * 1024) {
                         string old = Path + ".1";

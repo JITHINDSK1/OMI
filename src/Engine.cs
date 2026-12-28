@@ -112,6 +112,7 @@ namespace Ohman {
         public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave, 4 screen (software effects, ~8 frames/s)
         public int LightSpeed = 3;                  // 1..5
         public string LightEffectZones = "";        // CSV of 0-based zone/lamp indices participating in effects; "" = all
+        public bool DiskLogging, ReduceAnimationsAt60;
         public int RefreshHz = 0;                   // chosen panel refresh rate (0 = leave Windows alone)
         public bool LowHzOnBattery = false;         // lowest refresh rate on battery, back to RefreshHz (or the highest) on AC
         public bool TrayTemp = true;                // CPU temperature drawn on the tray icon
@@ -254,6 +255,8 @@ namespace Ohman {
                         case "LightEffect": if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(4, n)); break;
                         case "LightSpeed": if (TryInt(v, out n)) s.LightSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "LightEffectZones": s.LightEffectZones = v; break;
+                        case "DiskLogging": if (bool.TryParse(v, out b)) DiskLogging = b; break;
+                        case "ReduceAnimationsAt60": if (bool.TryParse(v, out b)) ReduceAnimationsAt60 = b; break;
                         case "RefreshHz": if (TryInt(v, out n)) s.RefreshHz = Math.Max(0, Math.Min(500, n)); break;
                         case "LowHzOnBattery": if (bool.TryParse(v, out b)) s.LowHzOnBattery = b; break;
                         case "TrayTemp": if (bool.TryParse(v, out b)) s.TrayTemp = b; break;
@@ -321,6 +324,8 @@ namespace Ohman {
                 sb.AppendLine("LightEffect=" + LightEffect);
                 sb.AppendLine("LightSpeed=" + LightSpeed);
                 sb.AppendLine("LightEffectZones=" + LightEffectZones);
+                sb.AppendLine("DiskLogging=" + DiskLogging);
+                sb.AppendLine("ReduceAnimationsAt60=" + ReduceAnimationsAt60);
                 sb.AppendLine("RefreshHz=" + RefreshHz);
                 sb.AppendLine("LowHzOnBattery=" + LowHzOnBattery);
                 sb.AppendLine("TrayTemp=" + TrayTemp);
@@ -939,6 +944,7 @@ namespace Ohman {
                 work.Clear();
                 workReady.Set();
             }
+            SyncAnimations();
             if (worker != null && worker != Thread.CurrentThread) worker.Join(2000);
         }
 
@@ -1808,6 +1814,7 @@ namespace Ohman {
                 Thread.Sleep(4000);
                 if (stopping) return;
                 try { OnBattery = NativePower.IsOnBattery(); } catch { }
+                SyncAnimations();
                 Log.Write("resume: re-applying (onBattery=" + OnBattery + ")");
                 ApplyAll(false);
                 GuardTick();
@@ -1938,6 +1945,29 @@ namespace Ohman {
         }
 
         // ---------- display refresh rate ----------
+        readonly AnimationPolicy animations = new AnimationPolicy();
+        public void SyncAnimations() {
+            if (Hw.IsDemo) return;
+            bool ok;
+            lock (animations) {
+                bool active = !stopping && S.ReduceAnimationsAt60;
+                ok = animations.Sync(active, active ? Display.CurrentHz() : 0);
+            }
+            if (!ok) Fire(Toast, "Could not update Windows animations", true);
+        }
+        public void SetReduceAnimations(bool on) {
+            S.ReduceAnimationsAt60 = on;
+            S.Save();
+            SyncAnimations();
+            Changed();
+        }
+        public void SetDiskLogging(bool on) {
+            S.DiskLogging = on;
+            Log.Enabled = on;
+            S.Save();
+            if (on) Log.Write("Diagnostic logging enabled");
+            Changed();
+        }
         void ApplyRefreshRate(bool onBattery) {
             try {
                 int[] rates = Display.Rates();
@@ -1947,12 +1977,12 @@ namespace Ohman {
                          : S.LowHzOnBattery ? Display.HighestHz()   // we lowered it, so we put it back
                          : 0;
                 if (want > 0 && Display.CurrentHz() != want) Display.SetHz(want);
-            } catch (Exception ex) { Log.Write("refresh rate: " + ex.Message); }
+            } catch (Exception ex) { Log.Write("refresh rate: " + ex.Message); } finally { SyncAnimations(); }
         }
         public void SetRefreshRate(int hz) {
             S.RefreshHz = hz;
             S.Save();
-            if (Display.SetHz(hz)) Say(hz + " Hz");
+            if (Display.SetHz(hz)) { SyncAnimations(); Say(hz + " Hz"); }
             else Fire(Toast, "Could not switch to " + hz + " Hz", true);
             Changed();
         }

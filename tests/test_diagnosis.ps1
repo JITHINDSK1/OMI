@@ -43,6 +43,10 @@ $timer.Add_Tick({
     if($script:passed -or $clock.Elapsed.TotalSeconds -gt 10){$timer.Stop();$dialog.Close()}
 })
 try {
+    foreach($id in "TgAnimations","TgDiskLogging"){
+        $toggle=$owner.Content.FindName($id)
+        if(!$toggle -or $toggle.IsChecked){throw "Missing or enabled default switch $id"}
+    }
     $button=$owner.Content.FindName("BtnApplyKeyboard")
     if(!$button.IsEnabled){throw 'Keyboard Apply button unavailable'}
     $engine.Light.SetBacklight($false,0)

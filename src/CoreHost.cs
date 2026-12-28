@@ -901,6 +901,7 @@ namespace Ohman {
                 }
                 return IntPtr.Zero;
             }
+            if (msg == 0x007E && E.S.ReduceAnimationsAt60) E.Post(E.SyncAnimations); // WM_DISPLAYCHANGE
             if (msg == WM_POWERBROADCAST) {
                 int ev = wParam.ToInt32();
                 if (ev == PBT_APMRESUMEAUTOMATIC) E.OnResume();

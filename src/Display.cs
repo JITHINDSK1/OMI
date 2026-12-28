@@ -6,6 +6,59 @@ using System.Runtime.InteropServices;
 
 namespace Ohman {
 
+    // Change only session values, never the persisted accessibility preferences.
+    internal sealed class AnimationPolicy {
+        readonly Func<bool, bool?> read;
+        readonly Func<bool, bool, bool> write;
+        bool clientChanged, windowChanged;
+        internal AnimationPolicy() : this(Read, Write) {}
+        internal AnimationPolicy(Func<bool, bool?> get, Func<bool, bool, bool> set) { read = get; write = set; }
+
+        internal bool Sync(bool enabled, int hz) {
+            bool suppress = enabled && (hz == 60 || hz == 59); // Windows can report 59.94 as 59
+            bool client = Update(true, suppress, ref clientChanged);
+            bool window = Update(false, suppress, ref windowChanged);
+            return client && window;
+        }
+
+        bool Update(bool client, bool suppress, ref bool changed) {
+            if (!suppress && !changed) return true;
+            bool? current = read(client);
+            if (!current.HasValue) return false;
+            if (current.Value == suppress) {
+                if (!write(client, !suppress)) return false;
+                changed = suppress;
+            } else if (!suppress) changed = false;
+            return true;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct AnimationInfo { public int Size, Enabled; }
+        [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")]
+        static extern bool GetClient(uint action, uint size, out int value, uint flags);
+        [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")]
+        static extern bool SetClient(uint action, uint size, IntPtr value, uint flags);
+        [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")]
+        static extern bool WindowAnimation(uint action, uint size, ref AnimationInfo value, uint flags);
+        [DllImport("user32.dll", EntryPoint="SendNotifyMessageW")]
+        static extern bool Notify(IntPtr target, uint message, IntPtr action, IntPtr data);
+
+        static bool? Read(bool client) {
+            int value;
+            if (client) return GetClient(0x1042, 0, out value, 0) ? (bool?)(value != 0) : null;
+            var info = new AnimationInfo { Size = Marshal.SizeOf(typeof(AnimationInfo)) };
+            return WindowAnimation(0x48, (uint)info.Size, ref info, 0) ? (bool?)(info.Enabled != 0) : null;
+        }
+        static bool Write(bool client, bool enabled) {
+            var info = new AnimationInfo { Size = Marshal.SizeOf(typeof(AnimationInfo)), Enabled = enabled ? 1 : 0 };
+            bool ok = client ? SetClient(0x1043, 0, new IntPtr(info.Enabled), 0)
+                             : WindowAnimation(0x49, (uint)info.Size, ref info, 0);
+            // Broadcast WM_SETTINGCHANGE asynchronously so a busy window cannot stall the engine.
+            if (ok) Notify(new IntPtr(0xffff), 0x1A, new IntPtr(client ? 0x1043 : 0x49), IntPtr.Zero);
+            return ok;
+        }
+    }
+
     public static class Display {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         struct DEVMODE {
