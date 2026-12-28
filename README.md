@@ -1,5 +1,7 @@
 # OMI — Hardware Control & UI Overhaul
 
+> **[Victus battery fan fix · v3.0.2-rc.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.2-rc.1)** · [What changed and how to check fan feedback](docs/changes-v3.0.2-rc.1.md). Opt-in hardware testing. v3.0.1 remains stable.
+
 > **Stable · [OMI v3.0.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.1)** · [Release notes and rollback](docs/changes-v3.0.1.md) · [Verification](ARCHITECTURE_AUDIT.md) · [RC measurements](ARCHITECTURE_BENCHMARKS.md)
 
 > **New in 3.0.1** · Disk logging is off by default. Turn on **Save diagnostic logs** for troubleshooting. Enable **Disable Windows animations at 60 Hz** in Settings to temporarily reduce Windows effects while OMI runs.

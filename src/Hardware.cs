@@ -102,6 +102,12 @@ namespace Ohman {
         [DllImport("kernel32.dll")]
         static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
 
+        internal static bool TryReadSource(out bool onBattery) {
+            SYSTEM_POWER_STATUS st;
+            bool known = GetSystemPowerStatus(out st) && st.ACLineStatus <= 1;
+            onBattery = known && st.ACLineStatus == 0;
+            return known;
+        }
         public static bool IsOnBattery() {
             SYSTEM_POWER_STATUS st;
             return GetSystemPowerStatus(out st) && st.ACLineStatus == 0;

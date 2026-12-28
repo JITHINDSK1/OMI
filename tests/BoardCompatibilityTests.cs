@@ -238,7 +238,74 @@ namespace Ohman {
             Console.WriteLine("Animation opt-in, refresh transitions, restore and failure tests passed.");
         }
 
+        static void TestVictusBatteryTransition() {
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Model = "Victus Gaming Laptop";
+                e.BiosOk = e.Supported = true;
+                e.FanCount = 2;
+                e.CpuTempSource = "Core Temp";
+                e.CpuTemp = e.GpuTemp = 35;
+                e.SetFan(FanMode.Manual, 0, 33, false);
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 33, "AC split manual fixture");
+                // A sensor sample can arrive before the Windows power notification.
+                typeof(Engine).GetMethod("OnSensorUpdate", Hidden).Invoke(e, new object[] {
+                    new SensorSnapshot { OnBattery = true, CpuTempSource = "Core Temp", CpuTemp = 60, GpuTemp = double.NaN }
+                });
+                e.OnPowerSource(true);
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Victus unplug left CPU fan stopped");
+                Check(e.S.Fan == FanMode.Manual && e.S.Fan1 == 0 && e.S.Fan2 == 33, "DC modified AC profile");
+                e.CpuTemp = e.GpuTemp = 35;
+                e.OnPowerSource(false);
+                for (int i = 0; i < 8; i++) typeof(Engine).GetMethod("StepDownTick", Hidden).Invoke(e, null);
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 33, "AC split settings did not return");
+            }
+            foreach (bool cpuCool in new[] { true, false })
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Board = "8A26"; // Exercise the family lookup independently of model text.
+                e.BiosOk = e.Supported = true;
+                e.FanCount = 2;
+                e.S.Fan = FanMode.Custom;
+                e.S.Cur.CurveLinked = false;
+                e.S.Cur.CurveLevels = new int[Engine.CurveTemps.Length];
+                e.S.Cur.GpuCurveLevels = new int[Engine.CurveTemps.Length];
+                e.P.Curve.UseChassis = false;
+                e.CpuTempSource = "Core Temp";
+                e.CpuTemp = cpuCool ? 34 : 65;
+                e.GpuTemp = cpuCool ? 65 : 34;
+                e.OnPowerSource(true);
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "One-sided DC curve idle");
+                Check(!e.S.Cur.CurveLinked && e.S.Fan == FanMode.Custom, "Custom profile overwritten");
+                e.CpuTemp = e.GpuTemp = 34;
+                typeof(Engine).GetMethod("AutoTick", Hidden).Invoke(e, new object[] {true});
+                for (int i = 0; i < 8; i++) typeof(Engine).GetMethod("StepDownTick", Hidden).Invoke(e, null);
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Genuine dual idle lost");
+                e.GuardActive = true;
+                e.OnPowerSource(false);
+                Check(e.GuardActive && (bool)typeof(DemoHardware).GetField("max", Hidden).GetValue(e.Hw), "Guard lost on AC");
+                e.GuardActive = false;
+                e.Emergency71Active = true;
+                e.OnPowerSource(true);
+                Check((bool)typeof(DemoHardware).GetField("max", Hidden).GetValue(e.Hw), "Emergency lost on DC");
+            }
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Model = "Victus";
+                e.FanCount = 1;
+                e.S.Fan = FanMode.Manual;
+                e.OnBattery = true;
+                Check(e.EffectiveFan == FanMode.Manual, "Single fan misclassified");
+                e.FanCount = 2;
+                e.S.ModeIndex = 3;
+                e.S.Fan = FanMode.Manual;
+                Check(e.EffectiveFan == FanMode.Manual, "Unleashed manual setting overridden");
+                e.Model = "OMEN";
+                e.S.ModeIndex = 1;
+                Check(e.EffectiveFan == FanMode.Manual, "Unexpected OMEN override");
+            }
+            Console.WriteLine("Victus unplug, AC restore, dual idle, split curves, guard and single fan checks passed.");
+        }
+
         internal static void Run() {
+            TestVictusBatteryTransition();
             TestAnimations();
             TestKeyboardApply();
             TestDiagnosis();

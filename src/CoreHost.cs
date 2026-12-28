@@ -334,7 +334,7 @@ namespace Ohman {
                 if (Choice.FanModes[i] == FanMode.Turbo6200) continue;
                 FanMode m = Choice.FanModes[i];
                 int id = nextId++;
-                uint fl = MF_STRING | (E.S.Fan == m ? MF_CHECKED : 0);
+                uint fl = MF_STRING | (E.EffectiveFan == m ? MF_CHECKED : 0);
                 AppendMenuW(fanSub, fl, new UIntPtr((uint)id), Choice.Fan[i]);
                 actions[id] = delegate { ThreadPool.QueueUserWorkItem(delegate { E.SetFan(m, E.S.Fan1, E.S.Fan2, false); }); };
             }
@@ -908,7 +908,7 @@ namespace Ohman {
                 else if (ev == PBT_APMPOWERSTATUSCHANGE) {
                     onBattery = NativePower.IsOnBattery();
                     PollRate();
-                    ThreadPool.QueueUserWorkItem(delegate { E.OnPowerSource(onBattery); });
+                    E.Post(E.RefreshPowerSource);
                 }
                 return new IntPtr(1);
             }

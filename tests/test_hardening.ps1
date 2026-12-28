@@ -14,6 +14,7 @@ foreach ($file in "src/Setup.cs","install.cmd","uninstall.cmd","tools/sign.ps1")
     $source = Get-Content (Join-Path "$PSScriptRoot\.." $file) -Raw
     Assert-True ($source -notmatch 'X509Store|addstore|Import-Certificate\b|Unblock-File|Zone\.Identifier|taskkill|Register-ScheduledTask|ConfigureAutostartTask|\.Kill\(') "Trust or forced termination in $file"
 }
+Assert-True (![Ohman.Update]::Newer("v3.0.2-rc.1","3.0.1")) "Victus test build must stay off stable channel"
 Assert-True (![Ohman.Update]::Newer("v3.0.0-rc.1","2.5.0")) "Stable must reject RC"
 
 $uiSource = Get-Content "$PSScriptRoot\..\src\Ui.cs" -Raw

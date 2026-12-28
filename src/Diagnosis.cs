@@ -86,7 +86,7 @@ namespace Ohman {
             b.AppendLine("## Controls");
             b.AppendLine("Mode · " + e.ModeName + (block != "" ? " · " + block : e.ModeRejected ? " · firmware refused mode" : ""));
             b.AppendLine("Fans · " + (e.FanCount > 0 ? e.FanCount + " reported" : "count unknown") +
-                " · requested " + e.S.Fan + " · " + (block != "" ? block : e.FanCount < 1 ? "no fan table or feedback" :
+                " · requested " + e.S.Fan + (e.EffectiveFan != e.S.Fan ? " (Auto on battery)" : "") + " · " + (block != "" ? block : e.FanCount < 1 ? "no fan table or feedback" :
                 !e.CanSetFanLevels ? "level writes refused" : "level writes not refused"));
             b.AppendLine("Fan check · " + feedback + " (levels do not prove physical RPM)");
             b.AppendLine("Power gain · " + (block != "" ? block : !e.PowerGainAvailable ?

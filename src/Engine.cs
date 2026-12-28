@@ -400,7 +400,10 @@ namespace Ohman {
 
         public static readonly string[] ModeNames = { "Quiet", "Balanced", "Performance", "Unleashed" };
         public byte[] ModeBytes { get { return new byte[] { S.EcoCool ? P.ModeCool : P.ModeEco, P.ModeBalanced, P.ModePerformance, P.ModePerformance }; } }
-        public bool OnBattery;                              // mirrored into the SetMode payload like OGH does (BiosAutoFanControlInDc)
+        // Sensor state can change before the power notification. Track the last
+        // applied transition separately so a sample cannot consume the event.
+        bool appliedBattery;
+        public volatile bool OnBattery;
         public bool IsEme { get { return ModeIndex == 3; } }
 
         // ---------- platform ----------
@@ -512,7 +515,10 @@ namespace Ohman {
                 CpuTempSource = snap.CpuTempSource ?? "";
                 GpuTemp = snap.GpuTemp;
             }
-            OnBattery = snap.OnBattery;
+            if (OnBattery != snap.OnBattery) {
+                if (snap.OnBattery || Hw.IsDemo) OnBattery = snap.OnBattery; // only restore AC limits after the OS confirms AC
+                if (!Hw.IsDemo && !stopping) Post(RefreshPowerSource);
+            }
             // React to a hot sample without waiting for the ten-second watchdog.
             if (!stopping && S.Guard && !Hw.IsDemo && BiosOk && !ReadOnly &&
                 !GuardActive && !Emergency71Active && P != null &&
@@ -692,6 +698,7 @@ namespace Ohman {
                 if (m.GpuCurveLevels == null) m.GpuCurveLevels = VendorCurveAt(true);
             }
             InitLight();
+            appliedBattery = OnBattery;
             ApplyRefreshRate(OnBattery);
             NoteFanMode(S.Fan);
             ApplyAll(false);
@@ -746,13 +753,26 @@ namespace Ohman {
             return double.IsNaN(gpu) ? cpu : Math.Max(cpu, gpu);
         }
 
+        bool DualVictus {
+            get { return FanCount == 2 && ((!string.IsNullOrEmpty(Model) &&
+                Model.IndexOf("Victus", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                Families.In(Families.Victus, Board) || Families.In(Families.VictusS, Board)); }
+        }
+
+        // Manual writes are blocked on DC outside Unleashed. Run the existing
+        // automatic curve instead of leaving the last AC manual levels latched.
+        internal FanMode EffectiveFan {
+            get { return OnBattery && !IsEme && S.Fan == FanMode.Manual && DualVictus
+                ? FanMode.Auto : S.Fan; }
+        }
+
         void FanTick() {
             if (!BiosOk && !Hw.IsDemo) return;
             bool leaveMax = false;
             try {
                 lock (applySync) {
                     if (stopping || Emergency71Active || GuardActive) return;
-                    switch (S.Fan) {
+                    switch (EffectiveFan) {
                         case FanMode.Auto: case FanMode.Custom: AutoTick(false); break;
                         case FanMode.Turbo6200: {
                             if (extremeSince == DateTime.MinValue) extremeSince = DateTime.Now;
@@ -1146,7 +1166,8 @@ namespace Ohman {
                     StopStepDown();
                     return;
                 }
-                if ((S.Fan == FanMode.Auto || S.Fan == FanMode.Custom) && (targetFan1 == 0 || targetFan2 == 0)) {
+                if (DualVictus && appliedBattery != OnBattery) { StopStepDown(); return; }
+                if ((EffectiveFan == FanMode.Auto || EffectiveFan == FanMode.Custom) && (targetFan1 == 0 || targetFan2 == 0)) {
                     double cpu, gpu;
                     ReadControlTemperatures(out cpu, out gpu);
                     if (double.IsNaN(cpu) || double.IsNaN(gpu) || !IsDirectCpuSource(CpuTempSource)
@@ -1175,7 +1196,7 @@ namespace Ohman {
 
         bool WriteLevels(int l1, int l2, string what) {
             if (fanLevelsRefused) return false;
-            if (OnBattery && !IsEme && (S.Fan == FanMode.Manual || S.Fan == FanMode.Turbo6200) && (l1 > 0 || l2 > 0)) {
+            if (OnBattery && !IsEme && (EffectiveFan == FanMode.Manual || EffectiveFan == FanMode.Turbo6200) && (l1 > 0 || l2 > 0)) {
                 Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
                 return false;
             }
@@ -1230,14 +1251,14 @@ namespace Ohman {
 
         bool WriteLevelsRaw(int l1, int l2, string what) {
             if (fanLevelsRefused) return false;
-            if (S.Fan == FanMode.Manual && (l1 == 0 || l2 == 0)) {
+            if (EffectiveFan == FanMode.Manual && (l1 == 0 || l2 == 0)) {
                 int minimum = ManualFanFloor();
                 if (l1 == 0) l1 = minimum;
                 if (l2 == 0) l2 = minimum;
                 if (minimum > 0 && targetFan1 == 0) targetFan1 = minimum;
                 if (minimum > 0 && targetFan2 == 0) targetFan2 = minimum;
             }
-            if (OnBattery && !IsEme && (S.Fan == FanMode.Manual || S.Fan == FanMode.Turbo6200) && (l1 > 0 || l2 > 0)) {
+            if (OnBattery && !IsEme && (EffectiveFan == FanMode.Manual || EffectiveFan == FanMode.Turbo6200) && (l1 > 0 || l2 > 0)) {
                 Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
                 return false;
             }
@@ -1269,11 +1290,11 @@ namespace Ohman {
         void MaxFan(bool on, string what) { Try(delegate { Hw.GetFanCount(); Hw.SetMaxFan(on); }, what); }
 
         void ApplyFanCore() {
-            if (Emergency71Active || GuardActive) {
+            if (Emergency71Active || GuardActive || sensorFailSafeActive) {
                 MaxFan(true, "Guard max fan");
                 return;
             }      // the guard owns the fans until it releases
-            switch (S.Fan) {
+            switch (EffectiveFan) {
                 case FanMode.Turbo6200:
                     MaxFan(false, "Max fan off");
                     WriteLevels(62, 62, "Heat Wipe (6200 RPM) overdrive");
@@ -1315,7 +1336,7 @@ namespace Ohman {
             return source == "HWiNFO" || source == "Core Temp" || source == "LHM" || source == "OHM";
         }
         void AutoTick(bool immediate) {
-            if ((S.Fan != FanMode.Auto && S.Fan != FanMode.Custom) || GuardActive || Emergency71Active || stopping || ReadOnly) return;
+            if ((EffectiveFan != FanMode.Auto && EffectiveFan != FanMode.Custom) || GuardActive || Emergency71Active || stopping || ReadOnly) return;
             if (fanWriteFailures >= 3 && (DateTime.Now - lastFanWrite).TotalSeconds < 60) return;   // back off; retry once a minute
             try { IrTemp = Hw.GetTemperature(); } catch { IrTemp = double.NaN; }
             double cpu, gpu;
@@ -1350,6 +1371,10 @@ namespace Ohman {
                 target[0] = Math.Max(target[0], floor);
                 target[1] = Math.Max(target[1], floor);
             }
+            // Keep independent positive speeds, but do not stop only one side
+            // of a dual-fan Victus on battery while the other needs airflow.
+            if (OnBattery && DualVictus && cpuZeroRpmActive != gpuZeroRpmActive)
+                cpuZeroRpmActive = gpuZeroRpmActive = false;
             if (cpuZeroRpmActive) target[0] = 0;
             if (gpuZeroRpmActive) target[1] = 0;
 
@@ -1813,7 +1838,7 @@ namespace Ohman {
             new Thread(delegate() {
                 Thread.Sleep(4000);
                 if (stopping) return;
-                try { OnBattery = NativePower.IsOnBattery(); } catch { }
+                RefreshPowerSource();
                 SyncAnimations();
                 Log.Write("resume: re-applying (onBattery=" + OnBattery + ")");
                 ApplyAll(false);
@@ -1821,22 +1846,39 @@ namespace Ohman {
             }) { IsBackground = true }.Start();
         }
 
+        public void RefreshPowerSource() {
+            bool battery;
+            if (!stopping && NativePower.TryReadSource(out battery)) OnPowerSource(battery);
+        }
         public void OnPowerSource(bool onBattery) {
-            bool changed = OnBattery != onBattery;
+            if (stopping) return;
+            lock (applySync) {
+                if (stopping) return;
+                ApplyPowerTransition(onBattery);
+            }
+            if (!stopping) ApplyRefreshRate(onBattery);
+        }
+        void ApplyPowerTransition(bool onBattery) {
+            bool changed = appliedBattery != onBattery;
+            appliedBattery = onBattery;
+            if (changed && DualVictus) {
+                StopStepDown();
+                targetFan1 = curLevel1;
+                targetFan2 = curLevel2;
+                lastFanWrite = DateTime.MinValue;
+            }
             OnBattery = onBattery;
-            ApplyRefreshRate(onBattery);
             if (S.EcoOnBattery) {
                 // forced Eco is temporary: the file keeps the user's own mode (SavedModeOverride) and it comes back when plugged in
                 if (onBattery && !ecoForcedByBattery && ModeIndex != 0) { ecoForcedByBattery = true; modeBeforeBattery = ModeIndex; S.SavedModeOverride = modeBeforeBattery; Say("On battery → Eco"); SetModeCore(0, false); return; }
                 if (!onBattery && ecoForcedByBattery) { ecoForcedByBattery = false; S.SavedModeOverride = -1; SetModeCore(modeBeforeBattery, false); Say("Plugged in → " + ModeName); return; }
             }
-            if (changed) {
-                lock (applySync) {
-                    SetBiosMode(false);
-                    ApplyPowerCore();
-                    ApplyGpuCore();
-                }
-            }
+            if (!changed || !BiosOk || ReadOnly) return;
+            if (!GuardActive && !Emergency71Active && !sensorFailSafeActive) SetBiosMode(false);
+            if (DualVictus) ApplyFanCore();
+            ApplyPowerCore();
+            ApplyGpuCore();
+            Changed();
         }
 
         // ---------- OGH suppression ----------

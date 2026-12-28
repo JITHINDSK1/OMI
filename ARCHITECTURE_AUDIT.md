@@ -1,3 +1,7 @@
+# Victus battery fix · 3.0.2-rc.1
+
+The signed preview passed the five regression commands below. See [failure reproduction and release limits](docs/changes-v3.0.2-rc.1.md). The new battery cases use DemoHardware. Physical readback from the reporting Victus is still required.
+
 # Stable 3.0.1 verification
 
 See [logging, Windows animation policy and test scope](docs/changes-v3.0.1.md). All five commands below passed on 3.0.1. The 127 board IDs remain software coverage. No new firmware changes or hardware support claims.

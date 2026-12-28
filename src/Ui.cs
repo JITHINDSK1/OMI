@@ -658,7 +658,7 @@ namespace Ohman {
                 if (i == 0) Bg(delegate { E.SetFan(FanMode.Auto, E.S.Fan1, E.S.Fan2, false); });
                 else if (i == 1) Bg(delegate { E.SetFan(FanMode.Max, E.S.Fan1, E.S.Fan2, false); });
                 else {
-                    if (E.S.Fan == FanMode.Auto || E.S.Fan == FanMode.Max) { int f1 = E.S.Fan1, f2 = E.S.Fan2; E.S.Fan = FanMode.Manual; Bg(delegate { E.SetFan(FanMode.Manual, f1, f2, false); }); }
+                    if ((!E.OnBattery || E.IsEme) && !E.GuardActive && !E.Emergency71Active && (E.S.Fan == FanMode.Auto || E.S.Fan == FanMode.Max)) { int f1 = E.S.Fan1, f2 = E.S.Fan2; E.S.Fan = FanMode.Manual; Bg(delegate { E.SetFan(FanMode.Manual, f1, f2, false); }); }
                     Navigate(Page.Fans, true);
                 }
             };
@@ -691,6 +691,11 @@ namespace Ohman {
             F<Border>("FanSegHost").Child = fanSeg;
             fanSeg.Picked += delegate(int i) {
                 FanMode m = Choice.FanModes[i];
+                if ((E.OnBattery && !E.IsEme && m != FanMode.Auto) || E.GuardActive || E.Emergency71Active) {
+                    RefreshFans(false);
+                    ShowToast(E.GuardActive || E.Emergency71Active ? "Thermal protection is active" : "Fan control on battery requires Unleashed mode", false);
+                    return;
+                }
                 int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value;
                 if (m == FanMode.Turbo6200) {
                     if (!ConfirmExtremeFan("Heat Wipe (6200 RPM)")) { RefreshFans(true); return; }
@@ -716,6 +721,7 @@ namespace Ohman {
             curveDebounce.Tick += delegate { curveDebounce.Stop(); int[] lv = (int[])curveView.Levels.Clone(); bool gpu = curveGpu; Bg(delegate { E.SetCurve(lv, gpu); }); };
             curveView.Changed += delegate { curveDebounce.Stop(); curveDebounce.Start(); };
             btnFanAction.MouseLeftButtonUp += delegate {
+                if (E.OnBattery && !E.IsEme) { ShowToast("Fan control on battery requires Unleashed mode", false); return; }
                 if (E.S.Fan == FanMode.Auto) { Bg(delegate { E.SeedCurveFromVendor(); }); E.S.Fan = FanMode.Custom; RefreshFans(true); return; }
                 int[] v = E.VendorCurveAt(curveGpu);
                 bool gpu = curveGpu;
@@ -1751,7 +1757,7 @@ namespace Ohman {
         // ---------- fans page ----------
         void RefreshFans(bool animate) {
             var S = E.S;
-            FanMode f = S.Fan;
+            FanMode f = E.EffectiveFan;
             bool linked = S.Cur.CurveLinked;
             bool was = syncing;
             syncing = true;
@@ -1872,7 +1878,7 @@ namespace Ohman {
                 txtFanApplied.Text = "Heat Wipe (6,200 RPM)" + (ShowChassis(lastBiosTemp) ? " · ambient " + lastBiosTemp + "°" : "");
                 txtFanRight.Text = "In-app dedicated thermal wipe mode";
             } else {
-                txtFanApplied.Text = E.GuardActive ? "Thermal guard: max fan until cool" : "Applied to " + E.ModeName;
+                txtFanApplied.Text = E.GuardActive || E.Emergency71Active ? "Thermal guard: max fan until cool" : E.EffectiveFan != S.Fan ? "Auto on battery · Manual saved for AC" : "Applied to " + E.ModeName;
                 txtFanRight.Text = "CPU " + (double.IsNaN(E.CpuTemp) ? "--" : E.CpuTemp.ToString("0") + "°") + " · GPU " + (double.IsNaN(E.GpuTemp) ? "--" : E.GpuTemp.ToString("0") + "°");
             }
         }
