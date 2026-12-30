@@ -1,3 +1,7 @@
+# OMEN Fan Stop · 3.0.2-rc.2
+
+The five regression commands below passed for RC2. The zero-speed cases use DemoHardware. See [thresholds and limitations](docs/changes-v3.0.2-rc.2.md). A read-only sample on 8D26 returned ACPI only. A successful physical stop has not been established.
+
 # Victus battery fix · 3.0.2-rc.1
 
 The signed preview passed the five regression commands below. See [failure reproduction and release limits](docs/changes-v3.0.2-rc.1.md). The new battery cases use DemoHardware. Physical readback from the reporting Victus is still required.

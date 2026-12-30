@@ -101,7 +101,7 @@ namespace Ohman {
         int sel = -1;
         public readonly object[] Tags;
         public event Action<int> Picked;                      // user clicks only
-        public Seg(string[] names, string[] tips, object[] tags, Kind kind) {
+        public Seg(string[] names, string[] tips, object[] tags, Kind kind, int repeatIndex = -1) {
             Tags = tags;
             double pad = kind == Kind.Page ? 4 : 3, radius = kind == Kind.Page ? 10 : kind == Kind.Compact ? 9 : 8, inner = kind == Kind.Row ? 6 : 7;
             double size = kind == Kind.Page ? 13.5 : 12, padY = kind == Kind.Page ? 9 : kind == Kind.Compact ? 7 : 6, padX = kind == Kind.Row ? 12 : 6;
@@ -118,7 +118,7 @@ namespace Ohman {
                 var tb = new TextBlock { Text = names[i], FontFamily = Ui.UiFont, FontSize = size, Foreground = Ui.SegText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 var cell = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(padX, padY, padX, padY), CornerRadius = new CornerRadius(inner), Child = tb };
                 if (tips != null && i < tips.Length && tips[i] != null) cell.ToolTip = tips[i];
-                cell.MouseLeftButtonUp += delegate { if (idx == sel || !enabled[idx]) return; Select(idx, true); var h = Picked; if (h != null) h(idx); };
+                cell.MouseLeftButtonUp += delegate { if ((idx == sel && idx != repeatIndex) || !enabled[idx]) return; Select(idx, true); var h = Picked; if (h != null) h(idx); };
                 cell.MouseEnter += delegate { if (idx != sel && enabled[idx]) tb.Foreground = Ui.TextB; };
                 cell.MouseLeave += delegate { if (idx != sel && enabled[idx]) tb.Foreground = Ui.SegText; };
                 labels.Add(tb);

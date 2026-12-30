@@ -1,6 +1,6 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **[Victus battery fan fix · v3.0.2-rc.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.2-rc.1)** · [What changed and how to check fan feedback](docs/changes-v3.0.2-rc.1.md). Opt-in hardware testing. v3.0.1 remains stable.
+> **[OMEN Fan Stop and Victus battery fix · v3.0.2-rc.2](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.2-rc.2)** · [Temperature rules and sensor requirements](docs/changes-v3.0.2-rc.2.md) · [Victus battery changes](docs/changes-v3.0.2-rc.1.md). Optional hardware testing. v3.0.1 remains stable.
 
 > **Stable · [OMI v3.0.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.1)** · [Release notes and rollback](docs/changes-v3.0.1.md) · [Verification](ARCHITECTURE_AUDIT.md) · [RC measurements](ARCHITECTURE_BENCHMARKS.md)
 

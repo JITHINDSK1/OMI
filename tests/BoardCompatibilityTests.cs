@@ -304,7 +304,86 @@ namespace Ohman {
             Console.WriteLine("Victus unplug, AC restore, dual idle, split curves, guard and single fan checks passed.");
         }
 
+        static void TestOmenFanStop() {
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Board = "8D26";
+                e.Model = "OMEN Gaming Laptop 16-ap0xxx";
+                e.BiosOk = e.Supported = true;
+                e.FanCount = 2;
+                e.P.Curve.UseChassis = false;
+                e.S.ModeIndex = 0;
+                e.CpuTempSource = "Core Temp";
+                e.CpuTemp = 69;
+                e.GpuTemp = 52;
+                Action tick = delegate { typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null); };
+                Action drain = delegate {
+                    for (int i=0; i<8; i++) typeof(Engine).GetMethod("StepDownTick", Hidden).Invoke(e, null);
+                };
+                e.SetFan(FanMode.Auto, 0, 0, false);
+                drain();
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet should request zero at 69 C");
+                e.CpuTemp = 70;
+                tick();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Quiet failed to restart at 70 C");
+                e.CpuTemp = 64;
+                tick();
+                drain();
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet ramp-down blocked by 45 C rule");
+                e.CpuTemp = 74;
+                Check(e.NeedsFanRestart(), "Quiet did not request immediate restart");
+                tick();
+                e.CpuTemp = 60;
+                tick();
+                e.GpuTemp = 72;
+                drain();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Heated during step-down but still stopped");
+                e.GpuTemp = 52;
+                tick();
+                drain();
+                e.GpuTemp = 70;
+                tick();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Quiet missed GPU threshold");
+                e.S.ModeIndex = 3;
+                e.CpuTemp = 79;
+                e.GpuTemp = 53;
+                e.SetFan(FanMode.Manual, 0, 0, false);
+                drain();
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "OMEN explicit stop below 80 C");
+                e.CpuTemp = 80;
+                Check(e.NeedsFanRestart(), "Manual 80 C restart was not scheduled");
+                tick();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Manual failed to restart at 80 C");
+                e.CpuTemp = 61;
+                tick();
+                drain();
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Manual should recover without waiting for keepalive");
+                e.GpuTemp = 80;
+                tick();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Manual missed GPU trigger");
+                e.GpuTemp = 40;
+                tick();
+                drain();
+                e.GpuTemp = double.NaN;
+                Check(e.NeedsFanRestart(), "Missing sensor did not request immediate restart");
+                tick();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Missing GPU allowed stop");
+                e.GpuTemp = 40;
+                e.CpuTempSource = "ACPI";
+                e.SetFan(FanMode.Manual, 0, 0, false);
+                drain();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Proxy allowed forced stop");
+                Check(e.FanStopStatus().Contains("direct CPU"), "Proxy reason missing");
+                e.CpuTempSource = "Core Temp";
+                e.Model = "Victus"; e.Board = "8A26";
+                e.SetFan(FanMode.Manual, 0, 0, false);
+                drain();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "OMEN rule leaked to Victus");
+            }
+            Console.WriteLine("OMEN Quiet and Manual stop, restart, sensor loss and recovery passed.");
+        }
+
         internal static void Run() {
+            TestOmenFanStop();
             TestVictusBatteryTransition();
             TestAnimations();
             TestKeyboardApply();

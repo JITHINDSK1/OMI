@@ -448,7 +448,7 @@ namespace Ohman {
             }
         }
         public bool Supports5700Rpm { get { return true; } }
-        int guardBusy, hotCheckQueued;
+        int guardBusy, hotCheckQueued, restartQueued;
         Sensors boundSensors;
         bool cpuTempEverValid, gpuTempEverValid;
         DateTime lastCpuTempValidAt = DateTime.MinValue, lastGpuTempValidAt = DateTime.MinValue;
@@ -502,6 +502,12 @@ namespace Ohman {
                     (boundSensors.SkipGpu || !Sensors.FreshGpu(gpuRead, now)))) gpu = double.NaN;
             }
         }
+        bool ReadFanTemperatures(out double cpu, out double gpu) {
+            lock (temperatureSync) {
+                ReadControlTemperatures(out cpu, out gpu);
+                return IsDirectCpuSource(CpuTempSource);
+            }
+        }
         void OnSensorUpdate(SensorSnapshot snap) {
             lock (temperatureSync) {
                 if ((cpuRead == DateTime.MinValue) != (snap.CpuRead == DateTime.MinValue))
@@ -525,6 +531,18 @@ namespace Ohman {
                 (snap.CpuTemp >= (ModeIndex == 0 ? GuardLimits.QuietEmergencyCpu : P.Guard.CpuHot)
                     || snap.GpuTemp >= P.Guard.GpuHot) && Interlocked.CompareExchange(ref hotCheckQueued, 1, 0) == 0)
                 Post(delegate { try { GuardTick(); } finally { Interlocked.Exchange(ref hotCheckQueued, 0); } });
+
+            // Don't wait for a 5 s fan tick if a stopped fan needs to restart.
+            if (!stopping && !Hw.IsDemo && BiosOk && !ReadOnly && !GuardActive && !Emergency71Active &&
+                NeedsFanRestart() && Interlocked.CompareExchange(ref restartQueued, 1, 0) == 0) {
+                Post(delegate {
+                    try {
+                        lock (applySync) {
+                            if (!stopping && NeedsFanRestart()) FanTick();
+                        }
+                    } finally { Interlocked.Exchange(ref restartQueued, 0); }
+                });
+            }
         }
 
         ManagementEventWatcher watcher;
@@ -817,6 +835,16 @@ namespace Ohman {
                                     Changed();
                                     break;
                                 }
+                            }
+                            // Re-evaluate a saved stop as soon as temperatures recover, instead
+                            // of waiting for the 30-second keepalive after a safety override.
+                            if (ExplicitOmenStop) {
+                                int demand = ManualFanFloor();
+                                if (curLevel1 != demand || curLevel2 != demand ||
+                                    (DateTime.Now - lastFanWrite).TotalSeconds >= 30) {
+                                    WriteLevels(demand, demand, "Manual fan stop");
+                                }
+                                break;
                             }
                             if (curLevel1 == 0 || curLevel2 == 0) {
                                 int floor = ManualFanFloor();
@@ -1169,9 +1197,9 @@ namespace Ohman {
                 if (DualVictus && appliedBattery != OnBattery) { StopStepDown(); return; }
                 if ((EffectiveFan == FanMode.Auto || EffectiveFan == FanMode.Custom) && (targetFan1 == 0 || targetFan2 == 0)) {
                     double cpu, gpu;
-                    ReadControlTemperatures(out cpu, out gpu);
-                    if (double.IsNaN(cpu) || double.IsNaN(gpu) || !IsDirectCpuSource(CpuTempSource)
-                        || (targetFan1 == 0 && cpu > 45) || (targetFan2 == 0 && gpu > 45)) {
+                    bool direct = ReadFanTemperatures(out cpu, out gpu);
+                    if (double.IsNaN(cpu) || double.IsNaN(gpu) || !direct
+                        || (targetFan1 == 0 && !AutoIdleTemperature(cpu)) || (targetFan2 == 0 && !AutoIdleTemperature(gpu))) {
                         StopStepDown();
                         AutoTick(true);
                         return;
@@ -1242,11 +1270,56 @@ namespace Ohman {
             return ok;
         }
 
-        int ManualFanFloor() {
+        bool OmenLaptop {
+            get {
+                return !DualVictus && (Model ?? "").IndexOf("Victus", StringComparison.OrdinalIgnoreCase) < 0
+                    && Families.In(Families.Omen, Board);
+            }
+        }
+        bool QuietAuto { get { return ModeIndex == 0 && EffectiveFan == FanMode.Auto && OmenLaptop; } }
+        bool ExplicitOmenStop { get { return EffectiveFan == FanMode.Manual && S.Fan1 == 0 && S.Fan2 == 0 && OmenLaptop; } }
+        const double QuietRestart = 70, ManualRestart = 80;
+        bool AutoIdleTemperature(double value) {
+            return QuietAuto ? value < QuietRestart : value <= 45;
+        }
+        internal bool NeedsFanRestart() {
+            if (curLevel1 != 0 && curLevel2 != 0) return false;
+            if (!QuietAuto && !ExplicitOmenStop) return false;
+            lock (temperatureSync) {
+                double cpu, gpu;
+                ReadControlTemperatures(out cpu, out gpu);
+                return double.IsNaN(cpu) || double.IsNaN(gpu) || !IsDirectCpuSource(CpuTempSource) ||
+                    Math.Max(cpu, gpu) >= (QuietAuto ? QuietRestart : ManualRestart);
+            }
+        }
+        internal string FanStopStatus() {
+            if (GuardActive || Emergency71Active || sensorFailSafeActive) return "Thermal protection active";
+            if (!QuietAuto && !ExplicitOmenStop) return "";
+            if (ReadOnly || !BiosOk || fanLevelsRefused) return "Firmware fan control unavailable";
             double cpu, gpu;
             ReadControlTemperatures(out cpu, out gpu);
-            if (double.IsNaN(cpu) || double.IsNaN(gpu) || !IsDirectCpuSource(CpuTempSource)) return P.Curve.Clamp(P.Curve.Fallback);
-            return Math.Max(cpu, gpu) >= (ModeIndex == 0 ? 70.0 : 50.0) ? P.Curve.Floor : 0;
+            if (double.IsNaN(cpu)) return "Fan stop blocked: CPU reading missing or stale";
+            if (!IsDirectCpuSource(CpuTempSource)) return "Fan stop needs direct CPU temperature";
+            if (double.IsNaN(gpu)) return "Fan stop blocked: GPU reading missing or stale";
+            if (QuietAuto && P.Curve.UseChassis && P.Curve.IrTemps.Length > 0 && IrTemp > P.Curve.IrTemps[0])
+                return "Fan stop blocked: warm chassis";
+            double limit = QuietAuto ? QuietRestart : ManualRestart;
+            if (Math.Max(cpu, gpu) >= limit) return "Cooling required at " + limit + "°C";
+            return (curLevel1 == 0 && curLevel2 == 0 ? "0 RPM requested" : "Fan stop pending") + " · restart at " + limit + "°C";
+        }
+        int ManualFanFloor() {
+            double cpu, gpu;
+            bool direct = ReadFanTemperatures(out cpu, out gpu);
+            if (double.IsNaN(cpu) || double.IsNaN(gpu) || !direct) {
+                int[] safe = P.Curve.Target(cpu, gpu, IrTemp);
+                return Math.Max(P.Curve.Clamp(P.Curve.Fallback), Math.Max(safe[0], safe[1]));
+            }
+            if (ExplicitOmenStop) {
+                if (Math.Max(cpu, gpu) < ManualRestart) return 0;
+                int[] demand = P.Curve.Target(cpu, gpu, IrTemp);
+                return Math.Max(demand[0], demand[1]);
+            }
+            return Math.Max(cpu, gpu) >= (ModeIndex == 0 ? QuietRestart : 50.0) ? P.Curve.Floor : 0;
         }
 
         bool WriteLevelsRaw(int l1, int l2, string what) {
@@ -1340,7 +1413,7 @@ namespace Ohman {
             if (fanWriteFailures >= 3 && (DateTime.Now - lastFanWrite).TotalSeconds < 60) return;   // back off; retry once a minute
             try { IrTemp = Hw.GetTemperature(); } catch { IrTemp = double.NaN; }
             double cpu, gpu;
-            ReadControlTemperatures(out cpu, out gpu);
+            bool direct = ReadFanTemperatures(out cpu, out gpu);
             smoothCpu = immediate || double.IsNaN(cpu) ? cpu : Smooth(cpu, smoothCpu, ref cpuGone);
             smoothGpu = immediate || double.IsNaN(gpu) ? gpu : Smooth(gpu, smoothGpu, ref gpuGone);
             FanCurve curve = S.Fan == FanMode.Custom ? CustomCurve() : P.Curve;
@@ -1358,10 +1431,9 @@ namespace Ohman {
             bool complete = !double.IsNaN(cpu) && !double.IsNaN(gpu);
             bool linked = curve.Linked || FanCount != 2;
             bool chassisWarm = curve.UseChassis && curve.IrTemps.Length > 0 && IrTemp > curve.IrTemps[0];
-            bool direct = IsDirectCpuSource(CpuTempSource);
             bool canIdle = complete && !chassisWarm && direct;
-            cpuZeroRpmActive = canIdle && smoothCpu <= 45 && cpu <= 45;
-            gpuZeroRpmActive = canIdle && smoothGpu <= 45 && gpu <= 45;
+            cpuZeroRpmActive = canIdle && AutoIdleTemperature(cpu) && (QuietAuto || smoothCpu <= 45);
+            gpuZeroRpmActive = canIdle && AutoIdleTemperature(gpu) && (QuietAuto || smoothGpu <= 45);
             if (linked) {
                 target[0] = target[1] = Math.Max(target[0], target[1]);
                 cpuZeroRpmActive = gpuZeroRpmActive = cpuZeroRpmActive && gpuZeroRpmActive;

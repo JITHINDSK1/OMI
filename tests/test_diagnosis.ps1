@@ -55,6 +55,22 @@ try {
     for($i=0;$i -lt 50 -and $engine.Light.GetBacklight() -eq 0;$i++){Start-Sleep -Milliseconds 50}
     if($engine.Light.GetBacklight() -ne 228 -or [Ohman.Engine]::JoinColors($engine.Light.GetColors()) -ne [Ohman.Engine]::JoinColors($engine.LightColors)){throw 'Apply click failed to restore keyboard'}
     'WPF keyboard Apply button restored simulated device colors and backlight.'
+    $engine.Board="8D26"
+    $engine.Model="OMEN Gaming Laptop 16-ap0xxx"
+    $settings.ModeIndex=3
+    $settings.Fan=[Ohman.FanMode]::Manual
+    $stopButton=$owner.Content.FindName("FanPresetsHost").Child.Child.Children[1].Children[0]
+    foreach($attempt in 1..2){
+        $settings.Fan1=33
+        $settings.Fan2=33
+        $click=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
+        $click.RoutedEvent=[Windows.UIElement]::MouseLeftButtonUpEvent
+        $stopButton.RaiseEvent($click)
+        for($i=0;$i -lt 50 -and $settings.Fan1 -ne 0;$i++){Start-Sleep -Milliseconds 50}
+        if($settings.Fan1 -ne 0 -or $settings.Fan2 -ne 0){throw "Fan Stop selection failed ($attempt)"}
+        if($engine.AutoLevel1 -eq 0 -or $engine.AutoLevel2 -eq 0){throw "Fan Stop ignored missing sensors"}
+    }
+    'WPF repeated Fan Stop selection with missing sensors passed.'
     $timer.Start()
     $owner.GetType().GetMethod('ShowDiagnosis',$flags).Invoke($owner,$null)
     if(!$script:passed){throw 'Diagnostic preview did not become ready.'}

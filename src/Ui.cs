@@ -749,6 +749,7 @@ namespace Ohman {
             fanDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
             fanDebounce.Tick += delegate {
                 fanDebounce.Stop();
+                if (E.EffectiveFan != FanMode.Manual) return;
                 int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value;
                 if ((f1 > 48 || f2 > 48) && !ConfirmExtremeFan("Manual fan >4800 RPM")) {
                     f1 = Math.Min(48, f1); f2 = Math.Min(48, f2);
@@ -775,7 +776,7 @@ namespace Ohman {
             slFan2.ValueChanged += fanSlid;
             var presetNames = new[] { "Fan Stop", "Low", "Medium", "High", "Maximum", "6200 RPM" };
             var presetLvls = new object[] { 0, 1, 18, 23, 48, 62 };
-            fanPresetsSeg = new Seg(presetNames, null, presetLvls, Seg.Kind.Compact);
+            fanPresetsSeg = new Seg(presetNames, null, presetLvls, Seg.Kind.Compact, 0);
             F<Border>("FanPresetsHost").Child = fanPresetsSeg;
             fanPresetsSeg.Picked += delegate(int i) {
                 if (onBattery && !E.IsEme) {
@@ -788,8 +789,11 @@ namespace Ohman {
                     if (slFan1 != null) slFan1.Maximum = (lvl == 62) ? 62 : 57;
                     if (slFan2 != null) slFan2.Maximum = (lvl == 62) ? 62 : 57;
                 }
-                if (lvl == 0 && !double.IsNaN(E.CpuTemp) && E.CpuTemp > 65) {
-                    ShowToast("CPU is " + (int)E.CpuTemp + "°C - Fan stop not recommended while warm", true);
+                if (lvl == 0) {
+                    // A preset click must also work when the sliders already read zero.
+                    fanDebounce.Stop();
+                    Bg(delegate { E.SetFan(FanMode.Manual, 0, 0, false); });
+                    return;
                 }
                 slFan1.Value = lvl;
                 slFan2.Value = lvl;
@@ -1871,6 +1875,12 @@ namespace Ohman {
             btnFanAction.Visibility = link ? Visibility.Visible : Visibility.Collapsed;
             txtFanRight.Visibility = link ? Visibility.Collapsed : Visibility.Visible;
             btnFanAction.Text = S.Fan == FanMode.Auto ? "Edit as curve" : "Reset curve";
+            string stopStatus = E.FanStopStatus();
+            if (stopStatus.Length > 0) {
+                txtFanApplied.Text = stopStatus;
+                txtFanRight.Visibility = Visibility.Collapsed;
+                return;
+            }
             if (S.Fan == FanMode.Max) {
                 txtFanApplied.Text = "Loud" + (ShowChassis(lastBiosTemp) ? " · ambient " + lastBiosTemp + "°" : "");
                 txtFanRight.Text = "Ctrl+Alt+M toggles";
