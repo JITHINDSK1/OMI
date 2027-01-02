@@ -12,6 +12,84 @@ using System.Threading;
 
 namespace Ohman {
 
+    // The editor and the effect worker parse separate snapshots. Only the
+    // compact string crosses threads, never a mutable list of colours.
+    internal sealed class LightLayer {
+        internal const int MaxLayers = 8, MaxColors = 24;
+        internal const string Default = "2:3:100:0::FF3030,FF8000,FFCC00,80FF00,00FF66,00FFCC,00CCFF,0070FF,6633FF,AA33FF,FF00CC,FF0066";
+        internal int Effect = 2, Speed = 3, Strength = 100;
+        internal bool Reverse, Fade, Muted;
+        internal int[] Zones;
+        internal readonly List<Rgb> Colors = new List<Rgb>();
+        internal readonly List<bool> Enabled = new List<bool>();
+        readonly List<Rgb> active = new List<Rgb>();
+        internal static List<LightLayer> Read(string data, int count) {
+            var result = new List<LightLayer>();
+            foreach (string item in (data ?? "").Split('|')) {
+                if (result.Count == MaxLayers) break;
+                var p = item.Split(':');
+                int effect, speed, strength, flags;
+                if (p.Length != 6 || !int.TryParse(p[0], out effect) || effect < 0 || effect > 3 ||
+                    !int.TryParse(p[1], out speed) || speed < 1 || speed > 5 ||
+                    !int.TryParse(p[2], out strength) || strength < 1 || strength > 100 ||
+                    !int.TryParse(p[3], out flags)) continue;
+                var layer = new LightLayer { Effect = effect, Speed = speed, Strength = strength,
+                    Reverse = (flags & 1) != 0, Fade = (flags & 2) != 0, Muted = (flags & 4) != 0,
+                    Zones = Engine.ParseZoneIndices(p[4], count) };
+                if (p[4].Length > 0 && layer.Zones == null)
+                    layer.Zones = new int[0]; // a missing zone must never expand to all lamps
+                foreach (string token in p[5].Split(',')) {
+                    Rgb c;
+                    if (!Rgb.TryParse(token.TrimStart('!'), out c)) continue;
+                    bool enabled = token[0] != '!';
+                    layer.Colors.Add(c);
+                    layer.Enabled.Add(enabled);
+                    if (enabled) layer.active.Add(c);
+                    if (layer.Colors.Count == MaxColors) break;
+                }
+                if (layer.active.Count > 0) result.Add(layer);
+            }
+            return result.Count > 0 ? result : Read(Default, count);
+        }
+        internal static string Write(List<LightLayer> layers, int count) {
+            var s = new StringBuilder();
+            foreach (var l in layers) {
+                if (s.Length > 0) s.Append('|');
+                s.Append(l.Effect).Append(':').Append(l.Speed).Append(':').Append(l.Strength).Append(':')
+                    .Append((l.Reverse ? 1 : 0) | (l.Fade ? 2 : 0) | (l.Muted ? 4 : 0)).Append(':')
+                    .Append(l.Zones != null && l.Zones.Length == 0 ? "-" : Engine.FormatZoneIndices(l.Zones, count)).Append(':');
+                for (int i = 0; i < l.Colors.Count; i++) {
+                    if (i > 0) s.Append(',');
+                    if (!l.Enabled[i]) s.Append('!');
+                    s.Append(l.Colors[i].Hex);
+                }
+            }
+            return s.ToString();
+        }
+        static Rgb Mix(Rgb a, Rgb b, double t) {
+            return new Rgb((byte)Math.Round(a.R + (b.R-a.R)*t), (byte)Math.Round(a.G + (b.G-a.G)*t), (byte)Math.Round(a.B + (b.B-a.B)*t));
+        }
+        internal bool Animated { get { return !Muted && (Zones == null || Zones.Length > 0) &&
+            (Effect == 1 || (Effect != 0 && active.Count > 1)); } }
+        internal void Draw(Rgb[] frame, double phase) {
+            if (Muted) return;
+            int n = Zones == null ? frame.Length : Zones.Length;
+            double time = phase * Engine.SpeedFactor(Speed) / 2.4;
+            for (int k = 0; k < n; k++) {
+                int i = Zones == null ? k : Zones[k];
+                double t = Effect == 0 ? 0 : time + (Effect == 3 ? k * (double)active.Count / n : 0);
+                int step = (int)Math.Floor(t);
+                double part = t - step;
+                int a = step % active.Count, b = (a+1) % active.Count;
+                if (Reverse) { a = active.Count-1-a; b = active.Count-1-b; }
+                Rgb color = Fade ? Mix(active[a], active[b], part) : active[a];
+                if (Effect == 1) color = color.Scale(0.15 + 0.85 * Math.Pow(Math.Sin(Math.PI * part), 2));
+                frame[i] = Strength == 100 ? color : Mix(frame[i], color, Strength / 100.0);
+            }
+        }
+    }
+
+
     public enum FanMode { Auto = 0, Max = 1, Manual = 2, Custom = 3, Turbo6200 = 4 }   // Custom = the user's own curve, per mode
     public enum KeyAction { Cycle = 0, Show = 1, MaxFan = 2, Off = 3 }
     public enum GpuLevel { Base = 0, Boost = 1, Max = 2 }   // {cTGP,PPAB} = {0,0} / {0,1} / {1,1} — the three payloads OGH sends
@@ -109,7 +187,8 @@ namespace Ohman {
         public int Light = -1;                      // keyboard: 0 off, 1 Ohman's colours, 2 Windows Dynamic Lighting; -1 = not chosen yet
         public string LightColors = "";             // zone colours RRGGBB,RRGGBB,... (seeded from the firmware on first run)
         public int LightLevel = 100;                // brightness 0..200 (101..200 = LED overdrive boost via RGB channel push)
-        public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave, 4 screen (software effects, ~8 frames/s)
+        public string LightLayers = LightLayer.Default;
+        public int LightEffect = 0;                 // 0 static, 1 breathe, 2 cycle, 3 wave, 4 screen, 5 custom (software effects, ~8 frames/s)
         public int LightSpeed = 3;                  // 1..5
         public string LightEffectZones = "";        // CSV of 0-based zone/lamp indices participating in effects; "" = all
         public bool DiskLogging, ReduceAnimationsAt60;
@@ -252,7 +331,11 @@ namespace Ohman {
                         case "Light": if (TryInt(v, out n)) s.Light = Math.Max(-1, Math.Min(2, n)); break;
                         case "LightColors": s.LightColors = v; break;
                         case "LightLevel": if (TryInt(v, out n)) s.LightLevel = Math.Max(0, Math.Min(200, n)); break;
-                        case "LightEffect": if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(4, n)); break;
+                        case "LightLayers": s.LightLayers = v; break;
+                        case "LightEffect":
+                            if (v == "Custom") s.LightEffect = 5;
+                            else if (TryInt(v, out n)) s.LightEffect = Math.Max(0, Math.Min(5, n));
+                            break;
                         case "LightSpeed": if (TryInt(v, out n)) s.LightSpeed = Math.Max(1, Math.Min(5, n)); break;
                         case "LightEffectZones": s.LightEffectZones = v; break;
                         case "DiskLogging": if (bool.TryParse(v, out b)) DiskLogging = b; break;
@@ -321,7 +404,9 @@ namespace Ohman {
                 sb.AppendLine("Light=" + Light);
                 sb.AppendLine("LightColors=" + LightColors);
                 sb.AppendLine("LightLevel=" + LightLevel);
-                sb.AppendLine("LightEffect=" + LightEffect);
+                // Older builds clamp numeric 5 to Screen Sync. A named mode falls back to Static.
+                sb.AppendLine("LightEffect=" + (LightEffect == 5 ? "Custom" : LightEffect.ToString(CultureInfo.InvariantCulture)));
+                sb.AppendLine("LightLayers=" + LightLayers);
                 sb.AppendLine("LightSpeed=" + LightSpeed);
                 sb.AppendLine("LightEffectZones=" + LightEffectZones);
                 sb.AppendLine("DiskLogging=" + DiskLogging);
@@ -2322,8 +2407,27 @@ namespace Ohman {
         }
         Rgb[] Scaled(Rgb[] c) { return ScaledAt(c, S.LightLevel); }
 
+        bool KeyboardAnimating {
+            get {
+                if (Light == null || S.Light != 1 || S.LightEffect == 0) return false;
+                if (S.LightEffect != 5 || layers == null) return true;
+                foreach (var layer in layers) if (layer.Animated) return true;
+                return false;
+            }
+        }
+        internal volatile Rgb[] LastCustomFrame;
+        void SendCustomFrame() {
+            var frame = new Rgb[LightColors.Length];
+            DrawLayers(LightColors, frame, fxPhase);
+            var scaled = Scaled(frame);
+            Light.SetColors(scaled);
+            LastCustomFrame = scaled;
+            if (fxScaled.Length == scaled.Length) Array.Copy(scaled, fxScaled, scaled.Length);
+            var cb = FrameChanged;
+            if (cb != null) cb(scaled);
+        }
         void SyncEffectTimer() {
-            bool need = (Light != null && S.Light == 1 && S.LightEffect != 0)
+            bool need = KeyboardAnimating
                      || (LightBar != null && S.BarLight == 1 && S.BarEffect != 0);
             if (need) StartEffect(); else StopEffect();
         }
@@ -2338,7 +2442,8 @@ namespace Ohman {
             }
             if (!Hw.IsDemo && WinLighting.Present && WinLighting.HasControl) { S.TookWinLighting = true; S.Save(); WinLighting.SetControl(false); }
             bool sent = TryLight(delegate {
-                if (S.Light == 1) Light.SetColors(Scaled(LightColors));
+                if (S.Light == 1 && S.LightEffect == 5) SendCustomFrame();
+                else if (S.Light == 1) Light.SetColors(Scaled(LightColors));
                 Light.SetBacklight(S.Light == 1, 100);
             }, "Keyboard lighting");
             SyncEffectTimer();
@@ -2382,10 +2487,10 @@ namespace Ohman {
 
         public void SetLight(int mode, int effect, bool announce) {
             S.Light = Math.Max(0, Math.Min(2, mode));
-            S.LightEffect = Math.Max(0, Math.Min(4, effect));
+            S.LightEffect = Math.Max(0, Math.Min(5, effect));
             S.Save();
             lock (applySync) ApplyLightCore();
-            if (announce) Say(S.Light == 2 ? "Keyboard: Windows Dynamic Lighting" : S.Light == 0 ? "Keyboard off" : new[] { "Keyboard static", "Keyboard breathe", "Keyboard cycle", "Keyboard wave", "Keyboard screen sync" }[S.LightEffect]);
+            if (announce) Say(S.Light == 2 ? "Keyboard: Windows Dynamic Lighting" : S.Light == 0 ? "Keyboard off" : new[] { "Keyboard static", "Keyboard breathe", "Keyboard cycle", "Keyboard wave", "Keyboard screen sync", "Keyboard custom" }[S.LightEffect]);
             Changed();
         }
         /// <summary>zones = null: every zone.</summary>
@@ -2398,14 +2503,16 @@ namespace Ohman {
             lock (applySync) ApplyLightCore();
             Changed();
         }
-        public static double SpeedFactor(int speed) { return new[] { 0.35, 0.6, 1.0, 1.6, 2.4 }[Math.Max(0, Math.Min(4, speed - 1))]; }
+        static readonly double[] speedFactors = { 0.35, 0.6, 1.0, 1.6, 2.4 };
+        public static double SpeedFactor(int speed) { return speedFactors[Math.Max(0, Math.Min(4, speed - 1))]; }
         public void SetLightSpeed(int speed) { S.LightSpeed = Math.Max(1, Math.Min(5, speed)); S.Save(); Changed(); }
         public void SetLightLevel(int level) {
             S.LightLevel = Math.Max(0, Math.Min(200, level));
             S.Save();
             lock (applySync) {
                 if (S.Light == 1 && Light != null) {
-                    if (S.LightEffect == 0) TryLight(delegate { Light.SetColors(Scaled(LightColors)); }, "Keyboard brightness");
+                    if (S.LightEffect == 5) TryLight(SendCustomFrame, "Custom brightness");
+                    else if (S.LightEffect == 0) TryLight(delegate { Light.SetColors(Scaled(LightColors)); }, "Keyboard brightness");
                     if (S.LightLevel > 100 && Light is BiosLighting) TryLight(delegate { Light.SetBacklight(true, 100); }, "Keyboard backlight");
                 }
             }
@@ -2448,8 +2555,15 @@ namespace Ohman {
         }
         public void SyncBarWithKeyboard() {
             if (LightBar == null || LightColors == null || LightColors.Length == 0) return;
-            SetBarColorsList(JoinColors(LightColors));
-            SetBarLight(S.Light >= 0 ? S.Light : 1, S.LightEffect, false);
+            // Custom layers use keyboard lamp IDs. Copy a static snapshot to
+            // the bar instead of clamping effect 5 to Screen Sync (4).
+            var source = LightColors;
+            if (S.LightEffect == 5) {
+                source = new Rgb[LightColors.Length];
+                lock (applySync) DrawLayers(LightColors, source, fxPhase);
+            }
+            SetBarColorsList(JoinColors(source));
+            SetBarLight(S.Light >= 0 ? S.Light : 1, S.LightEffect == 5 ? 0 : S.LightEffect, false);
         }
         public void SetBarSpeed(int speed) { S.BarSpeed = Math.Max(1, Math.Min(5, speed)); S.Save(); Changed(); }
         public void SetBarLevel(int level) {
@@ -2504,6 +2618,19 @@ namespace Ohman {
             }
             return screenSampler.SampleRegion(1, 14, 1, 7);
         }
+        string cachedLayers;
+        int layerZones;
+        List<LightLayer> layers;
+        void DrawLayers(Rgb[] colors, Rgb[] frame, double phase) {
+            string source = S.LightLayers;
+            if (layers == null || cachedLayers != source || layerZones != frame.Length) {
+                layers = LightLayer.Read(source, frame.Length);
+                cachedLayers = source;
+                layerZones = frame.Length;
+            }
+            Array.Copy(colors, frame, frame.Length);
+            foreach (var layer in layers) layer.Draw(frame, phase);
+        }
         void StepDeviceEffect(ILighting dev, Rgb[] baseCols, int effect, int speed, int level, bool[] activeMask, int activeCount, bool isBar, bool screenOk, ref double phase, ref Rgb[] frameBuf, ref Rgb[] scaledBuf, ref int failures, Action<Rgb[]> cb, string tag) {
             if (dev == null || baseCols == null || baseCols.Length == 0) return;
             int len = baseCols.Length;
@@ -2514,9 +2641,12 @@ namespace Ohman {
             bool filtered = activeMask != null && activeMask.Length == len && activeCount > 0 && activeCount < len;
             int waveTotal = filtered ? activeCount : len;
             int wavePos = 0;
+            bool changed = effect != 5 || failures > 0;
+            if (effect == 5) DrawLayers(baseCols, frameBuf, phase);
             for (int i = 0; i < len; i++) {
                 Rgb col;
-                if (filtered && !activeMask[i]) {
+                if (effect == 5) col = frameBuf[i];
+                else if (filtered && !activeMask[i]) {
                     col = baseCols[i];
                 } else if (effect == 4) {
                     if (screenOk) {
@@ -2532,17 +2662,20 @@ namespace Ohman {
                     wavePos++;
                 }
                 frameBuf[i] = col;
-                scaledBuf[i] = col.Boost(f);
+                Rgb next = col.Boost(f);
+                if (!changed && (next.R != scaledBuf[i].R || next.G != scaledBuf[i].G || next.B != scaledBuf[i].B)) changed = true;
+                scaledBuf[i] = next;
             }
+            if (!changed) return;
             try { dev.SetColors(scaledBuf); failures = 0; if (cb != null) cb(scaledBuf); }
             catch (Exception ex) { if (++failures >= 5) { Log.Write(tag + " effect stopped: " + ex.Message); } }
         }
         void EffectTick() {
-            bool kbdOn = Light != null && S.Light == 1 && S.LightEffect != 0;
-            bool barOn = LightBar != null && S.BarLight == 1 && S.BarEffect != 0;
-            if (!kbdOn && !barOn) return;
             if (!Monitor.TryEnter(applySync, 50)) return;
             try {
+                bool kbdOn = KeyboardAnimating;
+                bool barOn = LightBar != null && S.BarLight == 1 && S.BarEffect != 0;
+                if (!kbdOn && !barOn) { StopEffect(); return; }
                 bool needScreen = (kbdOn && S.LightEffect == 4 && fxFailures < 5) || (barOn && S.BarEffect == 4 && barFailures < 5);
                 bool screenOk = false;
                 if (needScreen) {

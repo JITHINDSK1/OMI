@@ -1,6 +1,8 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **Stable · [OMI v3.0.2](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.2)** · [Fan control, sensor requirements and rollback](docs/changes-v3.0.2.md) · [Verification](ARCHITECTURE_AUDIT.md)
+> **Stable · [OMI v3.1.0](https://github.com/JITHINDSK1/OMI/releases/tag/v3.1.0)** · [Release notes and rollback](docs/changes-v3.1.0.md) · [Verification](ARCHITECTURE_AUDIT.md)
+
+> **New in 3.1.0** · Open **Keyboard → Custom** to layer effects, choose palettes and control which zones participate. Save the full mix as a lighting preset.
 
 > **New in 3.0.2** · Fan startup waits for feedback. OMEN Quiet and Fan Stop explain sensor blocks. Battery transitions restore cooling when Manual is unavailable. Firmware determines actual RPM.
 
@@ -123,6 +125,15 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Custom Mapping**: Click "Detect Key" and press any key on your keyboard, or click the desired key on the visual keyboard layout.
 
 ### 5. Custom Lighting (Keyboard & Light Bar)
+
+**Keyboard → Custom** combines up to eight layers on supported RGB keyboards. Each layer holds up to 24 ordered swatches. The keyboard map follows the lamp or zone layout reported by the device.
+
+1. Choose **Cycle**. Pick a swatch, choose **Only this**, then edit it with the picker or hex field. Use **+ Color** to add another swatch. **Exclude color** skips a swatch without deleting it. **Steps** uses the enabled colors in order. **Fade** blends between them.
+2. Select keys on the map (Ctrl-click to extend), then choose **Only selected**. Use **+ Add**, **- Exclude** or **All zones** to change the active layer's coverage.
+3. Select another zone and choose **+ Layer**. Try **Breathe** on WASD over a blue and purple cycle. Later layers cover earlier ones. Reduce **Mix** to show both, or use **Earlier**, **Later** and **Mute**. **Rate** changes one layer while the main speed and brightness sliders affect the whole mix.
+4. Edits apply automatically. **Save Current** stores the entire mix as a keyboard lighting preset. Syncing the light bar copies a single frame. White-only and Windows-only keyboards cannot run Custom.
+
+
 - **Keyboard Tab**: Choose between **Key**, **Row**, **Zone**, or **All** granularities across **Static**, **Breathe**, **Cycle**, **Wave**, **Screen** (real-time 16×9 GDI desktop/game colour matching), or **Windows Dynamic Lighting** modes, assign hex colors per key/zone, push brightness up to **200% LED Overdrive** (`Rgb.Boost` peak + gamma + sub-LED luminance push), and save/delete custom presets.
 - **Selective Effect Zones & LEDs**: Keep key/zone and Light Bar LED selectors active in **Breathe**, **Cycle**, **Wave**, and **Screen** — use **Only selected**, **+ Add**, **- Exclude**, or **All zones / All LEDs** (persisted via `LightEffectZones`, `BarEffectZones`, and presets' `EffectZones`) to animate or screen-sync specific zones/keys/LEDs while excluded regions hold their static base color.
 - **Light Bar Tab (OMEN MAX / HID LampArray)**: Dedicated `Keyboard | Light Bar | Remap Keys` sub-tab for chassis light bars (`All | Left | Center | Right | LED`) with selective effect-LED masking, 9 built-in presets, custom gradient stops, savable user presets, sync-with-keyboard, and Windows Dynamic Lighting handoff.

@@ -183,6 +183,44 @@ namespace Ohman {
             Console.WriteLine("Diagnosis privacy, freshness, fan feedback and battery checks passed.");
         }
 
+        static void TestCustomLighting() {
+            const string mix = "2:3:100:0:0,2:FF0000,!00FF00,0000FF|0:3:50:0:2:FFFFFF";
+            var layers = LightLayer.Read(mix, 4);
+            Check(LightLayer.Write(layers, 4) == mix, "Layer order or disabled colors lost");
+            var frame = new Rgb[4];
+            for (int n = 0; n < 100; n++) {
+                foreach (var l in layers) l.Draw(frame, n * .12);
+                Check(frame[0].Hex == "FF0000" || frame[0].Hex == "0000FF", "Unexpected cycle color");
+                Check(frame[1].Hex == "000000" && frame[3].Hex == "000000", "Layer leaked to an excluded zone");
+                Check(frame[2].G == 128 && frame[2].R >= 128 && frame[2].B >= 128, "Bad layer mix");
+            }
+            layers[0].Draw(frame, 2.5);
+            Check(frame[0].Hex == "0000FF", "Cycle did not skip disabled green");
+            layers[0].Reverse = true;
+            layers[0].Draw(frame, 0);
+            Check(frame[0].Hex == "0000FF", "Reverse order");
+            layers[0].Fade = true;
+            layers[0].Draw(frame, 1.2);
+            Check(frame[0].Hex == "800080", "Fade midpoint");
+            layers[0].Muted = true;
+            layers[0].Draw(frame, 0);
+            Check(frame[0].Hex == "800080", "Muted layer changed colors");
+            LightLayer.Read("3:3:100:0:0,2:FF0000,0000FF", 4)[0].Draw(frame, 0);
+            Check(frame[0].Hex == "FF0000" && frame[2].Hex == "0000FF", "Wave ignored active zones");
+            Check(LightLayer.Read("invalid",4).Count == 1, "Malformed layer recovery");
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
+                e.Light = new DemoLighting(); e.LightColors = e.Light.GetColors();
+                e.LightBar = new DemoLightBar(); e.BarColors = e.LightBar.GetColors();
+                e.S.LightLayers = "0:3:100:0:1:123456"; e.S.LightLevel = 100;
+                e.SetLight(1, 5, false);
+                Check(e.Light.GetColors()[1].Hex == "123456" && e.Light.GetColors()[0].Hex == e.LightColors[0].Hex, "Custom apply");
+                Check(typeof(Engine).GetField("fx", Hidden).GetValue(e) == null, "Solid mix started timer");
+                e.SyncBarWithKeyboard();
+                Check(e.S.BarEffect == 0, "Custom sync started screen capture");
+            }
+            Console.WriteLine("Custom palettes, zones, layers, transitions, timer and bar sync passed.");
+        }
+
         static void TestKeyboardApply() {
             using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
                 e.Light = new DemoLighting();
@@ -458,6 +496,7 @@ namespace Ohman {
             TestOmenFanStop();
             TestVictusBatteryTransition();
             TestAnimations();
+            TestCustomLighting();
             TestKeyboardApply();
             TestDiagnosis();
             TestSensorInputs();

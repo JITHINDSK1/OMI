@@ -375,6 +375,7 @@ namespace Ohman {
         public int Level = 100;       // 0..100
         public string Colors = "";    // RRGGBB,RRGGBB,...
         public string PerKeyColors = "";
+        public string Layers = "";
         public string EffectZones = ""; // CSV of 0-based active zone/segment indices for effects; "" = all
         public bool IsBuiltIn;
         public string PreviewHex = "#00E5FF";
@@ -389,6 +390,7 @@ namespace Ohman {
                 Level = Level,
                 Colors = Colors,
                 PerKeyColors = PerKeyColors,
+                Layers = Layers,
                 EffectZones = EffectZones,
                 IsBuiltIn = false,
                 PreviewHex = PreviewHex
@@ -505,11 +507,12 @@ namespace Ohman {
                     sb.AppendLine("    \"Id\": \"" + EscapeJson(p.Id) + "\",");
                     sb.AppendLine("    \"Name\": \"" + EscapeJson(p.Name) + "\",");
                     sb.AppendLine("    \"Mode\": " + p.Mode + ",");
-                    sb.AppendLine("    \"Effect\": " + p.Effect + ",");
+                    sb.AppendLine("    \"Effect\": " + (p.Effect == 5 ? "\"Custom\"" : p.Effect.ToString(CultureInfo.InvariantCulture)) + ",");
                     sb.AppendLine("    \"Speed\": " + p.Speed + ",");
                     sb.AppendLine("    \"Level\": " + p.Level + ",");
                     sb.AppendLine("    \"Colors\": \"" + EscapeJson(p.Colors) + "\",");
                     sb.AppendLine("    \"PerKeyColors\": \"" + EscapeJson(p.PerKeyColors) + "\",");
+                    sb.AppendLine("    \"Layers\": \"" + EscapeJson(p.Layers) + "\",");
                     sb.AppendLine("    \"EffectZones\": \"" + EscapeJson(p.EffectZones) + "\",");
                     sb.AppendLine("    \"PreviewHex\": \"" + EscapeJson(p.PreviewHex) + "\"");
                     sb.Append("  }");
@@ -533,7 +536,7 @@ namespace Ohman {
                 } else if (l.StartsWith("}") || l.StartsWith("},")) {
                     if (cur != null && !string.IsNullOrEmpty(cur.Name)) {
                         cur.Mode = Math.Max(0, Math.Min(2, cur.Mode));
-                        cur.Effect = Math.Max(0, Math.Min(4, cur.Effect));
+                        cur.Effect = Math.Max(0, Math.Min(5, cur.Effect));
                         cur.Speed = Math.Max(1, Math.Min(5, cur.Speed));
                         cur.Level = Math.Max(0, Math.Min(200, cur.Level));
                         list.Add(cur);
@@ -543,11 +546,17 @@ namespace Ohman {
                     if (l.StartsWith("\"Id\":", StringComparison.OrdinalIgnoreCase)) cur.Id = GetJsonVal(l);
                     else if (l.StartsWith("\"Name\":", StringComparison.OrdinalIgnoreCase)) cur.Name = GetJsonVal(l);
                     else if (l.StartsWith("\"Mode\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Mode = v; }
-                    else if (l.StartsWith("\"Effect\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Effect = v; }
+                    else if (l.StartsWith("\"Effect\":", StringComparison.OrdinalIgnoreCase)) {
+                        string effect = GetJsonVal(l);
+                        int v;
+                        if (effect == "Custom") cur.Effect = 5;
+                        else if (int.TryParse(effect, out v)) cur.Effect = v;
+                    }
                     else if (l.StartsWith("\"Speed\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Speed = v; }
                     else if (l.StartsWith("\"Level\":", StringComparison.OrdinalIgnoreCase)) { int v; if (int.TryParse(GetJsonVal(l), out v)) cur.Level = v; }
                     else if (l.StartsWith("\"Colors\":", StringComparison.OrdinalIgnoreCase)) cur.Colors = GetJsonVal(l);
                     else if (l.StartsWith("\"PerKeyColors\":", StringComparison.OrdinalIgnoreCase)) cur.PerKeyColors = GetJsonVal(l);
+                    else if (l.StartsWith("\"Layers\":", StringComparison.OrdinalIgnoreCase)) cur.Layers = GetJsonVal(l);
                     else if (l.StartsWith("\"EffectZones\":", StringComparison.OrdinalIgnoreCase)) cur.EffectZones = GetJsonVal(l);
                     else if (l.StartsWith("\"PreviewHex\":", StringComparison.OrdinalIgnoreCase)) cur.PreviewHex = GetJsonVal(l);
                 }

@@ -55,6 +55,43 @@ try {
     for($i=0;$i -lt 50 -and $engine.Light.GetBacklight() -eq 0;$i++){Start-Sleep -Milliseconds 50}
     if($engine.Light.GetBacklight() -ne 228 -or [Ohman.Engine]::JoinColors($engine.Light.GetColors()) -ne [Ohman.Engine]::JoinColors($engine.LightColors)){throw 'Apply click failed to restore keyboard'}
     'WPF keyboard Apply button restored simulated device colors and backlight.'
+    function Select-LightingMode([int]$index) {
+        $mode=$owner.Content.FindName('KbdModeHost').Child.Children[0].Children[$index]
+        $ev=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
+        $ev.RoutedEvent=[Windows.UIElement]::MouseLeftButtonUpEvent
+        $mode.RaiseEvent($ev)
+    }
+    function Invoke-LayerButton($panel,$label) {
+        $control=$owner.Content.FindName($panel).Children | Where-Object { $_.Content -eq $label } | Select-Object -First 1
+        if(!$control){throw "Missing layer control $label"}
+        $control.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+    }
+    $base=[Ohman.Engine]::JoinColors($engine.LightColors)
+    Select-LightingMode 7
+    if($settings.LightEffect -ne 5 -or $owner.Content.FindName('LayerPalette').Children.Count -ne 12){throw 'Custom editor missing'}
+    Invoke-LayerButton LayerColors 'Exclude color'
+    Invoke-LayerButton LayerColors '+ Color'
+    $owner.Content.FindName('TxtHex').Text='123456'
+    Invoke-LayerButton LayerTabs '+ Layer'
+    Invoke-LayerButton LayerOptions 'Wave'
+    $owner.GetType().GetMethod('ApplyKbdEffectMask',$flags).Invoke($owner,[object[]](,[int[]](1,3)))
+    if($settings.LightLayers -notmatch '!FF3030.*123456\|3:3:50:0:1,3:' -or [Ohman.Engine]::JoinColors($engine.LightColors) -ne $base){throw "Custom edits failed $($settings.LightLayers)"}
+    $owner.GetType().GetMethod('SaveCurrentAsPreset',$flags).Invoke($owner,$null)
+    $presets=[Ohman.LightPresetManager]::Load()
+    $preset=$presets[$presets.Count-1]
+    if($preset.Effect -ne 5 -or $preset.Layers -ne $settings.LightLayers){throw 'Layer preset round trip failed'}
+    $settings.NoPersist=$false
+    $settings.Save()
+    $loaded=[Ohman.Settings]::Load()
+    $settings.NoPersist=$true
+    if($loaded.LightEffect -ne 5 -or $loaded.LightLayers -ne $preset.Layers){throw 'Custom settings round trip failed'}
+    Invoke-LayerButton LayerColors 'Only this'
+    if($settings.LightLayers -notmatch '00DFFF,!AB52FF'){throw 'Only this did not filter the other swatch'}
+    Invoke-LayerButton LayerColors 'All colors'
+    if($settings.LightLayers -ne $preset.Layers){throw 'Restoring colors changed the layer'}
+    Select-LightingMode 1
+    if($owner.Content.FindName('LayerEditor').Visibility -ne 'Collapsed'){throw 'Layer editor visible outside Custom'}
+    'WPF Custom lighting, hex edits, layering, zone assignment and saved preset passed.'
     $engine.Board="8D26"
     $engine.Model="OMEN Gaming Laptop 16-ap0xxx"
     $settings.ModeIndex=3

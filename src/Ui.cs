@@ -1272,12 +1272,12 @@ namespace Ohman {
                 if (k != null) foreach (int i in Group(k)) kbdBig.Hover.Add(i);
                 kbdBig.Repaint();
             };
-            kbdModes = new LinkSeg(Choice.Light, 22, 13.5, 4, new[] { null, null, "Chosen zones pulse their colour", "Chosen zones cycle through the spectrum together", "Spectrum travels across active zones", "Samples live screen colours in real time", "Hand the keyboard to Windows Dynamic Lighting" });
+            kbdModes = new LinkSeg(new[] { "Off", "Static", "Breathe", "Cycle", "Wave", "Screen", "Windows", "Custom" }, 16, 13.5, 4, new[] { null, null, "Chosen zones pulse their colour", "Chosen zones cycle through the spectrum together", "Spectrum travels across active zones", "Samples live screen colours in real time", "Hand the keyboard to Windows Dynamic Lighting", "Layer effects with separate palettes and zones" });
             F<Border>("KbdModeHost").Child = kbdModes;
             if (E.Light.Inert)
                 for (int i = 1; i <= 5; i++) kbdModes.SetEnabled(i, false, "This keyboard offers no lighting interface OMI can drive; see the note below");
             kbdModes.Picked += delegate(int i) {
-                int m = Choice.LightMode(i), fx = Choice.LightEffect(i);
+                int m = Choice.LightMode(i), fx = i == 7 ? 5 : Choice.LightEffect(i);
                 E.S.Light = m;
                 E.S.LightEffect = fx;
                 ApplyEditorState();
@@ -1327,7 +1327,7 @@ namespace Ohman {
                 var lvBrush = v > 100 ? (Brush)Ui.WarnBrush : (Brush)FindResource("Hex");
                 txtLevel.Foreground = lvBrush;
                 txtLevel2.Foreground = lvBrush;
-                if (kbdBig != null) { kbdBig.Level = kbdMini.Level = v / 100.0; kbdBig.Repaint(); kbdMini.Repaint(); }   // the drawing dims/boosts with the slider
+                if (kbdBig != null) { kbdBig.Level = kbdMini.Level = CustomLighting ? 1 : v / 100.0; kbdBig.Repaint(); kbdMini.Repaint(); }   // the drawing dims/boosts with the slider
                 if (!was) { levelDebounce.Stop(); levelDebounce.Start(); }
             };
             slLevel.ValueChanged += level;
@@ -1347,7 +1347,7 @@ namespace Ohman {
             btnFxAddSel.MouseLeftButtonUp += delegate {
                 int[] sel = SelectedZones();
                 if (sel.Length == 0) { ShowToast("Click keys or zones on the keyboard map first", true); return; }
-                int[] curMask = E.GetLightEffectZones();
+                int[] curMask = EditorZones();
                 if (curMask == null) { ShowToast("All zones are already in this effect — use Only selected or - Exclude", false); return; }
                 ApplyKbdEffectMask(UnionIndices(curMask, sel));
             };
@@ -1355,7 +1355,7 @@ namespace Ohman {
                 int[] sel = SelectedZones();
                 if (sel.Length == 0) { ShowToast("Click keys or zones on the keyboard map first", true); return; }
                 int total = E.Light != null ? E.Light.Zones : 4;
-                int[] rem = ExcludeIndices(E.GetLightEffectZones(), sel, total);
+                int[] rem = ExcludeIndices(EditorZones(), sel, total);
                 if (rem.Length == 0) { ShowToast("At least one zone must stay active in the effect", true); return; }
                 ApplyKbdEffectMask(rem);
             };
@@ -1411,7 +1411,8 @@ namespace Ohman {
             string name = (txtPresetName != null ? txtPresetName.Text : "").Trim();
             if (string.IsNullOrEmpty(name)) name = "Preset " + (lightPresets.Count + 1);
             string primaryColor = "#00E5FF";
-            if (E.LightColors != null && E.LightColors.Length > 0) {
+            if (CustomLighting) primaryColor = "#" + CurrentLayer.Colors[colorIndex].Hex;
+            else if (E.LightColors != null && E.LightColors.Length > 0) {
                 primaryColor = "#" + E.LightColors[0].Hex;
             }
             var preset = new LightPreset {
@@ -1423,6 +1424,7 @@ namespace Ohman {
                 Level = E.S.LightLevel,
                 Colors = E.S.LightColors,
                 PerKeyColors = E.S.PerKeyColors,
+                Layers = E.S.LightEffect == 5 ? E.S.LightLayers : "",
                 EffectZones = E.S.LightEffectZones,
                 IsBuiltIn = false,
                 PreviewHex = primaryColor
@@ -1446,6 +1448,7 @@ namespace Ohman {
         void ApplyLightPreset(LightPreset p) {
             if (p == null) return;
             E.S.Light = p.Mode;
+            if (p.Effect == 5) E.S.LightLayers = string.IsNullOrEmpty(p.Layers) ? LightLayer.Default : p.Layers;
             E.S.LightEffect = p.Effect;
             E.S.LightSpeed = p.Speed;
             E.S.LightLevel = p.Level;
@@ -1507,7 +1510,7 @@ namespace Ohman {
                 E.SetLight(p.Mode, p.Effect, false);
                 E.SetLightLevel(p.Level);
                 E.SetLightSpeed(p.Speed);
-                if (p.Mode == 1 && E.Light != null && E.LightColors != null) {
+                if (p.Mode == 1 && p.Effect != 5 && E.Light != null && E.LightColors != null) {
                     for (int z = 0; z < E.LightColors.Length; z++) {
                         E.SetLightColor(new[] { z }, E.LightColors[z]);
                     }
@@ -1543,7 +1546,7 @@ namespace Ohman {
             stack.Children.Add(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(5.5), Background = dotBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
             stack.Children.Add(new TextBlock { Text = preset.Name, FontSize = 11.5, FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal, Foreground = isCurrent ? Brushes.White : PresetTextFg, VerticalAlignment = VerticalAlignment.Center });
             if (preset.Effect != 0 && preset.Mode == 1) {
-                string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : preset.Effect == 3 ? "Wave" : "Screen";
+                string fx = preset.Effect == 1 ? "Breathe" : preset.Effect == 2 ? "Cycle" : preset.Effect == 3 ? "Wave" : preset.Effect == 5 ? "Custom" : "Screen";
                 stack.Children.Add(new TextBlock { Text = " \u00b7 " + fx, FontSize = 10, Foreground = PresetTagFg, VerticalAlignment = VerticalAlignment.Center });
             } else if (preset.Mode == 0) {
                 stack.Children.Add(new TextBlock { Text = " \u00b7 Off", FontSize = 10, Foreground = PresetTagFg, VerticalAlignment = VerticalAlignment.Center });
@@ -1570,6 +1573,8 @@ namespace Ohman {
                 bool isCurrent = (E.S.Light == preset.Mode && E.S.LightEffect == preset.Effect);
                 if (preset.Mode == 1 && preset.Effect == 0 && !string.IsNullOrEmpty(preset.Colors) && !string.IsNullOrEmpty(E.S.LightColors)) {
                     isCurrent = isCurrent && string.Equals(preset.Colors, E.S.LightColors, StringComparison.OrdinalIgnoreCase);
+                } else if (preset.Mode == 1 && preset.Effect == 5) {
+                    isCurrent = isCurrent && preset.Layers == E.S.LightLayers && preset.Speed == E.S.LightSpeed && preset.Level == E.S.LightLevel;
                 } else if (preset.Mode == 1 && preset.Effect != 0) {
                     isCurrent = isCurrent && string.Equals(preset.EffectZones ?? "", E.S.LightEffectZones ?? "", StringComparison.OrdinalIgnoreCase);
                 }
@@ -1611,7 +1616,141 @@ namespace Ohman {
             txtKeySel.Text = n + (n == 1 ? " key selected" : " keys selected");
         }
         /// <summary>Paint the selection: the drawing and the swatch update at once, the firmware write is debounced.</summary>
+        List<LightLayer> editLayers;
+        int layerIndex, colorIndex;
+        string drawnLayers;
+        bool CustomLighting { get { return E.S.Light == 1 && E.S.LightEffect == 5 && editLayers != null; } }
+        LightLayer CurrentLayer { get { return editLayers[layerIndex]; } }
+        int[] EditorZones() { return CustomLighting ? CurrentLayer.Zones : E.GetLightEffectZones(); }
+        Button LayerButton(Panel row, string title, Action click, bool selected = false) {
+            var b = new Button { Style = (Style)FindResource("LayerButton"), Content = title,
+                Background = selected ? Ui.CardSurface : Ui.Sunken, BorderBrush = selected ? Ui.Accent : Ui.Line,
+                Foreground = selected ? Ui.TextHi : Ui.SegText };
+            b.Click += delegate { click(); };
+            row.Children.Add(b);
+            return b;
+        }
+        void EditLayer(bool save) {
+            if (save) {
+                E.S.LightLayers = LightLayer.Write(editLayers, E.Light.Zones);
+                colorDebounce.Stop();
+                colorDebounce.Start();
+                RenderLightPresets();
+            }
+            drawnLayers = null;
+            ApplyEditorState();
+        }
+        void MoveLayerColor(int delta) {
+            var l = CurrentLayer;
+            int dest = colorIndex + delta;
+            var c = l.Colors[colorIndex];
+            bool on = l.Enabled[colorIndex];
+            l.Colors.RemoveAt(colorIndex); l.Enabled.RemoveAt(colorIndex);
+            l.Colors.Insert(dest, c); l.Enabled.Insert(dest, on);
+            colorIndex = dest;
+            EditLayer(true);
+        }
+        void DrawLayerEditor(bool show) {
+            var host = F<StackPanel>("LayerEditor");
+            host.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) {
+                if (editLayers != null) { editLayers = null; drawnLayers = null; SyncPickerFromSelection(); }
+                return;
+            }
+            if (editLayers != null && drawnLayers == E.S.LightLayers) return;
+            drawnLayers = E.S.LightLayers;
+            if (editLayers == null && E.LastCustomFrame != null) {
+                kbdBig.SetColors(E.LastCustomFrame, false);
+                kbdMini.SetColors(E.LastCustomFrame, false);
+            }
+            editLayers = LightLayer.Read(drawnLayers, E.Light.Zones);
+            layerIndex = Math.Min(layerIndex, editLayers.Count - 1);
+            var l = CurrentLayer;
+            colorIndex = Math.Min(colorIndex, l.Colors.Count - 1);
+            var tabs = F<WrapPanel>("LayerTabs");
+            var opts = F<WrapPanel>("LayerOptions");
+            var palette = F<WrapPanel>("LayerPalette");
+            var colors = F<WrapPanel>("LayerColors");
+            tabs.Children.Clear(); opts.Children.Clear(); palette.Children.Clear(); colors.Children.Clear();
+            string[] names = { "Solid", "Breathe", "Cycle", "Wave" };
+            for (int i = 0; i < editLayers.Count; i++) {
+                int index = i;
+                var layer = editLayers[i];
+                LayerButton(tabs, (i+1) + " · " + names[layer.Effect] + (layer.Muted ? " (off)" : ""),
+                    delegate { layerIndex = index; colorIndex = 0; EditLayer(false); }, i == layerIndex)
+                    .ToolTip = layer.Zones != null && layer.Zones.Length == 0 ? "No matching zones" : FormatKbdMaskSummary(layer.Zones);
+            }
+            if (editLayers.Count < LightLayer.MaxLayers) {
+                LayerButton(tabs, "+ Layer", delegate {
+                    var next = LightLayer.Read("1:3:50:0::00DFFF,AB52FF", E.Light.Zones)[0];
+                    var sel = SelectedZones();
+                    if (sel.Length > 0 && sel.Length < E.Light.Zones) next.Zones = sel;
+                    editLayers.Add(next); layerIndex = editLayers.Count - 1; colorIndex = 0;
+                    EditLayer(true);
+                }).ToolTip = "Add a breathing layer on selected zones, or all zones if none are selected";
+            }
+            LayerButton(tabs, l.Muted ? "Enable" : "Mute", delegate { l.Muted = !l.Muted; EditLayer(true); });
+            if (layerIndex > 0) LayerButton(tabs, "Earlier", delegate { editLayers.RemoveAt(layerIndex); editLayers.Insert(--layerIndex, l); EditLayer(true); });
+            if (layerIndex+1 < editLayers.Count) LayerButton(tabs, "Later", delegate { editLayers.RemoveAt(layerIndex); editLayers.Insert(++layerIndex, l); EditLayer(true); });
+            if (editLayers.Count > 1) LayerButton(tabs, "Remove layer", delegate { editLayers.RemoveAt(layerIndex); colorIndex = 0; EditLayer(true); });
+            for (int i = 0; i < names.Length; i++) {
+                int effect = i;
+                LayerButton(opts, names[i], delegate { l.Effect = effect; EditLayer(true); }, i == l.Effect);
+            }
+            if (l.Effect != 0) {
+                LayerButton(opts, l.Fade ? "Fade" : "Steps", delegate { l.Fade = !l.Fade; EditLayer(true); }, l.Fade)
+                    .ToolTip = "Steps uses only enabled swatches. Fade blends between them.";
+                LayerButton(opts, l.Reverse ? "Reverse" : "Forward", delegate { l.Reverse = !l.Reverse; EditLayer(true); });
+                LayerButton(opts, "Rate " + l.Speed + "/5", delegate { l.Speed = l.Speed % 5 + 1; EditLayer(true); })
+                    .ToolTip = "Layer rate, multiplied by the main speed slider";
+            }
+            LayerButton(opts, "Mix " + l.Strength + "%", delegate { l.Strength = l.Strength == 100 ? 10 : Math.Min(100, l.Strength+10); EditLayer(true); })
+                .ToolTip = "Later layers blend over earlier ones. 100% replaces the underlying colour.";
+            for (int i = 0; i < l.Colors.Count; i++) {
+                int index = i;
+                var b = LayerButton(palette, "", delegate { colorIndex = index; EditLayer(false); }, i == colorIndex);
+                b.Padding = new Thickness(3);
+                b.ToolTip = "#" + l.Colors[i].Hex + (l.Enabled[i] ? "" : " · excluded");
+                b.Content = new Border { Background = Ui.Brush(l.Colors[i]), CornerRadius = new CornerRadius(4),
+                    Width = 24, Height = 21, Opacity = l.Enabled[i] ? 1 : 0.45,
+                    Child = l.Enabled[i] ? null : new TextBlock { Text = "×", Foreground = Brushes.White, Background = Ui.Sunken, TextAlignment = TextAlignment.Center } };
+            }
+            if (l.Colors.Count < LightLayer.MaxColors)
+                LayerButton(colors, "+ Color", delegate { l.Colors.Add(curColor); l.Enabled.Add(true); colorIndex = l.Colors.Count-1; EditLayer(true); });
+            LayerButton(colors, "Only this", delegate {
+                for (int i=0; i<l.Enabled.Count; i++) l.Enabled[i] = i == colorIndex;
+                EditLayer(true);
+            }).ToolTip = "Keep just this swatch enabled, then add or include more colors";
+            if (l.Enabled.Contains(false)) LayerButton(colors, "All colors", delegate {
+                for (int i=0; i<l.Enabled.Count; i++) l.Enabled[i] = true;
+                EditLayer(true);
+            });
+            LayerButton(colors, l.Enabled[colorIndex] ? "Exclude color" : "Include color", delegate {
+                if (l.Enabled[colorIndex] && l.Enabled.FindAll(x => x).Count == 1) { ShowToast("Keep one color enabled or mute the layer", true); return; }
+                l.Enabled[colorIndex] = !l.Enabled[colorIndex]; EditLayer(true);
+            });
+            if (colorIndex > 0) LayerButton(colors, "← Move", delegate { MoveLayerColor(-1); });
+            if (colorIndex+1 < l.Colors.Count) LayerButton(colors, "Move →", delegate { MoveLayerColor(1); });
+            if (l.Colors.Count > 1) LayerButton(colors, "Delete color", delegate {
+                l.Colors.RemoveAt(colorIndex); l.Enabled.RemoveAt(colorIndex);
+                if (!l.Enabled.Contains(true)) l.Enabled[0] = true;
+                EditLayer(true);
+            });
+            LayerButton(colors, "Spectrum", delegate {
+                var spectrum = LightLayer.Read(LightLayer.Default, E.Light.Zones)[0];
+                l.Colors.Clear(); l.Enabled.Clear(); l.Colors.AddRange(spectrum.Colors); l.Enabled.AddRange(spectrum.Enabled);
+                colorIndex = 0; EditLayer(true);
+            }).ToolTip = "Replace this palette with the 12 default colors";
+            F<TextBlock>("LayerHint").Text = "Edit the selected swatch above with the picker or hex field. " +
+                (l.Effect == 0 ? "Solid uses the first enabled color." : "Select keys on the map, then choose Only selected below.");
+            SyncPickerFromSelection();
+        }
         void Paint(Rgb c, bool fromHex) {
+            if (CustomLighting) {
+                CurrentLayer.Colors[colorIndex] = c;
+                EditLayer(true);
+                return;
+            }
             if (kbdBig.Selected.Count == 0) { foreach (var k in kbdBig.Keys) kbdBig.Selected.Add(k.Index); UpdateSelectionText(); }
             curColor = c;
             foreach (int idx in kbdBig.Selected) {
@@ -1647,6 +1786,7 @@ namespace Ohman {
         }
         /// <summary>True when the selection is one colour, so there is something to show in the field.</summary>
         bool OneColour() {
+            if (CustomLighting) return true;
             int[] z = SelectedZones();
             if (z.Length == 0) return false;
             for (int i = 1; i < z.Length; i++) {
@@ -1658,12 +1798,18 @@ namespace Ohman {
             return true;
         }
         void SyncPickerFromSelection() {
+            if (CustomLighting) { curColor = CurrentLayer.Colors[colorIndex]; SyncSwatch(false); return; }
             int[] z = SelectedZones();
             if (z.Length > 0 && E.LightColors.Length > z[0]) curColor = E.LightColors[z[0]];
             SyncSwatch(false);
         }
         void OnFrame(Rgb[] f) {
             if (kbdMini == null) return;
+            if (CustomLighting) {
+                kbdBig.SetColors(f, false);
+                kbdMini.SetColors(f, false);
+                return;
+            }
             if (cur == Page.Keyboard && IsVisible) kbdBig.SetColors(f, true);
             if (lightRow.IsMouseOver || miniNeedsFrame) { miniNeedsFrame = false; kbdMini.SetColors(f, true); }
         }
@@ -1694,7 +1840,9 @@ namespace Ohman {
             kbdModes.SetEnabled(3, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
             kbdModes.SetEnabled(4, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
             kbdModes.SetEnabled(5, !inert && !whiteOnly, whiteOnly ? "White-only backlight has no colour channels" : null);
-            kbdModes.Select(Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
+            kbdModes.SetEnabled(7, !inert && !whiteOnly, "Custom requires controllable RGB lighting");
+            DrawLayerEditor(lit && fx == 5 && !inert && !whiteOnly);
+            kbdModes.Select(lit && fx == 5 ? 7 : Choice.OfLight(m, fx), IsVisible && cur == Page.Keyboard);
             selectRow.Visibility = pick && !whiteOnly ? Visibility.Visible : Visibility.Collapsed;
             colorEditor.Visibility = pick ? Visibility.Visible : Visibility.Collapsed;
             hueBar.Visibility = shadeBar.Visibility = whiteOnly ? Visibility.Collapsed : Visibility.Visible;
@@ -1719,17 +1867,19 @@ namespace Ohman {
             kbdMini.Off = m == 0;
             kbdMini.WindowsOwned = m == 2;
             kbdMini.Smooth = effect;
-            kbdBig.Level = kbdMini.Level = S.LightLevel / 100.0;
-            int[] kMask = E.GetLightEffectZones();
+            kbdBig.Level = kbdMini.Level = CustomLighting ? 1 : S.LightLevel / 100.0;
+            int[] kMask = EditorZones();
             kbdBig.EffectZones.Clear();
             kbdMini.EffectZones.Clear();
-            if (kMask != null) foreach (int z in kMask) { kbdBig.EffectZones.Add(z); kbdMini.EffectZones.Add(z); }
+            if (CustomLighting) {
+                for (int z = 0; z < E.Light.Zones; z++) { kbdBig.EffectZones.Add(z); kbdMini.EffectZones.Add(z); }
+            } else if (kMask != null) foreach (int z in kMask) { kbdBig.EffectZones.Add(z); kbdMini.EffectZones.Add(z); }
             string kMaskText = FormatKbdMaskSummary(kMask);
             if (txtEffectZones != null) txtEffectZones.Text = kMaskText;
             if (btnFxAll != null) btnFxAll.Visibility = kMask != null ? Visibility.Visible : Visibility.Collapsed;
             if (!pick) { kbdBig.Selected.Clear(); kbdBig.Hover.Clear(); }
-            if (lit && effect && kMask != null) kbdBig.SetColors(E.LightColors, false);
-            string fxName = new[] { "static", "breathe", "cycle", "wave", "screen" }[Math.Max(0, Math.Min(4, fx))];
+            if (!CustomLighting && lit && effect && kMask != null) kbdBig.SetColors(E.LightColors, false);
+            string fxName = new[] { "static", "breathe", "cycle", "wave", "screen", "custom" }[Math.Max(0, Math.Min(5, fx))];
             txtKbdStatus.Text = inert && m != 2 ? "per-key · no interface we can drive" : m == 2 ? "windows lighting" : m == 0 ? "backlight off" : E.Light.Describe + " · " + fxName + (effect && kMask != null ? " · " + kMaskText.ToLowerInvariant() : "");
             UpdateSelectionText();
             miniNeedsFrame = true;
@@ -1741,6 +1891,7 @@ namespace Ohman {
             if (E.Light == null || kbdMini == null) return;
             var S = E.S;
             ApplyEditorState();
+
             if (!(S.Light == 1 && S.LightEffect != 0)) { kbdMini.SetColors(E.LightColors, false); kbdBig.SetColors(E.LightColors, false); }   // effects repaint from the engine's frames
             bool was = syncing;
             syncing = true;
@@ -1754,7 +1905,7 @@ namespace Ohman {
                 txtSpeed.Text = S.LightSpeed.ToString(CultureInfo.InvariantCulture);
             } finally { syncing = was; }
             if (cur != Page.Keyboard) SyncPickerFromSelection();
-            string fxName = new[] { "Static", "Breathe", "Cycle", "Wave", "Screen" }[Math.Max(0, Math.Min(4, S.LightEffect))];
+            string fxName = new[] { "Static", "Breathe", "Cycle", "Wave", "Screen", "Custom" }[Math.Max(0, Math.Min(5, S.LightEffect))];
             txtLightSub.Text = S.Light == 2 ? "Windows Dynamic Lighting" : S.Light == 0 ? "Off" : fxName + " · " + E.Light.Describe;
         }
 
@@ -2159,6 +2310,7 @@ namespace Ohman {
         }
         string FormatKbdMaskSummary(int[] mask) {
             if (mask == null) return "All zones";
+            if (mask.Length == 0) return "No matching zones";
             int total = E.Light != null ? E.Light.Zones : 4;
             if (total == 4) {
                 var names = new List<string>();
@@ -2169,6 +2321,11 @@ namespace Ohman {
         }
         void ApplyKbdEffectMask(int[] mask) {
             if (E.Light == null) return;
+            if (CustomLighting) {
+                CurrentLayer.Zones = mask != null && mask.Length == E.Light.Zones ? null : mask;
+                EditLayer(true);
+                return;
+            }
             E.S.LightEffectZones = Engine.FormatZoneIndices(mask, E.Light.Zones);
             ApplyEditorState();
             RenderLightPresets();
@@ -2265,6 +2422,8 @@ namespace Ohman {
                     Rgb first;
                     if (targetCols.Length > 0 && Rgb.TryParse(preset.Colors.Split(',')[0].Trim(), out first))
                         isCurrent = isCurrent && targetCols[0].R == first.R && targetCols[0].G == first.G && targetCols[0].B == first.B;
+                } else if (preset.Mode == 1 && preset.Effect == 5) {
+                    isCurrent = isCurrent && preset.Layers == E.S.LightLayers && preset.Speed == E.S.LightSpeed && preset.Level == E.S.LightLevel;
                 } else if (preset.Mode == 1 && preset.Effect != 0) {
                     isCurrent = isCurrent && string.Equals(preset.EffectZones ?? "", E.S.BarEffectZones ?? "", StringComparison.OrdinalIgnoreCase);
                 }

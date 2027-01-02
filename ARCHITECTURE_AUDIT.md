@@ -1,3 +1,7 @@
+# Custom keyboard lighting · 3.1.0
+
+The signed build passed hardening, screen sync, overlay and board simulations, WPF diagnosis and setup tests. The v3.0.2 updater accepted the production executable offline. Custom lighting tests covered skipped colors, zone isolation, blending, reverse order, fades, mute, wave position, static timer suppression, bar sync, hex input and saved settings and presets. Physical RGB output and timing remain unverified. See the [release notes](docs/changes-v3.1.0.md).
+
 # Fan feedback and battery restart · 3.0.2
 
 A passive 8D26 check with OMI closed returned levels 35/35 twice, 1.5 seconds apart. A separate CPU probe reported ACPI only. No firmware writes were made during these checks. The startup fallback was confirmed in code. The cause of the physical speed remains unknown.
