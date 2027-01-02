@@ -155,7 +155,7 @@ namespace Ohman {
         void SeedSliders() {
             slMin = E.P != null && E.P.Curve != null ? E.P.Curve.Floor : 18;
             int ceil = E.P != null && E.P.Curve != null ? E.P.Curve.Ceiling : 57;
-            slMax = E.IsEme ? Math.Max(57, ceil) : ceil;
+            slMax = ceil;
             if (activeDragMode == 0) {
                 sl1Val = Clamp(E.S.Fan1 > 0 ? E.S.Fan1 : slMin, slMin, slMax);
                 sl2Val = Clamp(E.S.Fan2 > 0 ? E.S.Fan2 : slMin, slMin, slMax);
@@ -205,7 +205,7 @@ namespace Ohman {
             if (hwnd == IntPtr.Zero || !visible) return;
             bool dualFan = E.FanCount != 1;
             int w = 186;
-            int h = fanPanelOpen ? (dualFan ? 248 : 196) + (E.S.ModeIndex == 0 ? 22 : 0) : 92;
+            int h = fanPanelOpen ? (E.ModeIndex == 0 ? 170 : dualFan ? 248 : 196) : 92;
             width = w; height = h;
 
             using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
@@ -257,6 +257,13 @@ namespace Ohman {
                         g.DrawString(stTxt, FontUi, statBrush, new RectangleF(10, y, w - 20, 16), sfCenter);
                         y += 20;
 
+                        if (E.ModeIndex == 0) {
+                            rcSl1 = rcSl2 = rcApply = rc5700 = Rectangle.Empty;
+                            g.DrawString("Auto · 60°C restart", FontUi, dimBrush, new RectangleF(5, y, w-10, 18), sfCenter);
+                            rcAuto = new Rectangle((w-46)/2, y+22, 46, 22);
+                            using (var bp = Win32Hud.RoundedRect(rcAuto.X, rcAuto.Y, 46, 22, 3f)) g.FillPath(btnBrush, bp);
+                            g.DrawString("Auto", FontBold, whiteBrush, rcAuto, sfCenter);
+                        } else {
                         rcSl1 = DrawSliderSection(g, "CPU FAN", sl1Val, a1, y, w, whiteBrush, dimBrush, accBrush, trackBrush, sfRight);
                         y += 52;
                         if (dualFan) {
@@ -265,10 +272,6 @@ namespace Ohman {
                         } else {
                             rcSl2 = Rectangle.Empty;
                         }
-                        if (E.S.ModeIndex == 0) {
-                            using (var wb = new SolidBrush(ColWarn)) g.DrawString("Eco: fans off <50\u00b0C unless Manual", FontUi, wb, new RectangleF(8, y, w - 16, 18), sfCenter);
-                            y += 20;
-                        }
                         y += 4;
                         rcApply = new Rectangle(10, y, 48, 22);
                         rcAuto = new Rectangle(62, y, 46, 22);
@@ -276,6 +279,7 @@ namespace Ohman {
                         foreach (var pair in new[] { Tuple.Create(rcApply, "Apply"), Tuple.Create(rcAuto, "Auto"), Tuple.Create(rc5700, "5700 RPM") }) {
                             using (var bp = Win32Hud.RoundedRect(pair.Item1.X, pair.Item1.Y, pair.Item1.Width, pair.Item1.Height, 3f)) g.FillPath(btnBrush, bp);
                             g.DrawString(pair.Item2, FontBold, whiteBrush, pair.Item1, sfCenter);
+                        }
                         }
                     } else {
                         rcSl1 = rcSl2 = rcApply = rcAuto = rc5700 = Rectangle.Empty;
@@ -318,15 +322,8 @@ namespace Ohman {
         void OnAuto() { ThreadPool.QueueUserWorkItem(delegate { E.SetFan(FanMode.Auto, E.S.Fan1, E.S.Fan2, false); }); }
         void On5700Rpm() {
             if (E.ReadOnly || !E.CanSetFanLevels) return;
-            if (!E.S.EmeConfirmed) {
-                int r = Win32Hud.MessageBoxW(IntPtr.Zero,
-                    "Unleashed Mode enables full manual fan control and maximum 5,700 RPM speeds, including on battery power.\n\nDo you wish to enable 5700 RPM (Unleashed) mode?",
-                    "Enable 5700 RPM Fans (Unleashed)?", 0x00000034); // MB_YESNO | MB_ICONWARNING
-                if (r != 6) return; // IDYES
-                E.S.EmeConfirmed = true;
-                E.S.Save();
-            }
-            ThreadPool.QueueUserWorkItem(delegate { if (!E.IsEme) E.SetMode(3, false); E.SetFan(FanMode.Manual, 57, 57, false); });
+            if (E.ModeIndex == 0) return;
+            ThreadPool.QueueUserWorkItem(delegate { E.SetFan(FanMode.Manual, 57, 57, false); });
         }
 
         IntPtr WndProc(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam) {

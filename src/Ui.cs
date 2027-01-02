@@ -195,7 +195,7 @@ namespace Ohman {
             "Windows efficiency mode · GPU base power",
             "Default thermal policy · GPU boost",
             "Performance thermal policy · GPU max",
-            "Unleashed Mode · Unrestricted battery fan control & max cooling"
+            "Unleashed Mode · Performance power profile"
         };
 
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -658,7 +658,7 @@ namespace Ohman {
                 if (i == 0) Bg(delegate { E.SetFan(FanMode.Auto, E.S.Fan1, E.S.Fan2, false); });
                 else if (i == 1) Bg(delegate { E.SetFan(FanMode.Max, E.S.Fan1, E.S.Fan2, false); });
                 else {
-                    if ((!E.OnBattery || E.IsEme) && !E.GuardActive && !E.Emergency71Active && (E.S.Fan == FanMode.Auto || E.S.Fan == FanMode.Max)) { int f1 = E.S.Fan1, f2 = E.S.Fan2; E.S.Fan = FanMode.Manual; Bg(delegate { E.SetFan(FanMode.Manual, f1, f2, false); }); }
+                    if (E.ModeIndex != 0 && !E.GuardActive && !E.Emergency71Active && (E.S.Fan == FanMode.Auto || E.S.Fan == FanMode.Max)) { int f1 = E.S.Fan1, f2 = E.S.Fan2; E.S.Fan = FanMode.Manual; Bg(delegate { E.SetFan(FanMode.Manual, f1, f2, false); }); }
                     Navigate(Page.Fans, true);
                 }
             };
@@ -691,9 +691,9 @@ namespace Ohman {
             F<Border>("FanSegHost").Child = fanSeg;
             fanSeg.Picked += delegate(int i) {
                 FanMode m = Choice.FanModes[i];
-                if ((E.OnBattery && !E.IsEme && m != FanMode.Auto) || E.GuardActive || E.Emergency71Active) {
+                if (E.GuardActive || E.Emergency71Active) {
                     RefreshFans(false);
-                    ShowToast(E.GuardActive || E.Emergency71Active ? "Thermal protection is active" : "Fan control on battery requires Unleashed mode", false);
+                    ShowToast("Thermal protection is active", false);
                     return;
                 }
                 int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value;
@@ -721,7 +721,6 @@ namespace Ohman {
             curveDebounce.Tick += delegate { curveDebounce.Stop(); int[] lv = (int[])curveView.Levels.Clone(); bool gpu = curveGpu; Bg(delegate { E.SetCurve(lv, gpu); }); };
             curveView.Changed += delegate { curveDebounce.Stop(); curveDebounce.Start(); };
             btnFanAction.MouseLeftButtonUp += delegate {
-                if (E.OnBattery && !E.IsEme) { ShowToast("Fan control on battery requires Unleashed mode", false); return; }
                 if (E.S.Fan == FanMode.Auto) { Bg(delegate { E.SeedCurveFromVendor(); }); E.S.Fan = FanMode.Custom; RefreshFans(true); return; }
                 int[] v = E.VendorCurveAt(curveGpu);
                 bool gpu = curveGpu;
@@ -779,10 +778,7 @@ namespace Ohman {
             fanPresetsSeg = new Seg(presetNames, null, presetLvls, Seg.Kind.Compact, 0);
             F<Border>("FanPresetsHost").Child = fanPresetsSeg;
             fanPresetsSeg.Picked += delegate(int i) {
-                if (onBattery && !E.IsEme) {
-                    ShowToast("Fan presets on battery require EME mode", true);
-                    return;
-                }
+                if (E.ModeIndex == 0) return;
                 int lvl = (int)fanPresetsSeg.Tags[i];
                 if (i == 4) lvl = 57;
                 if (lvl >= 57) {
@@ -1917,6 +1913,7 @@ namespace Ohman {
             bool was = syncing;
             syncing = true;
             try {
+                fanSeg.SetVisible(Choice.Of(FanMode.Manual), E.ModeIndex != 0);
                 fanSeg.Select(Choice.Of(f), animate && IsVisible);
                 curveBlock.Visibility = f == FanMode.Auto || f == FanMode.Custom ? Visibility.Visible : Visibility.Collapsed;
                 maxBlock.Visibility = f == FanMode.Max ? Visibility.Visible : Visibility.Collapsed;
@@ -1944,7 +1941,7 @@ namespace Ohman {
                 curveView.UserFloor = f == FanMode.Custom && floor > E.P.Curve.Floor ? floor : 0;
                 if (f == FanMode.Auto) {
                     curveView.Levels = E.VendorCurveAt(false);
-                    txtCurveTitle.Text = "This model's curve";
+                    txtCurveTitle.Text = E.ModeIndex == 0 ? "Quiet Auto · fan stop below 60°C" : "This model's curve";
                     txtCurveHint.Text = "read-only";
                 } else if (f == FanMode.Custom) {
                     if (!curveDebounce.IsEnabled) curveView.Levels = (int[])(curveGpu ? S.Cur.GpuCurveLevels : S.Cur.CurveLevels).Clone();
@@ -1964,15 +1961,7 @@ namespace Ohman {
                 if (batteryFanBanner != null && txtBatteryFanBanner != null) {
                     if (onBattery) {
                         batteryFanBanner.Visibility = Visibility.Visible;
-                        if (E.IsEme) {
-                            batteryFanBanner.Background = Ui.Brush(Ui.Col("#26FF1E27"));
-                            txtBatteryFanBanner.Foreground = Ui.Brush(Ui.Col("#FF6B72"));
-                            txtBatteryFanBanner.Text = "⚡ Unleashed Active: Battery fan control unrestricted. High fan speeds reduce battery runtime.";
-                        } else {
-                            batteryFanBanner.Background = Ui.Brush(Ui.Col("#26FFB547"));
-                            txtBatteryFanBanner.Foreground = Ui.Brush(Ui.Col("#FFD580"));
-                            txtBatteryFanBanner.Text = "🔋 Battery fan lock: Firmware DC curve active. Switch to Unleashed mode to enable manual fan control.";
-                        }
+                        txtBatteryFanBanner.Text = "High fan speeds reduce battery runtime. Firmware limits still apply.";
                     } else {
                         batteryFanBanner.Visibility = Visibility.Collapsed;
                     }
@@ -2039,7 +2028,7 @@ namespace Ohman {
                 txtFanApplied.Text = "Heat Wipe (6,200 RPM)" + (ShowChassis(lastBiosTemp) ? " · ambient " + lastBiosTemp + "°" : "");
                 txtFanRight.Text = "In-app dedicated thermal wipe mode";
             } else {
-                txtFanApplied.Text = E.GuardActive || E.Emergency71Active ? "Thermal guard: max fan until cool" : E.EffectiveFan != S.Fan ? "Auto on battery · Manual saved for AC" : "Applied to " + E.ModeName;
+                txtFanApplied.Text = E.GuardActive || E.Emergency71Active ? "Thermal guard: max fan until cool" : "Applied to " + E.ModeName;
                 txtFanRight.Text = "CPU " + (double.IsNaN(E.CpuTemp) ? "--" : E.CpuTemp.ToString("0") + "°") + " · GPU " + (double.IsNaN(E.GpuTemp) ? "--" : E.GpuTemp.ToString("0") + "°");
             }
         }
@@ -2861,7 +2850,7 @@ namespace Ohman {
             profileFanSeg.Picked += delegate(int i) {
                 var p = CurrentEditingProfile;
                 if (p != null) {
-                    if (i == 0) { p.FanMode = FanMode.Auto; }
+                    if (i == 0) { p.FanMode = FanMode.Auto; p.FanRpm = 0; }
                     else if (i == 1) { p.FanMode = FanMode.Manual; p.FanRpm = 0; }
                     else if (i == 2) { p.FanMode = FanMode.Manual; if (p.FanRpm == 0 || p.FanRpm >= 57) p.FanRpm = 33; }
                     else if (i == 3) { p.FanMode = FanMode.Manual; p.FanRpm = 57; }
@@ -3076,7 +3065,7 @@ namespace Ohman {
 
                 var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 left.Children.Add(new TextBlock { Text = t.ProcessName + ".exe", Foreground = Ui.TextHi, FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-                left.Children.Add(new TextBlock { Text = " \u2794 Fans " + (t.TargetFanRpm * 100) + " RPM \u00B7 " + Engine.ModeNames[t.TargetModeIndex], Foreground = Ui.Brush("#00E5FF"), FontSize = 11.5, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+                left.Children.Add(new TextBlock { Text = " \u2794 Fans " + (t.TargetModeIndex == 0 ? "Auto" : (t.TargetFanRpm * 100) + " RPM") + " \u00B7 " + Engine.ModeNames[t.TargetModeIndex], Foreground = Ui.Brush("#00E5FF"), FontSize = 11.5, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
                 g.Children.Add(left);
 
                 var del = new Border {
@@ -3112,7 +3101,10 @@ namespace Ohman {
                 txtProfileName.Text = p.Name;
                 profileModeSeg.Select(p.ModeIndex, false);
 
-                if (p.FanMode == FanMode.Turbo6200 || p.FanRpm >= 62) profileFanSeg.Select(4, false);
+                for (int option = 1; option <= 3; option++) profileFanSeg.SetVisible(option, p.ModeIndex != 0);
+                profileFanSliderRow.Visibility = p.ModeIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
+                if (p.ModeIndex == 0 && p.FanMode != FanMode.Turbo6200) profileFanSeg.Select(0, false);
+                else if (p.FanMode == FanMode.Turbo6200 || p.FanRpm >= 62) profileFanSeg.Select(4, false);
                 else if (p.FanRpm >= 57) profileFanSeg.Select(3, false);
                 else if (p.FanMode == FanMode.Auto) profileFanSeg.Select(0, false);
                 else if (p.FanRpm == 0) profileFanSeg.Select(1, false);
@@ -3158,6 +3150,9 @@ namespace Ohman {
             triggerModeSeg = new Seg(Engine.ModeNames, null, null, Seg.Kind.Compact);
             F<Border>("TriggerModeSegHost").Child = triggerModeSeg;
             triggerModeSeg.Select(3, false);
+            triggerModeSeg.Picked += delegate(int i) {
+                F<Border>("TriggerFanSegHost").Visibility = i == 0 ? Visibility.Collapsed : Visibility.Visible;
+            };
 
             btnCloseProcessModal.MouseLeftButtonUp += delegate { processPickerModal.Visibility = Visibility.Collapsed; };
             btnCancelProcessModal.MouseLeftButtonUp += delegate { processPickerModal.Visibility = Visibility.Collapsed; };
@@ -3175,6 +3170,7 @@ namespace Ohman {
                 if (p != null) {
                     int fan = (int)triggerFanSeg.Tags[triggerFanSeg.Selected];
                     int mode = triggerModeSeg.Selected;
+                    if (mode == 0) fan = 0;
                     p.Triggers.Add(new AppTrigger {
                         ProcessName = selectedPickerProcess,
                         DisplayName = selectedPickerProcess,
@@ -3522,7 +3518,7 @@ namespace Ohman {
         bool EnsureEmeConfirmed() {
             if (E.S.EmeConfirmed) return true;
             var res = MessageBox.Show(
-                "Unleashed Mode enables full manual fan control and maximum speeds while running on battery power.\n\n" +
+                "Unleashed uses the performance power profile and separate fan settings.\n\n" +
                 "• High fan speeds on battery will increase power consumption and reduce battery runtime.\n" +
                 "• Fan noise will increase accordingly.\n" +
                 "• Hardware thermal safeguards remain active.\n\n" +

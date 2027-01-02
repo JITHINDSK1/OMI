@@ -128,6 +128,12 @@ namespace Ohman {
             }
             cells.SizeChanged += delegate { Place(false); };
         }
+        public void SetVisible(int index, bool visible) {
+            var state = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (items[index].Visibility == state) return;
+            items[index].Visibility = state;
+            Dispatcher.BeginInvoke((Action)delegate { Place(false); });
+        }
         public int Count { get { return items.Count; } }
         public int Selected { get { return sel; } }
         public void SetMono(double size) { foreach (var tb in labels) { tb.FontFamily = Ui.MonoFont; tb.FontSize = size; } }

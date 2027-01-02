@@ -416,7 +416,7 @@
             <Border x:Name="DemoBadge" Visibility="Collapsed" Margin="10,1,0,0" CornerRadius="4" Background="#33F3821D" Padding="6,2" VerticalAlignment="Center" ToolTip="Not running as administrator: hardware is simulated">
               <TextBlock Text="DEMO" FontSize="9.5" FontWeight="Bold" Foreground="#F3821D" FontFamily="{DynamicResource UiFont}"/>
             </Border>
-            <Border x:Name="EmeBadge" Visibility="Collapsed" Margin="10,1,0,0" CornerRadius="4" Background="#33FF1E27" Padding="6,2" VerticalAlignment="Center" ToolTip="Unleashed Mode Active: Battery fan control unrestricted">
+            <Border x:Name="EmeBadge" Visibility="Collapsed" Margin="10,1,0,0" CornerRadius="4" Background="#33FF1E27" Padding="6,2" VerticalAlignment="Center" ToolTip="Unleashed power profile active">
               <TextBlock Text="UNLEASHED" FontSize="9.5" FontWeight="Bold" Foreground="#FF1E27" FontFamily="{DynamicResource UiFont}"/>
             </Border>
           </StackPanel>

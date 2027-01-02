@@ -345,7 +345,8 @@ namespace Ohman {
         sealed class FanProbe : IHardware {
             public int[] Sample;
             public bool Fail, Firmware;
-            public int Commands, Reads;
+            public int Commands, Reads, TdpWrites;
+            public bool FailMode, FailPower;
             public bool IsDemo { get { return true; } }
             public int[] GetFanLevels() { Reads++; if (Fail) throw new InvalidOperationException(); return Sample; }
             public int GetFanCount() { Commands++; return 2; }
@@ -356,13 +357,96 @@ namespace Ohman {
             public bool GetMaxFan() { return false; }
             public GpuPowerState GetGpuPower() { return new GpuPowerState(); }
             public SystemInfo GetSystemInfo() { return new SystemInfo(); }
-            public void SetMode(byte m, bool firmware) { Firmware = firmware; }
+            public void SetMode(byte m, bool firmware) { if (FailMode) throw new System.Management.ManagementException("Generic failure"); Firmware = firmware; }
             public void SetMaxFan(bool on) { Commands++; }
             public void SetFanLevels(int a, int b) { Commands++; }
-            public void SetConcurrentTdp(int w) {}
+            public void SetConcurrentTdp(int w) { TdpWrites++; if (FailPower) throw new System.Management.ManagementException("Generic failure"); }
             public void SetGpuPower(bool c, bool p, int t) {}
             public int GetGpuMode() { return 0; }
             public void SetGpuMode(int m) {}
+        }
+
+        static void TestFanGap() {
+            var hw = new FanProbe { Sample = new[] { 0, 0 } };
+            using (var e = new Engine(hw, new Settings { NoPersist = true, SyncWinPower = false }))
+            using (var sensors = new Sensors()) {
+                e.BindSensors(sensors);
+                e.Board = "8D26"; e.FanCount = 2; e.BiosOk = e.Supported = true;
+                e.S.ModeIndex = 0; e.P.Curve.UseChassis = false;
+                Action<double,double> sample = delegate(double cpu, double gpu) {
+                    var s = new SensorSnapshot { CpuTempSource = "Core Temp", CpuTemp = cpu, GpuTemp = gpu,
+                        CpuRead = double.IsNaN(cpu) ? DateTime.MinValue : DateTime.UtcNow,
+                        GpuRead = double.IsNaN(gpu) ? DateTime.MinValue : DateTime.UtcNow };
+                    typeof(Engine).GetMethod("OnSensorUpdate", Hidden).Invoke(e, new object[] { s });
+                };
+                Action tick = delegate { typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null); };
+                sample(48, 42);
+                e.SetFan(FanMode.Auto, 0, 0, false);
+                int commands = hw.Commands;
+                sample(double.NaN, 42);
+                System.Threading.Thread.Sleep(1000);
+                tick();
+                Check(!e.NeedsFanRestart() && hw.Commands == commands && double.IsNaN(e.CpuTemp), "Brief CPU gap wrote fans or hid missing sensor");
+                sample(49, 42); tick();
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Gap recovery restarted fans");
+                sample(49, double.NaN);
+                Check(!e.NeedsFanRestart(), "Brief GPU gap restarted fans");
+                sample(60, double.NaN);
+                Check(e.NeedsFanRestart(), "Gap masked CPU heat");
+                sample(48, 42); sample(double.NaN, 60);
+                Check(e.NeedsFanRestart(), "Gap masked GPU heat");
+                sample(48, 42); sample(double.NaN, double.NaN);
+                System.Threading.Thread.Sleep(2600);
+                sample(double.NaN, double.NaN);
+                Check(e.NeedsFanRestart(), "Repeated misses extended deadline");
+                tick();
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Sustained sensor loss stranded stopped fans");
+            }
+            Console.WriteLine("One-second gaps, recovery, immediate heat and sustained loss passed.");
+        }
+
+        static void TestQuietAndPower() {
+            var hw = new FanProbe { Sample = new[] { 18, 18 }, FailMode = true };
+            using (var e = new Engine(hw, new Settings { NoPersist = true, SyncWinPower = false, EcoOnBattery = false })) {
+                e.Board = "8D26"; e.FanCount = 2; e.BiosOk = e.Supported = true;
+                e.Info = new SystemInfo { Valid = true, DefaultConcurrentTdp = 45, AdapterWatts = 230 };
+                e.P.HasPowerGain = false; e.P.Curve.UseChassis = false;
+                e.S.Modes[0].Fan = FanMode.Manual;
+                e.SetMode(0, false);
+                Check(e.S.Fan == FanMode.Auto && hw.Commands == 0, "Legacy Quiet Manual bypassed Auto");
+                Check(hw.TdpWrites == 0 && e.ModeIssue.Contains("0x1A"), "Mode failure masked or unsolicited gain");
+                hw.FailMode = false;
+                e.SetMode(0, false);
+                Check(e.ModeIssue == "" && hw.Firmware, "Firmware mode did not recover");
+                Action tick = delegate { typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null); };
+                e.CpuTempSource = "ACPI"; e.CpuTemp = 61;
+                tick();
+                Check(!hw.Firmware && e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Hot proxy failed to restore cooling");
+                int before = hw.Commands;
+                e.CpuTemp = 35;
+                tick(); tick();
+                Check(hw.Firmware && hw.Commands == before, "Quiet kept issuing fallback commands after cooling");
+                e.CpuTempSource = "HWiNFO"; e.CpuTemp = e.GpuTemp = 59;
+                e.SetFan(FanMode.Manual, 45, 45, false);
+                Check(e.S.Fan == FanMode.Auto && e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet manual override");
+                e.OnPowerSource(true);
+                e.SetMode(1, false);
+                e.SetFan(FanMode.Manual, 40, 42, false);
+                Check(e.S.Fan == FanMode.Manual && e.AutoLevel1 == 40 && e.AutoLevel2 == 42 && e.ModeIndex == 1, "Battery Manual required Unleashed");
+                e.SetFan(FanMode.Custom, 0, 0, false);
+                Check(e.S.Fan == FanMode.Custom, "Battery custom blocked");
+                e.SetFan(FanMode.Max, 0, 0, false);
+                Check(e.S.Fan == FanMode.Max && e.AutoLevel1 >= 57, "Battery Max blocked");
+                e.OnPowerSource(false);
+                hw.FailPower = true;
+                e.SetTdpOffset(5, false);
+                Check(e.PowerIssue.Contains("0x29") && e.S.TdpOffset == 0, "Power failure or rollback lost");
+                hw.FailPower = false;
+                e.SetTdpOffset(5, false);
+                e.SetMode(0, false);
+                Check(hw.TdpWrites == 3 && e.PowerIssue == "", "Gain retry or baseline restore failed");
+            }
+            Console.WriteLine("Quiet Auto, battery control and independent HP mode and gain failures passed.");
         }
 
         static void TestFanStartup() {
@@ -372,7 +456,7 @@ namespace Ohman {
             foreach (var mode in new[] {FanMode.Auto, FanMode.Manual}) {
                 var hw = new FanProbe { Fail = true };
                 using (var e = new Engine(hw, new Settings { NoPersist = true, SyncWinPower = false })) {
-                    e.Board = "8D26"; e.FanCount = 2; e.S.ModeIndex = 0;
+                    e.Board = "8D26"; e.FanCount = 2; e.S.ModeIndex = mode == FanMode.Manual ? 1 : 0;
                     e.BiosOk = e.Supported = true; e.P.Curve.UseChassis = false;
                     Action tick = delegate { typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null); };
                     e.SetFan(mode, 0, 0, false);
@@ -422,7 +506,7 @@ namespace Ohman {
                 e.P.Curve.UseChassis = false;
                 e.S.ModeIndex = 0;
                 e.CpuTempSource = "Core Temp";
-                e.CpuTemp = 69;
+                e.CpuTemp = 59.9;
                 e.GpuTemp = 52;
                 Action tick = delegate { typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null); };
                 Action drain = delegate {
@@ -430,26 +514,27 @@ namespace Ohman {
                 };
                 e.SetFan(FanMode.Auto, 0, 0, false);
                 drain();
-                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet should request zero at 69 C");
-                e.CpuTemp = 70;
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet should request zero at 59.9 C");
+                e.CpuTemp = 60;
                 tick();
-                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Quiet failed to restart at 70 C");
-                e.CpuTemp = 64;
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Quiet failed to restart at 60 C");
+                e.CpuTemp = 54;
                 tick();
                 drain();
                 Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet ramp-down blocked by 45 C rule");
                 e.CpuTemp = 74;
                 Check(e.NeedsFanRestart(), "Quiet did not request immediate restart");
                 tick();
-                e.CpuTemp = 60;
+                e.CpuTemp = 55;
                 tick();
-                e.GpuTemp = 72;
+                e.GpuTemp = 60;
                 drain();
                 Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Heated during step-down but still stopped");
                 e.GpuTemp = 52;
                 tick();
                 drain();
-                e.GpuTemp = 70;
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "Quiet did not recover before GPU test");
+                e.GpuTemp = 60;
                 tick();
                 Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Quiet missed GPU threshold");
                 e.S.ModeIndex = 3;
@@ -492,6 +577,8 @@ namespace Ohman {
         }
 
         internal static void Run() {
+            TestFanGap();
+            TestQuietAndPower();
             TestFanStartup();
             TestOmenFanStop();
             TestVictusBatteryTransition();

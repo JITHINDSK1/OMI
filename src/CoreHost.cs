@@ -331,7 +331,7 @@ namespace Ohman {
             AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             for (int i = 0; i < Choice.Fan.Length; i++) {
-                if (Choice.FanModes[i] == FanMode.Turbo6200) continue;
+                if (Choice.FanModes[i] == FanMode.Turbo6200 || (E.ModeIndex == 0 && Choice.FanModes[i] == FanMode.Manual)) continue;
                 FanMode m = Choice.FanModes[i];
                 int id = nextId++;
                 uint fl = MF_STRING | (E.EffectiveFan == m ? MF_CHECKED : 0);
@@ -745,7 +745,7 @@ namespace Ohman {
         bool EnsureEmeConfirmedNative() {
             if (E.S.EmeConfirmed) return true;
             int r = Win32Hud.MessageBoxW(IntPtr.Zero,
-                "Unleashed removes HP's normal battery fan restrictions so you can run up to 5,700 RPM anytime.\n\nSwitch to Unleashed now?",
+                "Unleashed uses the performance power profile and separate cooling settings.\n\nSwitch to Unleashed now?",
                 Program.DisplayName, 0x00000034);
             if (r != 6) return false;
             E.S.EmeConfirmed = true; E.S.Save(); return true;
@@ -775,21 +775,18 @@ namespace Ohman {
             E.ToggleMaxFan();
         }
         void Toggle5700WithFlash() {
-            bool currentIs5700 = is5700Active || (E.IsEme && (E.S.Fan == FanMode.Max || (E.S.Fan == FanMode.Manual && E.S.Fan1 >= 57 && (E.FanCount < 2 || E.S.Fan2 >= 57))));
-            if (!currentIs5700) {
-                if (!EnsureEmeConfirmedNative()) return;
+            if (E.GuardActive || E.Emergency71Active || E.ModeIndex == 0) return;
+            if (!is5700Active || modeBefore5700 != E.ModeIndex || E.S.Fan != FanMode.Manual || E.S.Fan1 != 57) {
                 modeBefore5700 = E.ModeIndex;
                 fanBefore5700 = (E.S.Fan == FanMode.Max || (E.S.Fan == FanMode.Manual && E.S.Fan1 >= 57)) ? FanMode.Auto : E.S.Fan;
                 fan1Before5700 = E.S.Fan1 >= 57 ? 30 : E.S.Fan1;
                 fan2Before5700 = E.S.Fan2 >= 57 ? 30 : E.S.Fan2;
                 is5700Active = true;
-                E.SetMode(3, false);
                 E.SetFan(FanMode.Manual, 57, 57, false);
-                Flash("5700 RPM Fans Enabled", TempSummary() + " \u00b7 Unleashed Turbo", 3);
+                Flash("5700 RPM Fans Enabled", TempSummary() + " \u00b7 " + E.ModeName, E.ModeIndex);
             } else {
                 is5700Active = false;
                 int restoreMode = modeBefore5700;
-                E.SetMode(restoreMode, false);
                 E.SetFan(fanBefore5700, fan1Before5700, fan2Before5700, false);
                 Flash("5700 RPM Fans Disabled", TempSummary() + " \u00b7 Restored " + Engine.ModeNames[restoreMode], restoreMode);
             }

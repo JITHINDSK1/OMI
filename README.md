@@ -1,6 +1,8 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **Stable · [OMI v3.1.0](https://github.com/JITHINDSK1/OMI/releases/tag/v3.1.0)** · [Release notes and rollback](docs/changes-v3.1.0.md) · [Verification](ARCHITECTURE_AUDIT.md)
+> **Stable · [OMI v3.1.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.1.1)** · [Release notes and rollback](docs/changes-v3.1.1.md) · [Verification](ARCHITECTURE_AUDIT.md)
+
+> **New in 3.1.1** · Quiet Auto targets zero below 60 °C when sensor and firmware checks pass. A brief missing sample after a recent cool reading can be tolerated for up to 2.5 seconds while both fans are already stopped.
 
 > **New in 3.1.0** · Open **Keyboard → Custom** to layer effects, choose palettes and control which zones participate. Save the full mix as a lighting preset.
 
@@ -69,7 +71,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 - **Global Hotkeys**:
   - <kbd>Alt</kbd> + <kbd>W</kbd>: Cycle custom profiles with live HUD status notification.
   - <kbd>Win</kbd> + <kbd>O</kbd>: Cycle performance modes (**Quiet**, **Balanced**, **Performance**, **Unleashed**) with a 5-second click-through HUD overlay.
-  - <kbd>Fn</kbd> + <kbd>Q</kbd>: Quick-toggle between active mode and max cooling **5700 RPM Turbo Mode** with HUD notification.
+  - <kbd>Fn</kbd> + <kbd>Q</kbd>: Toggle **5700 RPM Turbo Mode** outside Quiet without switching power profiles.
   - <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd>: Emergency keyboard lock/unlock toggle.
 - **Heat Wipe Mode (6,200 RPM Overdrive)**: Dedicated in-app tab for rapid maximum-airflow thermal dissipation.
 - **System-Wide Keyboard Remapping**: Zero-allocation low-level Windows hook (`WH_KEYBOARD_LL`) with quick presets (Caps Lock ➔ Ctrl, Caps Lock ➔ Esc, Swap Alt ↔ Win, etc.) and interactive key-capture.
@@ -83,16 +85,18 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 ### 1. Thermal & Performance Modes
 | Mode | Behavior & Target |
 | :--- | :--- |
-| **Quiet** | Prioritizes quieter operation. Cooling demand and Thermal Guard can keep fans active. |
+| **Quiet** | Auto requests zero below 60 °C on both chips with fresh direct temperatures, valid fan readings and a cool chassis. Either chip reaching 60 °C restarts cooling. Quiet replaces Manual with Auto. |
 | **Balanced** | Uses the board profile and the selected fan curve. |
 | **Performance** | Elevated power ceilings and aggressive cooling for heavy workloads and gaming. |
-| **Unleashed** | Unrestricted battery/AC fan control and full hardware cooling headroom (formerly EME). |
+| **Unleashed** | Separate performance and cooling settings. Battery fan control also works in Balanced and Performance, subject to firmware limits. |
 
 ### 2. Fan Controls & Thermal Guard
 - **Zero RPM** is conditional. Linked cooling requires both chips to be cool before stopping. A custom curve cannot bypass the board minimum when the automatic stop conditions fail.
 - **Sequential Stepping**: Gradual step-by-step deceleration to ease fan motor bearing strain and avoid distracting noise spikes.
 - **High-Airflow Profiles**:
-  - `5700 RPM Mode`: Accessible anywhere via <kbd>Fn</kbd> + <kbd>Q</kbd> (with Unleashed headroom).
+  - `5700 RPM Mode` uses <kbd>Fn</kbd> + <kbd>Q</kbd> outside Quiet without changing power profiles.
+  - Quiet Auto requests BIOS cooling while awaiting reliable startup readings. Sustained sensor loss after a stop restarts cooling. ACPI alone cannot authorize forced zero. Keep Thermal Guard enabled. Firmware may maintain a minimum speed.
+  - **Settings → Diagnose My Laptop** reports HP mode (0x1A) and power gain (0x29) errors separately. On 8D26, a zero offset skips automatic gain writes unless OMI needs to undo a previous gain.
   - `Heat Wipe`: Dedicated in-app 6,200 RPM overdrive mode for clearing heat soak quickly.
 - **Custom Curves**: Interactive 7-point fan curve editor with separate CPU/GPU unlink support.
 - **Thermal Guard**: Emergency failsafe (CPU, GPU, chassis/IR, fan-stall, and missing-sensor detection) that forces max fan speeds if hardware temperatures exceed safety limits or a previously working sensor drops out.
@@ -169,7 +173,7 @@ This overhaul transforms the laptop companion into **OMI** — an ultra-lightwei
 | :--- | :--- |
 | <kbd>Alt</kbd> + <kbd>W</kbd> | Cycle Custom Profiles + Show HUD Overlay |
 | <kbd>Win</kbd> + <kbd>O</kbd> | Cycle Modes (Quiet ➔ Balanced ➔ Performance ➔ Unleashed) + Show HUD Overlay |
-| <kbd>Fn</kbd> + <kbd>Q</kbd> | Toggle 5700 RPM Max Fan Mode + Show HUD Overlay |
+| <kbd>Fn</kbd> + <kbd>Q</kbd> | Toggle 5700 RPM outside Quiet + Show HUD Overlay |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd> | Emergency Keyboard Lock/Unlock |
 | <kbd>Shift</kbd> + <kbd>F11</kbd> | Cycle Modes (legacy shortcut) |
 | <kbd>Esc</kbd> | Minimize to system tray (when app window is focused) |

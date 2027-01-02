@@ -1,3 +1,7 @@
+# Quiet Auto · 3.1.1
+
+All five suites passed. The fan probe recorded no new commands during a one-second CPU gap. Tests also covered GPU loss, heat on either chip, expiry after 2.6 seconds, BIOS handoff, Quiet Manual migration and separate mode and gain failures. These tests use simulated hardware. See [release notes](docs/changes-v3.1.1.md).
+
 # Custom keyboard lighting · 3.1.0
 
 The signed build passed hardening, screen sync, overlay and board simulations, WPF diagnosis and setup tests. The v3.0.2 updater accepted the production executable offline. Custom lighting tests covered skipped colors, zone isolation, blending, reverse order, fades, mute, wave position, static timer suppression, bar sync, hex input and saved settings and presets. Physical RGB output and timing remain unverified. See the [release notes](docs/changes-v3.1.0.md).

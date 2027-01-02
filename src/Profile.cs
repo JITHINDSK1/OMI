@@ -63,6 +63,7 @@ namespace Ohman {
 
         public string FanDescription {
             get {
+                if (ModeIndex == 0 && FanMode != FanMode.Turbo6200) return "Auto Curve";
                 if (FanMode == FanMode.Turbo6200 || FanRpm >= 62) return "Heat Wipe (6200 RPM)";
                 if (FanMode == FanMode.Auto) return "Auto Curve";
                 if (FanRpm == 0) return "0 RPM (Silent)";
@@ -253,7 +254,9 @@ namespace Ohman {
                 }
 
                 // 3. Fan RPM / Fan Mode
-                if (p.FanMode == FanMode.Turbo6200 || p.FanRpm >= 62) {
+                if (mode == 0 && p.FanMode != FanMode.Turbo6200) {
+                    engine.SetFan(FanMode.Auto, 0, 0, false);
+                } else if (p.FanMode == FanMode.Turbo6200 || p.FanRpm >= 62) {
                     engine.SetFan(FanMode.Turbo6200, 62, 62, false);
                 } else if (p.FanMode == FanMode.Auto) {
                     engine.SetFan(FanMode.Auto, 0, 0, false);
@@ -334,7 +337,9 @@ namespace Ohman {
 
                     // Apply boost targets
                     engine.SetMode(matchedTrigger.TargetModeIndex, false);
-                    if (matchedTrigger.TargetFanRpm >= 62) {
+                    if (matchedTrigger.TargetModeIndex == 0) {
+                        engine.SetFan(FanMode.Auto, 0, 0, false);
+                    } else if (matchedTrigger.TargetFanRpm >= 62) {
                         engine.SetFan(FanMode.Turbo6200, 62, 62, false);
                     } else if (matchedTrigger.TargetFanRpm > 0) {
                         engine.SetFan(FanMode.Manual, matchedTrigger.TargetFanRpm, matchedTrigger.TargetFanRpm, false);
@@ -342,7 +347,7 @@ namespace Ohman {
 
                     if (flashCallback != null) {
                         string name = string.IsNullOrEmpty(matchedTrigger.DisplayName) ? matchedTrigger.ProcessName : matchedTrigger.DisplayName;
-                        flashCallback("Auto-Boost: " + name, "Fans boosted to " + engine.Rpm(matchedTrigger.TargetFanRpm), matchedTrigger.TargetModeIndex, 2500);
+                        flashCallback("Auto-Boost: " + name, matchedTrigger.TargetModeIndex == 0 ? "Quiet Auto" : "Fans boosted to " + engine.Rpm(matchedTrigger.TargetFanRpm), matchedTrigger.TargetModeIndex, 2500);
                     }
                 }
             } else {

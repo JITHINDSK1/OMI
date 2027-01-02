@@ -156,7 +156,10 @@ namespace Ohman {
             new ModeProfile { TdpOffset = 15, Fan = FanMode.Manual }
         };
         public ModeProfile Cur { get { return Modes[Math.Max(0, Math.Min(3, ModeIndex))]; } }
-        public FanMode Fan { get { return Cur.Fan; } set { Cur.Fan = value; } }
+        public FanMode Fan {
+            get { return ModeIndex == 0 && Cur.Fan == FanMode.Manual ? FanMode.Auto : Cur.Fan; }
+            set { Cur.Fan = ModeIndex == 0 && value == FanMode.Manual ? FanMode.Auto : value; }
+        }
         public int Fan1 { get { return Cur.Fan1; } set { Cur.Fan1 = value; } }
         public int Fan2 { get { return Cur.Fan2; } set { Cur.Fan2 = value; } }
         public int TdpOffset { get { return Cur.TdpOffset; } set { Cur.TdpOffset = value; } }
@@ -270,6 +273,7 @@ namespace Ohman {
         /// <summary>Carry an older file forward. A default that changes is invisible to anyone who already has a file:
         /// the old default is sitting in it as if they had chosen it. Each step here undoes exactly one such change.</summary>
         void Migrate() {
+            if (Modes[0].Fan == FanMode.Manual) Modes[0].Fan = FanMode.Auto;
             // v1: the OMEN key defaulted to Cycle. It now opens the window (Shift+F11 cycles), so a file that never
             // saw the new default and still says Cycle is the old default, not a choice.
             if (Ver < 2 && Key == KeyAction.Cycle) { Key = KeyAction.Show; Log.Write("settings: OMEN key moved to the new default (open the window)"); }
@@ -546,7 +550,10 @@ namespace Ohman {
                 boundSensors.Updated -= OnSensorUpdate;
                 boundSensors.BiosTempFallback = null;
             }
-            boundSensors = s;
+            lock (temperatureSync) {
+                boundSensors = s;
+                gapDeadline = 0;
+            }
             if (boundSensors != null) {
                 boundSensors.BiosTempFallback = delegate {
                     if (Hw == null || !BiosOk || Hw.IsDemo) return double.NaN;
@@ -593,12 +600,40 @@ namespace Ohman {
                 return IsDirectCpuSource(CpuTempSource);
             }
         }
+        // Only delay a restart of already stopped fans. Keep the actual
+        // readings and timestamps untouched for the display and Thermal Guard.
+        long gapDeadline;
+        bool BriefFanGap() {
+            lock (temperatureSync) {
+                return gapDeadline != 0 && Stopwatch.GetTimestamp() < gapDeadline &&
+                    boundSensors != null && !boundSensors.SkipGpu && (QuietAuto || ExplicitOmenStop) &&
+                    curLevel1 == 0 && curLevel2 == 0;
+            }
+        }
+        void CheckFanGap(SensorSnapshot snap) {
+            if (stopping || boundSensors == null || boundSensors.SkipGpu || curLevel1 != 0 || curLevel2 != 0 ||
+                (!QuietAuto && !ExplicitOmenStop) || snap.CpuTemp >= QuietRestart || snap.GpuTemp >= QuietRestart ||
+                snap.BoardTemp >= QuietRestart || (!double.IsNaN(snap.CpuTemp) && !double.IsNaN(snap.GpuTemp))) {
+                gapDeadline = 0;
+                return;
+            }
+            if (gapDeadline != 0) return; // repeated misses cannot extend the window
+            DateTime now = DateTime.UtcNow;
+            double cpu, gpu;
+            if (!ReadFanTemperatures(out cpu, out gpu) || !(cpu < QuietRestart && gpu < QuietRestart) ||
+                (now - cpuRead).TotalSeconds > 6 || (now - gpuRead).TotalSeconds > 6) return;
+            gapDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 5 / 2;
+            // Reuse the fan timer so a stalled sensor worker cannot postpone restart.
+            try { if (fanTimer != null) fanTimer.Change(2550, 5000); }
+            catch (ObjectDisposedException) { gapDeadline = 0; }
+        }
         void OnSensorUpdate(SensorSnapshot snap) {
             lock (temperatureSync) {
                 if ((cpuRead == DateTime.MinValue) != (snap.CpuRead == DateTime.MinValue))
                     RecordHealth(snap.CpuRead == DateTime.MinValue ? HealthEvent.CpuLost : HealthEvent.CpuAvailable);
                 if ((gpuRead == DateTime.MinValue) != (snap.GpuRead == DateTime.MinValue))
                     RecordHealth(snap.GpuRead == DateTime.MinValue ? HealthEvent.GpuLost : HealthEvent.GpuAvailable);
+                CheckFanGap(snap);
                 boardTemp = snap.BoardTemp;
                 cpuRead = snap.CpuRead;
                 gpuRead = snap.GpuRead;
@@ -865,12 +900,7 @@ namespace Ohman {
         bool ReapplyFansOnPowerChange {
             get { return DualVictus || (S.Fan == FanMode.Manual && (S.Fan1 == 0 || S.Fan2 == 0) && OmenLaptop); }
         }
-        // Manual writes are blocked on DC outside Unleashed. Run the existing
-        // automatic curve instead of leaving the last AC manual levels latched.
-        internal FanMode EffectiveFan {
-            get { return OnBattery && !IsEme && S.Fan == FanMode.Manual && ReapplyFansOnPowerChange
-                ? FanMode.Auto : S.Fan; }
-        }
+        internal FanMode EffectiveFan { get { return S.Fan; } }
 
         void FanTick() {
             if (!BiosOk && !Hw.IsDemo) return;
@@ -878,6 +908,7 @@ namespace Ohman {
             try {
                 lock (applySync) {
                     if (stopping || Emergency71Active || GuardActive) return;
+                    if (BriefFanGap()) return;
                     if (waitingForFans) { ApplyFanCore(); return; }
                     switch (EffectiveFan) {
                         case FanMode.Auto: case FanMode.Custom: AutoTick(false); break;
@@ -1046,7 +1077,7 @@ namespace Ohman {
         /// to be in, so it is the right number to leave behind. Never writes lower than what is already set.</summary>
         void RestoreOemDefaultsCore(bool quiet) {
             Try(delegate { Hw.SetMode(P.ModeBalanced, OnBattery || waitingForFans); }, "Restore OEM mode");
-            if (PowerGainAvailable && BaseTdp > 0) Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore OEM TDP");
+            if (PowerGainAvailable && BaseTdp > 0 && (P.HasPowerGain || directGainActive)) Try(delegate { Hw.SetConcurrentTdp(BaseTdp); }, "Restore OEM TDP");
             if (P.HasGpuPower) Try(delegate { Hw.SetGpuPower(P.GpuBase[0] != 0, P.GpuBase[1] != 0, P.GpuBase[3]); }, "Restore OEM GPU power");
             if (waitingForFans && !GuardActive && !Emergency71Active && !sensorFailSafeActive) return;
             MaxFan(false, "Max fan off");
@@ -1148,7 +1179,23 @@ namespace Ohman {
         void Say(string m) { Log.Write(m); Fire(Toast, m, false); }
 
         bool modeRefused;
+        internal string ModeIssue = "", PowerIssue = "";
+        static string FirmwareError(Exception ex) {
+            var wmi = ex as ManagementException;
+            int code = wmi == null ? ex.HResult : (int)wmi.ErrorCode;
+            return ex.Message.Trim() + " (0x" + code.ToString("X8") + ")";
+        }
         bool SetBiosMode(bool fanControlByBios) {
+            bool ok = TryBiosMode(fanControlByBios);
+            if (ok) { modeRefused = false; ModeIssue = ""; }
+            else if (!ReadOnly) {
+                string error = ModeName + " mode (HP 0x1A) · " + LastError;
+                if (error != ModeIssue) Fire(Toast, error, true);
+                ModeIssue = error;
+            }
+            return ok;
+        }
+        bool TryBiosMode(bool fanControlByBios) {
             if (ReadOnly) return false;
             try {
                 Hw.SetMode(ModeByte, fanControlByBios);
@@ -1198,9 +1245,8 @@ namespace Ohman {
                 Log.Write("FAIL Set mode: " + ex.Message);
                 return false;
             } catch (Exception ex) {
-                LastError = ex.Message;
-                Log.Write("FAIL Set mode: " + ex.Message);
-                Fire(Toast, "Set mode failed: " + ex.Message, true);
+                LastError = FirmwareError(ex);
+                Log.Write("FAIL Set mode: " + LastError);
                 return false;
             }
         }
@@ -1279,7 +1325,7 @@ namespace Ohman {
 
         void StepDownTick() {
             lock (applySync) {
-                if (stopping || Emergency71Active || GuardActive) {
+                if (waitingForFans || stopping || Emergency71Active || GuardActive) {
                     StopStepDown();
                     return;
                 }
@@ -1313,10 +1359,6 @@ namespace Ohman {
 
         bool WriteLevels(int l1, int l2, string what) {
             if (fanLevelsRefused) return false;
-            if (OnBattery && !IsEme && (EffectiveFan == FanMode.Manual || EffectiveFan == FanMode.Turbo6200) && (l1 > 0 || l2 > 0)) {
-                Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
-                return false;
-            }
             int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
             l1 = ClampLevel(l1, ceiling);
             l2 = ClampLevel(l2, ceiling);
@@ -1365,9 +1407,9 @@ namespace Ohman {
                     && Families.In(Families.Omen, Board);
             }
         }
-        bool QuietAuto { get { return ModeIndex == 0 && EffectiveFan == FanMode.Auto && OmenLaptop; } }
+        bool QuietAuto { get { return ModeIndex == 0 && EffectiveFan == FanMode.Auto && !ReadOnly; } }
         bool ExplicitOmenStop { get { return EffectiveFan == FanMode.Manual && S.Fan1 == 0 && S.Fan2 == 0 && OmenLaptop; } }
-        const double QuietRestart = 70, ManualRestart = 80;
+        const double QuietRestart = 60, ManualRestart = 80;
         bool AutoIdleTemperature(double value) {
             return QuietAuto ? value < QuietRestart : value <= 45;
         }
@@ -1377,12 +1419,15 @@ namespace Ohman {
             lock (temperatureSync) {
                 double cpu, gpu;
                 ReadControlTemperatures(out cpu, out gpu);
+                if (BriefFanGap()) return false;
                 return double.IsNaN(cpu) || double.IsNaN(gpu) || !IsDirectCpuSource(CpuTempSource) ||
                     Math.Max(cpu, gpu) >= (QuietAuto ? QuietRestart : ManualRestart);
             }
         }
         internal string FanStopStatus() {
             if (GuardActive || Emergency71Active || sensorFailSafeActive) return "Thermal protection active";
+            if (BriefFanGap()) return "Waiting for the next temperature sample";
+            if (waitingForFans && ModeIssue.Length > 0) return "BIOS cooling request failed · check diagnostics";
             if (waitingForFans && missingFanFeedback) return "BIOS cooling · waiting for fan readings";
             if (!QuietAuto && !ExplicitOmenStop) return "";
             if (ReadOnly || !BiosOk || fanLevelsRefused) return "Firmware fan control unavailable";
@@ -1405,6 +1450,10 @@ namespace Ohman {
             if (double.IsNaN(cpu) || double.IsNaN(gpu) || !direct) {
                 int[] safe = P.Curve.Target(cpu, gpu, IrTemp);
                 return Math.Max(P.Curve.Clamp(P.Curve.Fallback), Math.Max(safe[0], safe[1]));
+            }
+            if (OnBattery && DualVictus && (S.Fan1 == 0) != (S.Fan2 == 0)) {
+                int[] cooling = P.Curve.Target(cpu, gpu, IrTemp);
+                return Math.Max(P.Curve.Floor, Math.Max(cooling[0], cooling[1]));
             }
             if (ExplicitOmenStop) {
                 if (Math.Max(cpu, gpu) < ManualRestart) return 0;
@@ -1436,10 +1485,6 @@ namespace Ohman {
                 if (l2 == 0) l2 = minimum;
                 if (minimum > 0 && targetFan1 == 0) targetFan1 = minimum;
                 if (minimum > 0 && targetFan2 == 0) targetFan2 = minimum;
-            }
-            if (OnBattery && !IsEme && (EffectiveFan == FanMode.Manual || EffectiveFan == FanMode.Turbo6200) && (l1 > 0 || l2 > 0)) {
-                Log.Write("skipped manual/heat-wipe fan write on battery: Unleashed mode required for battery fan control");
-                return false;
             }
             int ceiling = (S.Fan == FanMode.Turbo6200 || l1 > 57 || l2 > 57) ? Math.Max(62, P.Curve.Ceiling) : Math.Max(57, P.Curve.Ceiling);
             l1 = ClampLevel(l1, ceiling);
@@ -1481,7 +1526,9 @@ namespace Ohman {
         // Before the first command, leave cooling with firmware. Once we own
         // the fans, lost sensors must still restart a previously stopped fan.
         bool WaitForFanInput() {
-            if (curLevel1 >= 0 || GuardActive || Emergency71Active || sensorFailSafeActive) return false;
+            if (GuardActive || Emergency71Active || sensorFailSafeActive) return false;
+            // Never leave a previously commanded stop behind on sensor loss.
+            if (curLevel1 >= 0 && (!QuietAuto || curLevel1 == 0 || curLevel2 == 0)) return false;
             if (EffectiveFan != FanMode.Auto && EffectiveFan != FanMode.Custom &&
                 !(EffectiveFan == FanMode.Manual && S.Fan1 == 0 && S.Fan2 == 0)) return false;
             double cpu, gpu;
@@ -1499,7 +1546,17 @@ namespace Ohman {
             waitingForFans = WaitForFanInput();
             bool modeOk = true;
             if (applyMode || wasWaiting != waitingForFans) modeOk = SetBiosMode(waitingForFans);
-            if (waitingForFans) { StopStepDown(); return modeOk; }
+            if (waitingForFans && !modeOk && curLevel1 >= 0) {
+                // A failed handoff cannot safely replace an active controller.
+                waitingForFans = false;
+            }
+            if (waitingForFans) {
+                StopStepDown();
+                targetFan1 = curLevel1;
+                targetFan2 = curLevel2;
+                return modeOk;
+            }
+            if (wasWaiting) curLevel1 = curLevel2 = -1;
             if (Emergency71Active || GuardActive || sensorFailSafeActive) {
                 MaxFan(true, "Guard max fan");
                 return modeOk;
@@ -1552,6 +1609,14 @@ namespace Ohman {
             try { IrTemp = Hw.GetTemperature(); } catch { IrTemp = double.NaN; }
             double cpu, gpu;
             bool direct = ReadFanTemperatures(out cpu, out gpu);
+            // A hot reading can start cooling while sensors are still coming
+            // online. Return to BIOS once the heat clears instead of pinning 35.
+            if (!immediate && QuietAuto && curLevel1 > 0 && curLevel2 > 0 &&
+                (!direct || double.IsNaN(cpu) || double.IsNaN(gpu)) &&
+                !(cpu >= QuietRestart || gpu >= QuietRestart) && ModeIssue.Length == 0) {
+                ApplyFanCore();
+                return;
+            }
             smoothCpu = immediate || double.IsNaN(cpu) ? cpu : Smooth(cpu, smoothCpu, ref cpuGone);
             smoothGpu = immediate || double.IsNaN(gpu) ? gpu : Smooth(gpu, smoothGpu, ref gpuGone);
             FanCurve curve = S.Fan == FanMode.Custom ? CustomCurve() : P.Curve;
@@ -1567,7 +1632,7 @@ namespace Ohman {
 
             // A shared cooler cannot idle one side while the other chip needs airflow.
             bool complete = !double.IsNaN(cpu) && !double.IsNaN(gpu);
-            bool linked = curve.Linked || FanCount != 2;
+            bool linked = QuietAuto || curve.Linked || FanCount != 2;
             bool chassisWarm = curve.UseChassis && curve.IrTemps.Length > 0 && IrTemp > curve.IrTemps[0];
             bool canIdle = complete && !chassisWarm && direct;
             cpuZeroRpmActive = canIdle && AutoIdleTemperature(cpu) && (QuietAuto || smoothCpu <= 45);
@@ -1695,10 +1760,33 @@ namespace Ohman {
                 return true;
             }
         }
-        bool ApplyPowerCore() {
+        bool directGainActive;
+        int failedGainTarget = -1;
+        bool ApplyPowerCore(bool explicitRequest = false) {
             if (!PowerGainAvailable) return false;
             int targetW = PowerGainAllowed ? CurrentTdp : BaseTdp;
-            return Try(delegate { Hw.SetConcurrentTdp(targetW); }, "Set power gain");
+            // The 8D26 slider is an explicit compatibility path. A reported
+            // budget alone does not imply support for background 0x29 writes.
+            if (!explicitRequest && !P.HasPowerGain && !directGainActive && targetW == BaseTdp) {
+                failedGainTarget = -1;
+                PowerIssue = "";
+                return true;
+            }
+            if (!explicitRequest && targetW == failedGainTarget && targetW > BaseTdp) return false;
+            try {
+                Hw.SetConcurrentTdp(targetW);
+                directGainActive = targetW > BaseTdp;
+                PowerIssue = "";
+                failedGainTarget = -1;
+                return true;
+            } catch (Exception ex) {
+                failedGainTarget = targetW;
+                string error = "Power gain (HP 0x29, " + targetW + " W) · " + FirmwareError(ex);
+                if (explicitRequest || PowerIssue != error) Fire(Toast, error, true);
+                PowerIssue = LastError = error;
+                Log.Write(error);
+                return false;
+            }
         }
 
         void ApplyGpuCore() {
@@ -1737,12 +1825,8 @@ namespace Ohman {
             Changed();
         }
         public void SetFan(FanMode mode, int f1, int f2, bool announce) {
-            if (OnBattery && !IsEme && (mode == FanMode.Manual || mode == FanMode.Max || mode == FanMode.Custom || mode == FanMode.Turbo6200)) {
-                Say("Fan control on battery requires Unleashed mode");
-                Changed();
-                return;
-            }
             lock (applySync) {
+                if (ModeIndex == 0 && mode == FanMode.Manual) mode = FanMode.Auto;
                 if (stopping || GuardActive || Emergency71Active || sensorFailSafeActive) return;
                 // Max fan is a detour, not a destination: remember what it interrupted so leaving it puts the fans
                 // back under the curve the owner drew rather than handing them to the firmware's own.
@@ -1770,7 +1854,7 @@ namespace Ohman {
                 if (PowerGainAllowed || (PowerGainAvailable && P.HasPowerGain)) {
                     int previous = S.TdpOffset;
                     S.TdpOffset = Math.Max(0, Math.Min(MaxOffset, off));
-                    if (!ApplyPowerCore()) S.TdpOffset = previous;
+                    if (!ApplyPowerCore(true)) S.TdpOffset = previous;
                     else {
                         S.Save();
                         if (announce) Say("Power gain request +" + S.TdpOffset + " W · " + CurrentTdp + " W budget");
@@ -1833,7 +1917,8 @@ namespace Ohman {
                 lock (applySync) {
                     if (stopping) return;
                     if (Emergency71Active || GuardActive) MaxFan(true, "Guard max fan");
-                    SetBiosMode(waitingForFans && !GuardActive && !Emergency71Active);   // fans are handled by FanTick; this only pins mode and power
+                    if (!waitingForFans || GuardActive || Emergency71Active) SetBiosMode(false);
+                    else if (ModeIssue.Length > 0) SetBiosMode(true);
                     ApplyPowerCore();
                     LastHeartbeat = DateTime.Now;
                 }
@@ -2710,6 +2795,8 @@ namespace Ohman {
             sb.AppendLine(Program.AppName + " diagnostics " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("hardware: " + (Hw.IsDemo ? "DEMO (simulated)" : "BIOS via root\\wmi hpqBIntM"));
             sb.AppendLine("platform: " + Model + " board " + Board + " -> " + (Supported ? P.Name + (Generic ? " [generic, unverified]" : "") : "UNSUPPORTED (read-only)"));
+            if (ModeIssue.Length > 0) sb.AppendLine(ModeIssue);
+            if (PowerIssue.Length > 0) sb.AppendLine(PowerIssue);
             sb.AppendLine("bios ok: " + BiosOk + (LastError.Length > 0 ? "  last error: " + LastError : ""));
             sb.AppendLine("fans: " + FanCount + "   system data: " + Info.Hex + "   policy v" + Info.ThermalPolicy + "  swFan=" + Info.SwFanControl + "  PL4=" + Info.DefaultPl4 + "W  baseTdp=" + Info.DefaultConcurrentTdp + "W");
             try { var f = Hw.GetFanLevels(); sb.AppendLine("fan levels: " + f[0] + " / " + f[1] + "  (x100 RPM)"); } catch (Exception ex) { sb.AppendLine("fan levels: " + ex.Message); }

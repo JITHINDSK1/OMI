@@ -84,9 +84,11 @@ namespace Ohman {
                 e.Hw.IsDemo ? "simulated" : block != "" ? block : "enabled"));
             b.AppendLine();
             b.AppendLine("## Controls");
+            if (e.ModeIssue.Length > 0) b.AppendLine("Mode command · " + e.ModeIssue);
+            if (e.PowerIssue.Length > 0) b.AppendLine("Power command · " + e.PowerIssue);
             b.AppendLine("Mode · " + e.ModeName + (block != "" ? " · " + block : e.ModeRejected ? " · firmware refused mode" : ""));
             b.AppendLine("Fans · " + (e.FanCount > 0 ? e.FanCount + " reported" : "count unknown") +
-                " · requested " + e.S.Fan + (e.EffectiveFan != e.S.Fan ? " (Auto on battery)" : "") + " · " + (block != "" ? block : e.FanCount < 1 ? "no fan table or feedback" :
+                " · requested " + e.S.Fan + " · " + (block != "" ? block : e.FanCount < 1 ? "no fan table or feedback" :
                 !e.CanSetFanLevels ? "level writes refused" : "level writes not refused"));
             string fanStop = e.FanStopStatus();
             if (fanStop.Length > 0) b.AppendLine("Fan stop · " + fanStop);

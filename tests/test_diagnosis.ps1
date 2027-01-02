@@ -94,6 +94,21 @@ try {
     'WPF Custom lighting, hex edits, layering, zone assignment and saved preset passed.'
     $engine.Board="8D26"
     $engine.Model="OMEN Gaming Laptop 16-ap0xxx"
+    $settings.ModeIndex=0
+    $refresh=$owner.GetType().GetMethod("RefreshFans",$flags)
+    $manual=$owner.Content.FindName('FanSegHost').Child.Child.Children[1].Children[3]
+    $refresh.Invoke($owner,@($false))
+    if($manual.Visibility -ne 'Collapsed'){throw 'Quiet exposes Manual'}
+    $settings.ModeIndex=1
+    $engine.OnBattery=$true
+    $refresh.Invoke($owner,@($false))
+    if($manual.Visibility -ne 'Visible'){throw 'Balanced battery Manual hidden'}
+    $ev=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
+    $ev.RoutedEvent=[Windows.UIElement]::MouseLeftButtonUpEvent
+    $manual.RaiseEvent($ev)
+    if($settings.Fan -ne [Ohman.FanMode]::Manual -or $settings.ModeIndex -ne 1){throw 'Battery selection changed power mode'}
+    $engine.OnBattery=$false
+    'WPF Quiet Auto and Balanced battery Manual passed.'
     $settings.ModeIndex=3
     $settings.Fan=[Ohman.FanMode]::Manual
     $stopButton=$owner.Content.FindName("FanPresetsHost").Child.Child.Children[1].Children[0]
