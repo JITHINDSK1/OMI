@@ -1,8 +1,8 @@
 # OMI — Hardware Control & UI Overhaul
 
-> **[OMEN Fan Stop and Victus battery fix · v3.0.2-rc.2](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.2-rc.2)** · [Temperature rules and sensor requirements](docs/changes-v3.0.2-rc.2.md) · [Victus battery changes](docs/changes-v3.0.2-rc.1.md). Optional hardware testing. v3.0.1 remains stable.
+> **Stable · [OMI v3.0.2](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.2)** · [Fan control, sensor requirements and rollback](docs/changes-v3.0.2.md) · [Verification](ARCHITECTURE_AUDIT.md)
 
-> **Stable · [OMI v3.0.1](https://github.com/JITHINDSK1/OMI/releases/tag/v3.0.1)** · [Release notes and rollback](docs/changes-v3.0.1.md) · [Verification](ARCHITECTURE_AUDIT.md) · [RC measurements](ARCHITECTURE_BENCHMARKS.md)
+> **New in 3.0.2** · Fan startup waits for feedback. OMEN Quiet and Fan Stop explain sensor blocks. Battery transitions restore cooling when Manual is unavailable. Firmware determines actual RPM.
 
 > **New in 3.0.1** · Disk logging is off by default. Turn on **Save diagnostic logs** for troubleshooting. Enable **Disable Windows animations at 60 Hz** in Settings to temporarily reduce Windows effects while OMI runs.
 

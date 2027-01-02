@@ -304,6 +304,77 @@ namespace Ohman {
             Console.WriteLine("Victus unplug, AC restore, dual idle, split curves, guard and single fan checks passed.");
         }
 
+        sealed class FanProbe : IHardware {
+            public int[] Sample;
+            public bool Fail, Firmware;
+            public int Commands, Reads;
+            public bool IsDemo { get { return true; } }
+            public int[] GetFanLevels() { Reads++; if (Fail) throw new InvalidOperationException(); return Sample; }
+            public int GetFanCount() { Commands++; return 2; }
+            public int GetFanCountPassive() { return 2; }
+            public int GetFanTableMax() { return 57; }
+            public int GetTemperature() { return 36; }
+            public int GetMaxTemperature() { return 36; }
+            public bool GetMaxFan() { return false; }
+            public GpuPowerState GetGpuPower() { return new GpuPowerState(); }
+            public SystemInfo GetSystemInfo() { return new SystemInfo(); }
+            public void SetMode(byte m, bool firmware) { Firmware = firmware; }
+            public void SetMaxFan(bool on) { Commands++; }
+            public void SetFanLevels(int a, int b) { Commands++; }
+            public void SetConcurrentTdp(int w) {}
+            public void SetGpuPower(bool c, bool p, int t) {}
+            public int GetGpuMode() { return 0; }
+            public void SetGpuMode(int m) {}
+        }
+
+        static void TestFanStartup() {
+            Check(Bios.DecodeFanLevels(new byte[] {0,255})[0] == 0 &&
+                Bios.DecodeFanLevels(new byte[] {0,255})[1] == -1 &&
+                Bios.DecodeFanLevels(new byte[] {35})[1] == -1, "Invalid or zero RPM decoding");
+            foreach (var mode in new[] {FanMode.Auto, FanMode.Manual}) {
+                var hw = new FanProbe { Fail = true };
+                using (var e = new Engine(hw, new Settings { NoPersist = true, SyncWinPower = false })) {
+                    e.Board = "8D26"; e.FanCount = 2; e.S.ModeIndex = 0;
+                    e.BiosOk = e.Supported = true; e.P.Curve.UseChassis = false;
+                    Action tick = delegate { typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null); };
+                    e.SetFan(mode, 0, 0, false);
+                    Check(hw.Firmware && hw.Reads == 1 && hw.Commands == 0, "Blind startup fan command");
+                    typeof(Engine).GetMethod("RestoreOemDefaultsCore", Hidden).Invoke(e, new object[] {false});
+                    Check(hw.Firmware && hw.Commands == 0, "Exit wrote fallback while waiting");
+                    hw.Fail = false; hw.Sample = new[] {35,35};
+                    e.CpuTempSource = "ACPI"; e.CpuTemp = 42; e.GpuTemp = 36;
+                    tick();
+                    Check(hw.Commands == 0 && hw.Firmware, "Proxy took over BIOS cooling");
+                    e.CpuTempSource = "HWiNFO";
+                    foreach (var bad in new int[][] {null, new int[0], new[] {0}, new[] {0,255}, new[] {-1,35}}) {
+                        hw.Sample = bad; tick();
+                        Check(hw.Commands == 0 && e.AutoLevel1 == -1, "Incomplete feedback allowed takeover");
+                    }
+                    hw.Sample = new[] {0,0}; tick();
+                    Check(!hw.Firmware && hw.Commands > 0 && e.AutoLevel1 == 0 && e.AutoLevel2 == 0,
+                        "Genuine zero feedback did not release pending stop");
+                    hw.Fail = true; e.GpuTemp = double.NaN; tick();
+                    Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "Lost readings stranded a stopped fan");
+                }
+            }
+            using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false, EcoOnBattery = false })) {
+                e.Board = "8D26"; e.FanCount = 2; e.S.ModeIndex = 1;
+                e.BiosOk = e.Supported = true;
+                e.CpuTempSource = "Core Temp"; e.CpuTemp = e.GpuTemp = 38;
+                e.SetFan(FanMode.Manual, 0, 0, false);
+                Check(e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "AC stop fixture");
+                e.GpuTemp = 82;
+                e.OnPowerSource(true);
+                typeof(Engine).GetMethod("FanTick", Hidden).Invoke(e, null);
+                Check(e.AutoLevel1 > 0 && e.AutoLevel2 > 0, "OMEN battery restriction blocked hot restart");
+                e.CpuTemp = e.GpuTemp = 38;
+                e.OnPowerSource(false);
+                for (int i=0; i<8; i++) typeof(Engine).GetMethod("StepDownTick", Hidden).Invoke(e, null);
+                Check(e.S.Fan == FanMode.Manual && e.AutoLevel1 == 0 && e.AutoLevel2 == 0, "AC stop lost");
+            }
+            Console.WriteLine("Fan startup, invalid feedback, shutdown, zero readback and recovery passed.");
+        }
+
         static void TestOmenFanStop() {
             using (var e = new Engine(new DemoHardware(), new Settings { NoPersist = true, SyncWinPower = false })) {
                 e.Board = "8D26";
@@ -383,6 +454,7 @@ namespace Ohman {
         }
 
         internal static void Run() {
+            TestFanStartup();
             TestOmenFanStop();
             TestVictusBatteryTransition();
             TestAnimations();

@@ -1905,7 +1905,7 @@ namespace Ohman {
         }
         void UpdateFanStatus() {
             if (lastFans == null) { txtFansStatus.Text = ""; return; }
-            string rpm = Level(lastFans[0]) + " / " + E.Rpm(Math.Max(0, lastFans[1]));
+            string rpm = Level(lastFans[0]) + " / " + (E.FanCount == 1 || lastFans[1] < 0 ? "--" : E.Rpm(lastFans[1]));
             int pct = lastFans[0] > 0 && E.P.Curve.Ceiling > 0 ? (int)Math.Round(100.0 * Math.Max(lastFans[0], lastFans[1]) / E.P.Curve.Ceiling) : -1;
             txtFansStatus.Text = rpm + (pct >= 0 ? " · " + pct + "%" : "");
         }
@@ -3548,7 +3548,7 @@ namespace Ohman {
             ThreadPool.QueueUserWorkItem(delegate {
                 int[] f = null;
                 int t = -1;
-                try { f = E.Hw.GetFanLevels(); } catch (Exception ex) { Log.Write("read fans: " + ex.Message); }
+                try { f = E.Hw.GetFanLevels(); } catch (Exception ex) { f = new[] { -1, -1 }; Log.Write("read fans: " + ex.Message); }
                 try { t = E.Hw.GetTemperature(); } catch { }
                 Dispatcher.BeginInvoke((Action)delegate {
                     if (uiBuilt && IsVisible) {

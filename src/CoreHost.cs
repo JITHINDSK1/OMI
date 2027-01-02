@@ -586,7 +586,9 @@ namespace Ohman {
             ThreadPool.QueueUserWorkItem(delegate {
                 try {
                     if (!NeedsFanReadout) return;
-                    int[] f = E.Hw.GetFanLevels();
+                    int[] f;
+                    try { f = E.Hw.GetFanLevels(); }
+                    catch { f = new[] { -1, -1 }; }
                     if (f != null && f.Length > 0) {
                         lastFansRead1 = f[0];
                         lastFansRead2 = f.Length > 1 ? f[1] : f[0];

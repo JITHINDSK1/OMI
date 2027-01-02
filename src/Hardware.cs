@@ -466,12 +466,12 @@ namespace Ohman {
                 }
             } catch { }
             bool asked = false;
-            if (n == 0) { try { var d = Call(OP_FAN_TABLE_GET, Z4, 128); if (d.Length > 0) { n = d[0]; asked = true; } } catch { } }
+            if (n == 0) { try { var d = Call(OP_FAN_TABLE_GET, Z4, 128); if (d.Length > 0) { if (d[0] <= 2) { n = d[0]; asked = true; } } } catch { } }
             // A Victus 16-d1xxx (board 8A26) declares one fan in 0x2C and one in the fan table, then reports two
             // live speeds. Also, boards that refuse 0x2C and 0x2F (rc=3) may still answer 0x2D fan levels directly.
             if (n == 0 || n == 1) {
                 try {
-                    var lv = Call(OP_FAN_LEVEL_GET, Z4, 128);
+                    var lv = GetFanLevels();
                     if (n == 0 && lv.Length > 0 && lv[0] >= 0) n = (lv.Length > 1 && lv[1] >= 0) ? 2 : 1;
                     else if (n == 1 && lv.Length > 1 && lv[0] > 0 && lv[1] > 0) n = 2;
                 } catch { }
@@ -492,9 +492,15 @@ namespace Ohman {
             }
         }
 
+        internal static int[] DecodeFanLevels(byte[] d) {
+            // Zero is a stopped fan. Missing bytes and 0xff are not fan speeds.
+            return new int[] {
+                d != null && d.Length > 0 && d[0] <= MaxFanLevel ? d[0] : -1,
+                d != null && d.Length > 1 && d[1] <= MaxFanLevel ? d[1] : -1
+            };
+        }
         public int[] GetFanLevels() {
-            var d = Call(OP_FAN_LEVEL_GET, Z4, 128);
-            return new int[] { d.Length > 0 ? d[0] : -1, d.Length > 1 ? d[1] : -1 };
+            return DecodeFanLevels(Call(OP_FAN_LEVEL_GET, Z4, 128));
         }
 
         static readonly byte[][] TempProbes = {

@@ -1,3 +1,9 @@
+# Fan feedback and battery restart · 3.0.2
+
+A passive 8D26 check with OMI closed returned levels 35/35 twice, 1.5 seconds apart. A separate CPU probe reported ACPI only. No firmware writes were made during these checks. The startup fallback was confirmed in code. The cause of the physical speed remains unknown.
+
+The simulated OMEN unplug test failed at 82 °C GPU with both manual levels at zero before the battery fix and passed afterward. The new probe counts fan commands, including the 0x10 keepalive, and checks that none are sent while waiting or exiting in that state. It covers missing, malformed, zero and recovered feedback. The hardening, screen sync, overlay and board, diagnosis and setup suites all passed on the final build. The 127 IDs represent software fixtures. Physical stop, restart, firmware handoff and battery behavior still need hardware checks. See [release notes](docs/changes-v3.0.2.md).
+
 # OMEN Fan Stop · 3.0.2-rc.2
 
 The five regression commands below passed for RC2. The zero-speed cases use DemoHardware. See [thresholds and limitations](docs/changes-v3.0.2-rc.2.md). A read-only sample on 8D26 returned ACPI only. A successful physical stop has not been established.
